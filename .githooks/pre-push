@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Refuses to push commits that credit a tool. Enabled by scripts/setup.sh.
+# Only commits the remote does not have are checked, because this push cannot change the others.
+set -uo pipefail
+check="$(dirname "$0")/../scripts/check-attribution.sh"
+remote=$1
+
+# When pushing to a bare URL there is no matching remote, so leave out what any remote already has.
+known=--remotes
+if git remote get-url "$remote" >/dev/null 2>&1; then known="--remotes=$remote"; fi
+
+status=0
+while read -r _ local_oid _ remote_oid; do
+  [[ $local_oid =~ ^0+$ ]] && continue                          # deleting a branch
+  git cat-file -e "$local_oid^{commit}" 2>/dev/null || continue # a tag on something other than a commit
+  published=(--not "$known")
+  if git cat-file -e "$remote_oid^{commit}" 2>/dev/null; then published+=("$remote_oid"); fi
+  "$check" range "$local_oid" "${published[@]}" </dev/null || status=1
+done
+exit "$status"

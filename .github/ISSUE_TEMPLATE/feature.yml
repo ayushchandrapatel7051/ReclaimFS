@@ -1,0 +1,26 @@
+name: Feature
+description: Suggest something ReclaimFS should do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [PLAN.md](https://github.com/ayushchandrapatel7051/ReclaimFS/blob/main/PLAN.md) lists what is already planned and when. For a new tool or cache to recognise, use the detector form instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the situation rather than the solution. What takes up space, and what do you do about it today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What should ReclaimFS do?
+    validations:
+      required: true
+  - type: textarea
+    id: risk
+    attributes:
+      label: Could it lead to data loss?
+      description: If the feature removes, moves or recommends removing anything, say what could go wrong.

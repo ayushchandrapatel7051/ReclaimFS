@@ -1,0 +1,24 @@
+# Security
+
+## Report a problem
+
+Use the [private report form](https://github.com/ayushchandrapatel7051/ReclaimFS/security/advisories/new) on GitHub. Please do not open a public issue.
+
+Include the version or commit, your distribution and filesystem, the steps, and what an attacker gains. Replace private paths and file names.
+
+## What counts
+
+ReclaimFS reads whole disks and will be able to delete files later, so these matter most:
+
+- Removing, moving or changing anything the user did not approve
+- Being led outside the chosen location by a symlink, a mount or a directory that is swapped during a scan
+- A file or directory name that is run as code or markup in the terminal, the desktop app or a report
+- Any network connection, because ReclaimFS is meant to work offline
+- Scan results, which contain private file names, becoming readable for other users of the machine
+- The web page inside the desktop app reaching more than the commands it is given
+
+A wrong size or a bad recommendation is an ordinary bug unless it leads to one of these. Use a normal issue for it.
+
+## Supported versions
+
+There is no release yet. Fixes go to `main`.

@@ -1,0 +1,57 @@
+version: 2
+
+# New releases wait a week, because broken and malicious versions are usually found within days.
+# Security updates do not wait.
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      # Merge together with the npm "tauri" group. The Tauri CLI refuses mismatched versions.
+      tauri:
+        patterns: ["tauri", "tauri-*"]
+      rust-minor:
+        patterns: ["*"]
+        exclude-patterns: ["tauri", "tauri-*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /apps/desktop
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      tauri:
+        patterns: ["@tauri-apps/*"]
+      npm-minor:
+        patterns: ["*"]
+        exclude-patterns: ["@tauri-apps/*"]
+        update-types: [minor, patch]
+    ignore:
+      # typescript-eslint does not support TypeScript 7 yet. Remove this entry when it does.
+      - dependency-name: typescript
+        versions: [">=6.1.0"]
+      # The types follow the Node.js version the project runs on, not the newest one.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

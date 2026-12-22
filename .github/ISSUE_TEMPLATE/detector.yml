@@ -1,0 +1,54 @@
+name: Detector
+description: Teach ReclaimFS to recognise storage used by a tool, for example a package cache or a model store.
+title: "Detector: "
+labels: [detector]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A detector needs evidence, not guesses. If you do not know an answer, write "unknown". Issues are public, so replace private paths.
+  - type: input
+    id: tool
+    attributes:
+      label: Tool
+      placeholder: pnpm
+    validations:
+      required: true
+  - type: textarea
+    id: locations
+    attributes:
+      label: Where does it store data?
+      description: Default locations, plus any setting or environment variable that moves them.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: How can we be sure a directory belongs to this tool?
+      description: Marker files, a manifest next to it, a fixed layout. A directory name alone is not enough.
+    validations:
+      required: true
+  - type: textarea
+    id: restore
+    attributes:
+      label: What happens after it is removed?
+      description: How to get it back, with the command, and what has to be downloaded or rebuilt.
+    validations:
+      required: true
+  - type: textarea
+    id: protect
+    attributes:
+      label: What must never be suggested for removal?
+      description: Data that cannot be recreated, such as credentials, local changes, databases or custom checkpoints.
+    validations:
+      required: true
+  - type: textarea
+    id: shared
+    attributes:
+      label: Is any of it shared?
+      description: Hard links, symlinks or one store used by several projects. This decides how much space comes back.
+  - type: input
+    id: docs
+    attributes:
+      label: Official documentation
+      placeholder: https://

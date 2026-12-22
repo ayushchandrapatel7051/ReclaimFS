@@ -1,0 +1,9 @@
+# Shell scripts and git hooks stop working when they are checked out with CRLF.
+* text=auto eol=lf
+
+*.icns binary
+*.ico  binary
+*.png  binary
+
+# Fixture bytes are test data. Normalising line endings would change their sizes and hashes.
+**/tests/fixtures/** -text
