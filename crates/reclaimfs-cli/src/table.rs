@@ -1,5 +1,6 @@
 //! The human-readable volume table.
 
+use std::ffi::OsStr;
 use std::io::{self, Write};
 
 use reclaimfs_core::volumes::Volume;
@@ -49,13 +50,31 @@ fn row(volume: &Volume) -> [String; 7] {
     if volume.read_only {
         mount_point.push_str(" (read-only)");
     }
+    // Unknown sizes leave their columns empty, and the line says once why.
+    let [total, used, available, reserved] = if let Some(capacity) = volume.capacity {
+        [
+            capacity.total_bytes,
+            capacity.used_bytes,
+            capacity.available_bytes,
+            capacity.reserved_bytes,
+        ]
+        .map(iec)
+    } else {
+        mount_point.push_str(" (size unknown");
+        if let Some(problem) = &volume.problem {
+            mount_point.push_str(": ");
+            mount_point.push_str(&printable(OsStr::new(problem)));
+        }
+        mount_point.push(')');
+        Default::default()
+    };
     [
         printable(&volume.device),
         volume.file_system.clone(),
-        iec(volume.total_bytes),
-        iec(volume.used_bytes),
-        iec(volume.available_bytes),
-        iec(volume.reserved_bytes),
+        total,
+        used,
+        available,
+        reserved,
         mount_point,
     ]
 }
@@ -66,6 +85,8 @@ mod tests {
     use std::os::unix::ffi::OsStringExt;
     use std::path::PathBuf;
 
+    use reclaimfs_core::volumes::Capacity;
+
     use super::*;
 
     fn volume(device: &str, mount_point: impl Into<PathBuf>, total_bytes: u64) -> Volume {
@@ -73,12 +94,15 @@ mod tests {
             mount_point: mount_point.into(),
             device: device.into(),
             file_system: "ext4".into(),
-            total_bytes,
-            // Every column has a different size, so that a mixed-up column shows.
-            used_bytes: total_bytes / 2,
-            available_bytes: total_bytes / 8 * 3,
-            reserved_bytes: total_bytes / 8,
             read_only: false,
+            capacity: Some(Capacity {
+                total_bytes,
+                // Every column has a different size, so that a mixed-up column shows.
+                used_bytes: total_bytes / 2,
+                available_bytes: total_bytes / 8 * 3,
+                reserved_bytes: total_bytes / 8,
+            }),
+            problem: None,
         }
     }
 
@@ -115,6 +139,21 @@ DEVICE            TYPE      TOTAL       USED  AVAILABLE  RESERVED  MOUNT POINT
         let output = render(&[volume("/dev/sdb1", name, 1024)]);
         assert!(output.ends_with("  /media/a\\nb\\u{1b}[2J\u{fffd}\n"));
         assert_eq!(output.lines().count(), 2);
+    }
+
+    #[test]
+    fn an_unknown_size_is_said_once_with_the_reason() {
+        let mut hidden = volume("/dev/sdb1", "/data", 0);
+        hidden.capacity = None;
+        hidden.problem = Some("Permission\ndenied".to_owned());
+        hidden.read_only = true;
+        let output = render(&[volume("/dev/sda1", "/", 1024), hidden]);
+        let expected = "\
+DEVICE     TYPE    TOTAL   USED  AVAILABLE  RESERVED  MOUNT POINT
+/dev/sda1  ext4  1.0 KiB  512 B      384 B     128 B  /
+/dev/sdb1  ext4                                       /data (read-only) (size unknown: Permission\\ndenied)
+";
+        assert_eq!(output, expected);
     }
 
     #[test]

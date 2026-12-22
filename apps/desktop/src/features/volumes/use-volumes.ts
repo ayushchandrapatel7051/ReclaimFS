@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import type { Volume } from "@/bindings";
 import { toCommandError } from "@/lib/command-error";
-import { listVolumes, type Volume } from "./volume";
+import { listVolumes } from "./volume";
 
 interface Reading {
   volumes: Volume[];

@@ -8,6 +8,7 @@ use serde::Serialize;
 
 /// What went wrong. The UI reacts to these and never to the message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ErrorCode {
     VolumesUnreadable,
@@ -15,10 +16,14 @@ pub(crate) enum ErrorCode {
     RootUnavailable,
     ScanAlreadyRunning,
     ScanFailed,
+    /// The result was replaced by that of a newer scan.
+    UnknownScan,
+    UnknownDirectory,
 }
 
 /// An error as the UI receives it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct CommandError {
     pub(crate) code: ErrorCode,
     /// For display only.
@@ -90,6 +95,8 @@ mod tests {
             ErrorCode::RootUnavailable,
             ErrorCode::ScanAlreadyRunning,
             ErrorCode::ScanFailed,
+            ErrorCode::UnknownScan,
+            ErrorCode::UnknownDirectory,
         ];
         assert_eq!(
             serde_json::to_value(codes).unwrap(),
@@ -99,6 +106,8 @@ mod tests {
                 "root_unavailable",
                 "scan_already_running",
                 "scan_failed",
+                "unknown_scan",
+                "unknown_directory",
             ]),
         );
     }

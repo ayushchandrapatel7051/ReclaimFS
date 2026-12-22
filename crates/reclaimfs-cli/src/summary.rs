@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::io::{self, Write};
 
-use reclaimfs_core::scan::{LargestEntry, ScanReport};
+use reclaimfs_core::scan::{EntryInfo, ScanReport, VolumeUsage};
 use reclaimfs_core::tree::{Boundary, Kind};
 
 use crate::format::{iec, printable};
@@ -21,7 +21,7 @@ pub(crate) struct Rest {
 }
 
 /// Writes the table of the largest entries, if there is anything to list, and the line with the total.
-/// Without `rest` only the total is written.
+/// Without `rest` the table is left out. A scan of a whole volume gets a line about the volume.
 pub(crate) fn write(
     out: &mut impl Write,
     report: &ScanReport,
@@ -63,7 +63,32 @@ pub(crate) fn write(
         counted(report.directory_count.into(), "directory", "directories"),
         tenths / 10,
         tenths % 10,
-    )
+    )?;
+    if let Some(volume) = report.volume {
+        writeln!(out, "{}", volume_line(volume))?;
+    }
+    Ok(())
+}
+
+/// Compares what the volume has in use with what the scan of all of it found.
+fn volume_line(volume: VolumeUsage) -> String {
+    let used = iec(volume.used_bytes);
+    match volume.missing_bytes {
+        None => format!(
+            "The volume has {used} in use, less than the scan found. Copies of a file can share \
+             their space."
+        ),
+        // Below 1% of what is in use.
+        Some(missing)
+            if missing == 0 || u128::from(missing) * 100 < u128::from(volume.used_bytes) =>
+        {
+            format!("The scan found nearly all of the {used} that the volume has in use.")
+        }
+        Some(missing) => format!(
+            "The volume has {used} in use. The scan did not find {} of that.",
+            iec(missing)
+        ),
+    }
 }
 
 /// Says why the sizes of an incomplete scan are lower limits. Writes nothing for a complete one.
@@ -132,7 +157,7 @@ fn size(bytes: u64, complete: bool) -> String {
 }
 
 /// Size, share and name. An entry the scan did not enter has a reason in place of a size.
-fn row(entry: &LargestEntry, total: u64) -> [String; 3] {
+fn row(entry: &EntryInfo, total: u64) -> [String; 3] {
     let mut name = printable(&entry.name);
     match entry.kind {
         Kind::Directory => name.push('/'),
@@ -146,11 +171,18 @@ fn row(entry: &LargestEntry, total: u64) -> [String; 3] {
             name,
         ];
     };
-    name.push_str(match boundary {
-        Boundary::MountPoint => " (another volume is mounted here)",
-        Boundary::OtherFileSystem => " (another filesystem)",
-        Boundary::Excluded => " (excluded)",
-    });
+    match (boundary, &entry.mounted) {
+        (Boundary::MountPoint, Some(mounted)) => {
+            name.push_str(" (another volume: ");
+            name.push_str(&printable(&mounted.device));
+            name.push_str(", ");
+            name.push_str(&printable(OsStr::new(&mounted.file_system)));
+            name.push(')');
+        }
+        (Boundary::MountPoint, None) => name.push_str(" (another volume is mounted here)"),
+        (Boundary::OtherFileSystem, _) => name.push_str(" (another filesystem)"),
+        (Boundary::Excluded, _) => name.push_str(" (excluded)"),
+    }
     [String::new(), String::new(), name]
 }
 
@@ -159,7 +191,7 @@ mod tests {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
-    use reclaimfs_core::scan::UnreadableDirectory;
+    use reclaimfs_core::scan::{Mounted, UnreadableDirectory};
 
     use super::*;
 
@@ -173,19 +205,23 @@ mod tests {
         complete: true,
     };
 
-    fn entry(name: impl Into<OsString>, kind: Kind, allocated_bytes: u64) -> LargestEntry {
-        LargestEntry {
+    fn entry(name: impl Into<OsString>, kind: Kind, allocated_bytes: u64) -> EntryInfo {
+        EntryInfo {
             name: name.into(),
             kind,
             allocated_bytes,
             apparent_bytes: 0,
             file_count: 0,
+            modified: 0,
             complete: true,
+            hard_linked: false,
+            counted_elsewhere: false,
             boundary: None,
+            mounted: None,
         }
     }
 
-    fn report(allocated_bytes: u64, largest: Vec<LargestEntry>) -> ScanReport {
+    fn report(allocated_bytes: u64, largest: Vec<EntryInfo>) -> ScanReport {
         ScanReport {
             root: "/data".into(),
             allocated_bytes,
@@ -195,6 +231,7 @@ mod tests {
             complete: true,
             unreadable_count: 0,
             unreadable: Vec::new(),
+            volume: None,
             vanished_count: 0,
             largest,
             elapsed_ms: 849,
@@ -247,7 +284,7 @@ mod tests {
 
     #[test]
     fn kinds_boundaries_and_lower_limits_are_marked() {
-        let at = |name: &str, kind, boundary| LargestEntry {
+        let at = |name: &str, kind, boundary| EntryInfo {
             boundary: Some(boundary),
             ..entry(name, kind, 0)
         };
@@ -284,6 +321,47 @@ mod tests {
 At least 4.0 KiB in 48,211 files and 6,040 directories, scanned in 0.8 s
 ";
         assert_eq!(render(&incomplete, Some(rest)), expected);
+    }
+
+    #[test]
+    fn what_is_mounted_is_named_and_made_safe_to_print() {
+        let mut disk = entry("disk", Kind::Directory, 0);
+        disk.boundary = Some(Boundary::MountPoint);
+        disk.mounted = Some(Mounted {
+            device: "/dev/sd\nb1".into(),
+            file_system: "ext4\x1b".to_owned(),
+        });
+        let output = render(&report(KIB, vec![disk]), Some(NOTHING));
+        assert!(
+            output.contains("  disk/ (another volume: /dev/sd\\nb1, ext4\\u{1b})\n"),
+            "{output}"
+        );
+    }
+
+    #[test]
+    fn a_whole_volume_is_compared_with_what_was_found() {
+        let line = |used_bytes, missing_bytes| {
+            let mut whole = report(KIB, Vec::new());
+            whole.volume = Some(VolumeUsage {
+                used_bytes,
+                missing_bytes,
+            });
+            let output = render(&whole, None);
+            assert_eq!(output.lines().count(), 2, "{output}");
+            output.lines().last().unwrap().to_owned()
+        };
+        let nearly_all = "The scan found nearly all of the 100.0 GiB that the volume has in use.";
+        assert_eq!(line(100 * GIB, Some(0)), nearly_all);
+        assert_eq!(line(100 * GIB, Some(GIB - 1)), nearly_all);
+        assert_eq!(
+            line(100 * GIB, Some(GIB)),
+            "The volume has 100.0 GiB in use. The scan did not find 1.0 GiB of that."
+        );
+        assert_eq!(
+            line(100 * GIB, None),
+            "The volume has 100.0 GiB in use, less than the scan found. Copies of a file can share \
+             their space."
+        );
     }
 
     #[test]

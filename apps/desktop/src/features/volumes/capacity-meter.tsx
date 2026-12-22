@@ -1,7 +1,7 @@
 import { useState, type ComponentProps } from "react";
+import type { Capacity } from "@/bindings";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatBytes, formatShare } from "@/lib/format";
-import type { Volume } from "./volume";
 
 /** Reserved comes last: a volume that fills up reaches it before the end of the device. */
 const PARTS = ["used", "available", "reserved"] as const;
@@ -31,20 +31,25 @@ function Meter(props: ComponentProps<"div">) {
   return <div role="meter" {...props} aria-describedby={undefined} />;
 }
 
-export function CapacityMeter({ volume }: { volume: Volume }) {
+interface CapacityMeterProps {
+  mountPoint: string;
+  capacity: Capacity;
+}
+
+export function CapacityMeter({ mountPoint, capacity }: CapacityMeterProps) {
   // Distance from the left edge, so that the tooltip opens where the pointer is.
   const [pointer, setPointer] = useState<number>();
 
   const bytes = {
-    used: volume.usedBytes,
-    available: volume.availableBytes,
-    reserved: volume.reservedBytes,
+    used: capacity.usedBytes,
+    available: capacity.availableBytes,
+    reserved: capacity.reservedBytes,
   };
   const parts = PARTS.filter((part) => bytes[part] > 0).map((part) => ({
     part,
     bytes: bytes[part],
-    percent: (bytes[part] / volume.totalBytes) * 100,
-    share: formatShare(bytes[part], volume.totalBytes),
+    percent: (bytes[part] / capacity.totalBytes) * 100,
+    share: formatShare(bytes[part], capacity.totalBytes),
   }));
 
   return (
@@ -52,10 +57,10 @@ export function CapacityMeter({ volume }: { volume: Volume }) {
       <TooltipTrigger asChild>
         <Meter
           tabIndex={0}
-          aria-label={`Capacity of ${volume.mountPoint}`}
+          aria-label={`Capacity of ${mountPoint}`}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-valuenow={Math.round((volume.usedBytes / volume.totalBytes) * 100) || 0}
+          aria-valuenow={Math.round((capacity.usedBytes / capacity.totalBytes) * 100) || 0}
           aria-valuetext={parts
             .map(({ part, bytes, share }) => `${formatBytes(bytes)} ${part} (${share})`)
             .join(", ")}

@@ -1,17 +1,17 @@
 //! Decides where a scan stops.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use super::Entry;
+use super::{Entry, Mounted};
 use crate::tree::{Boundary, Kind};
 
 /// Everything inside the scanned directory that must not be counted or entered.
 #[derive(Debug)]
 pub(super) struct Boundaries {
     device: u64,
-    mount_points: HashSet<PathBuf>,
+    mount_points: HashMap<PathBuf, Mounted>,
     excluded: HashSet<PathBuf>,
     /// Directories that hold a mount point or an excluded entry. A file in any other directory
     /// needs no path, which would be too expensive to build for every one.
@@ -20,18 +20,22 @@ pub(super) struct Boundaries {
 
 impl Boundaries {
     /// All paths must be canonical. Those that are not below `root` are ignored, so the scanned
-    /// directory itself is never a boundary.
+    /// directory itself is never a boundary. The mounts are in the order of the mount table, so that
+    /// of several on one path the last one stays, which covers the others.
     pub(super) fn new(
         root: &Path,
         device: u64,
-        mount_points: impl IntoIterator<Item = PathBuf>,
+        mounts: impl IntoIterator<Item = (PathBuf, Mounted)>,
         excluded: impl IntoIterator<Item = PathBuf>,
     ) -> Self {
         let is_inside = |path: &PathBuf| path != root && path.starts_with(root);
-        let mount_points: HashSet<_> = mount_points.into_iter().filter(is_inside).collect();
+        let mount_points: HashMap<_, _> = mounts
+            .into_iter()
+            .filter(|(path, _)| is_inside(path))
+            .collect();
         let excluded: HashSet<_> = excluded.into_iter().filter(is_inside).collect();
         let parents = mount_points
-            .iter()
+            .keys()
             .chain(&excluded)
             .filter_map(|path| path.parent().map(Path::to_path_buf))
             .collect();
@@ -47,17 +51,22 @@ impl Boundaries {
     pub(super) fn of(&self, parent: &Path, name: &OsStr, entry: &Entry) -> Option<Boundary> {
         let is_directory = entry.kind == Kind::Directory;
         let path = (is_directory || self.parents.contains(parent)).then(|| parent.join(name));
-        let is_in = |set: &HashSet<PathBuf>| path.as_ref().is_some_and(|path| set.contains(path));
+        let path = path.as_deref();
 
-        if is_in(&self.mount_points) {
+        if path.is_some_and(|path| self.mount_points.contains_key(path)) {
             Some(Boundary::MountPoint)
         } else if is_directory && entry.device != self.device {
             Some(Boundary::OtherFileSystem)
-        } else if is_in(&self.excluded) {
+        } else if path.is_some_and(|path| self.excluded.contains(path)) {
             Some(Boundary::Excluded)
         } else {
             None
         }
+    }
+
+    /// What is mounted at `path`, if it is a mount point inside the scanned directory.
+    pub(super) fn mounted(&self, path: &Path) -> Option<&Mounted> {
+        self.mount_points.get(path)
     }
 }
 
@@ -77,11 +86,20 @@ mod tests {
         }
     }
 
+    fn mounted(file_system: &str) -> Mounted {
+        Mounted {
+            device: "/dev/sda1".into(),
+            file_system: file_system.to_owned(),
+        }
+    }
+
     fn boundaries(mount_points: &[&str], excluded: &[&str]) -> Boundaries {
         Boundaries::new(
             Path::new("/data"),
             1,
-            mount_points.iter().map(PathBuf::from),
+            mount_points
+                .iter()
+                .map(|path| (PathBuf::from(path), mounted("ext4"))),
             excluded.iter().map(PathBuf::from),
         )
     }
@@ -108,6 +126,15 @@ mod tests {
         assert_eq!(file("/data/ml-lab", "weights"), Some(Boundary::Excluded));
         assert_eq!(file("/data/web-app", "weights"), None);
         assert_eq!(file("/data", "socket"), None);
+    }
+
+    #[test]
+    fn the_last_mount_on_a_path_is_the_one_that_is_there() {
+        let mounts = ["ext4", "tmpfs"].map(|name| (PathBuf::from("/data/a"), mounted(name)));
+        let boundaries = Boundaries::new(Path::new("/data"), 1, mounts, []);
+        let found = boundaries.mounted(Path::new("/data/a"));
+        assert_eq!(found, Some(&mounted("tmpfs")));
+        assert_eq!(boundaries.mounted(Path::new("/data/b")), None);
     }
 
     #[test]

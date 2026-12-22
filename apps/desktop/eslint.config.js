@@ -6,7 +6,7 @@ import tseslint from "typescript-eslint";
 const offline = "ReclaimFS works offline. Data comes from Tauri commands, never from the network.";
 
 export default defineConfig([
-  globalIgnores(["dist", "src-tauri"]),
+  globalIgnores(["dist", "src-tauri", "src/bindings.ts", "playwright-report", "test-results"]),
   js.configs.recommended,
   {
     files: ["**/*.{ts,tsx}"],

@@ -1,58 +1,66 @@
 @import "tailwindcss";
 @import "@fontsource-variable/atkinson-hyperlegible-next";
 
+/* Dark follows the system unless the user chose an appearance. */
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    &:where(:not([data-appearance="light"], [data-appearance="light"] *)) {
+      @slot;
+    }
+  }
+  &:where([data-appearance="dark"], [data-appearance="dark"] *) {
+    @slot;
+  }
+}
+
 /*
  * Water, land and dike. The three meter colours differ in lightness as well as hue, so every pair
  * stays distinct without colour vision, including used next to reserved on a full volume.
+ *
+ * `light-dark()` picks its colour by `color-scheme`.
  */
 :root {
   color-scheme: light dark;
 
-  --background: #eff5f4;
-  --foreground: #0f2a30;
-  --popover: #ffffff;
-  --popover-foreground: #0f2a30;
-  --primary: #064f61;
-  --primary-foreground: #ffffff;
-  --secondary: #dfe9e7;
-  --secondary-foreground: #0f2a30;
-  --muted: #e3ecea;
-  --muted-foreground: #4a6267;
-  --accent: #dfe9e7;
-  --accent-foreground: #0f2a30;
-  --destructive: #a8322a;
-  --border: #c5d3d1;
-  --input: #a9bbb9;
-  --ring: #064f61;
+  --background: light-dark(#eff5f4, #0b2127);
+  --foreground: light-dark(#0f2a30, #e3efee);
+  --popover: light-dark(#ffffff, #143139);
+  --popover-foreground: light-dark(#0f2a30, #e3efee);
+  --primary: light-dark(#064f61, #5fd0de);
+  --primary-foreground: light-dark(#ffffff, #0b2127);
+  --secondary: light-dark(#dfe9e7, #17363e);
+  --secondary-foreground: light-dark(#0f2a30, #e3efee);
+  --muted: light-dark(#e3ecea, #143139);
+  --muted-foreground: light-dark(#4a6267, #9db4b6);
+  --accent: light-dark(#dfe9e7, #17363e);
+  --accent-foreground: light-dark(#0f2a30, #e3efee);
+  --destructive: light-dark(#a8322a, #f29488);
+  --border: light-dark(#c5d3d1, #25454c);
+  --input: light-dark(#a9bbb9, #41656d);
+  --ring: light-dark(#064f61, #5fd0de);
 
-  --used: #064f61;
-  --available: #bfd894;
-  --reserved: #868f8c;
+  --used: light-dark(#064f61, #5fd0de);
+  --available: light-dark(#bfd894, #426a49);
+  --reserved: light-dark(#868f8c, #8f9996);
+
+  /*
+   * The map. One hue: folders step towards the background with their depth, files are calm and the
+   * rest of a folder is nearly neutral. Labels on each keep a contrast of 4.5:1, which a test checks.
+   */
+  --tile-folder-1: light-dark(#86b9c0, #2b6772);
+  --tile-folder-2: light-dark(#9ec8cc, #255963);
+  --tile-folder-3: light-dark(#b2d4d6, #204c55);
+  --tile-folder-4: light-dark(#c1dcdd, #1d454e);
+  --tile-file: light-dark(#d3e8e6, #173b44);
+  --tile-smaller: light-dark(#dde4e3, #172c31);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0b2127;
-    --foreground: #e3efee;
-    --popover: #143139;
-    --popover-foreground: #e3efee;
-    --primary: #5fd0de;
-    --primary-foreground: #0b2127;
-    --secondary: #17363e;
-    --secondary-foreground: #e3efee;
-    --muted: #143139;
-    --muted-foreground: #9db4b6;
-    --accent: #17363e;
-    --accent-foreground: #e3efee;
-    --destructive: #f29488;
-    --border: #25454c;
-    --input: #41656d;
-    --ring: #5fd0de;
+:root[data-appearance="light"] {
+  color-scheme: light;
+}
 
-    --used: #5fd0de;
-    --available: #426a49;
-    --reserved: #8f9996;
-  }
+:root[data-appearance="dark"] {
+  color-scheme: dark;
 }
 
 @theme inline {

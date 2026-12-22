@@ -1,38 +1,85 @@
 import { useState } from "react";
+import type { ScanRoot } from "@/bindings";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import type { ScanRoot } from "@/features/scan/scan";
+import { OverviewPage } from "@/features/overview/overview-page";
+import { ResultPage } from "@/features/scan/result-page";
+import type { FinishedScan } from "@/features/scan/scan";
 import { ScanView } from "@/features/scan/scan-view";
-import { VolumesView } from "@/features/volumes/volumes-view";
+import { formatSize } from "@/lib/format";
 
-/** The open scan. `run` tells one scan from the next, also of the same folder. */
-interface Scan {
-  root: ScanRoot;
-  run: number;
-}
+type Page =
+  | { name: "overview" }
+  /** `run` tells one scan from the next, also of the same folder. */
+  | { name: "scan"; root: ScanRoot; run: number }
+  | { name: "result" };
 
 export function App() {
-  const [scan, setScan] = useState<Scan | null>(null);
+  const [page, setPage] = useState<Page>({ name: "overview" });
+  const [lastScan, setLastScan] = useState<FinishedScan | null>(null);
   const [returned, setReturned] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
 
-  function open(root: ScanRoot) {
-    setScan((previous) => ({ root, run: (previous?.run ?? 0) + 1 }));
+  function start(root: ScanRoot) {
+    setAnnouncement("");
+    setPage((previous) => ({
+      name: "scan",
+      root,
+      run: previous.name === "scan" ? previous.run + 1 : 1,
+    }));
+  }
+
+  function close() {
+    setPage({ name: "overview" });
+    setReturned(true);
   }
 
   return (
     <TooltipProvider>
-      {scan ? (
-        <ScanView
-          key={scan.run}
-          root={scan.root}
-          onScan={open}
-          onClose={() => {
-            setScan(null);
-            setReturned(true);
+      {/*
+        Outlives the pages, so that the end of a scan is announced. Progress changes far too often to
+        be read out, and a failure appears as an alert.
+      */}
+      {page.name !== "overview" && (
+        <p role="status" className="sr-only">
+          {announcement}
+        </p>
+      )}
+      {page.name === "overview" && (
+        <OverviewPage
+          lastScan={lastScan}
+          onScan={start}
+          onOpenResult={() => {
+            setAnnouncement("");
+            setPage({ name: "result" });
           }}
+          focusHeading={returned}
         />
-      ) : (
-        <VolumesView onScan={open} focusHeading={returned} />
+      )}
+      {page.name === "scan" && (
+        <ScanView
+          key={page.run}
+          root={page.root}
+          onScan={start}
+          onFinished={(scanId, report) => {
+            setLastScan({ scanId, root: page.root, report, finishedAt: new Date() });
+            setAnnouncement(
+              `Scan finished. ${capitalise(formatSize(report.allocatedBytes, report.complete))} used.`,
+            );
+            setPage({ name: "result" });
+          }}
+          onCancelled={() => {
+            setAnnouncement("Scan cancelled.");
+          }}
+          onClose={close}
+        />
+      )}
+      {page.name === "result" && lastScan && (
+        <ResultPage key={lastScan.scanId} scan={lastScan} onScan={start} onClose={close} />
       )}
     </TooltipProvider>
   );
+}
+
+function capitalise(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }

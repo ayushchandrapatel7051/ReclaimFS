@@ -1,7 +1,9 @@
 //! Command line interface for `ReclaimFS`.
 
 mod format;
+mod large;
 mod scan;
+mod size;
 mod summary;
 mod table;
 
@@ -41,6 +43,8 @@ enum Command {
     },
     /// Measure a directory and list what uses the most space in it
     Scan(scan::ScanArgs),
+    /// List the largest files below a directory, wherever they are
+    Large(large::LargeArgs),
 }
 
 #[derive(Debug, Error)]
@@ -81,6 +85,7 @@ fn run(command: &Command) -> Result<ExitCode, CliError> {
     match command {
         Command::Volumes { json } => list_volumes(*json).map(|()| ExitCode::SUCCESS),
         Command::Scan(args) => scan::run(args),
+        Command::Large(args) => large::run(args),
     }
 }
 

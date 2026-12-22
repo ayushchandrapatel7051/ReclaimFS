@@ -15,7 +15,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use common::{Fixture, stderr};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const MIB: usize = 1024 * 1024;
 
@@ -33,13 +33,18 @@ fn bwrap(mounts: &[&OsStr], command: &[&OsStr]) -> Output {
     output
 }
 
-/// The command for GNU `du`, which some distributions install as `gnudu`, up to the path.
-fn du_command<'a>(arguments: &[&'a OsStr], tree: &'a Path) -> Vec<&'a OsStr> {
-    let du = if Command::new("gnudu").arg("--version").output().is_ok() {
-        "gnudu"
+/// The GNU version of a tool, which some distributions install with `gnu` in front of its name.
+fn gnu(tool: &'static str, renamed: &'static str) -> &'static str {
+    if Command::new(renamed).arg("--version").output().is_ok() {
+        renamed
     } else {
-        "du"
-    };
+        tool
+    }
+}
+
+/// The command for GNU `du`, up to the path.
+fn du_command<'a>(arguments: &[&'a OsStr], tree: &'a Path) -> Vec<&'a OsStr> {
+    let du = gnu("du", "gnudu");
     let mut command: Vec<&OsStr> = vec![du.as_ref(), "-s".as_ref(), "-B1".as_ref()];
     command.extend(arguments);
     command.push(tree.as_os_str());
@@ -73,19 +78,40 @@ fn entry<'a>(report: &'a Value, name: &str) -> &'a Value {
     largest.iter().find(|entry| entry["name"] == name).unwrap()
 }
 
-/// Scans `tree` inside the sandbox and compares the totals with `du`. `mount_point` must be directly
-/// inside the tree.
-fn scan_matches_du(mounts: &[&OsStr], tree: &Path, mount_point: &Path) -> Value {
+/// What the mount table of the sandbox says is mounted at `path`, in the shape of the report.
+fn mounted_at(mounts: &[&OsStr], path: &Path) -> Value {
+    let output = bwrap(mounts, &["cat".as_ref(), "/proc/self/mountinfo".as_ref()]);
+    let table = String::from_utf8_lossy(&output.stdout);
+    // The last line for a path is the mount that covers the others.
+    let line = table
+        .lines()
+        .rfind(|line| line.split(' ').nth(4).map(Path::new) == Some(path))
+        .unwrap();
+    let (_, file_system) = line.split_once(" - ").unwrap();
+    let mut fields = file_system.split(' ');
+    let file_system = fields.next().unwrap();
+    let device = fields.next().unwrap();
+    json!({ "device": device, "fileSystem": file_system })
+}
+
+/// Scans `path` inside the sandbox.
+fn scan(mounts: &[&OsStr], path: &Path) -> Value {
     let output = bwrap(
         mounts,
         &[
             env!("CARGO_BIN_EXE_reclaimfs").as_ref(),
             "scan".as_ref(),
             "--json".as_ref(),
-            tree.as_os_str(),
+            path.as_os_str(),
         ],
     );
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// Scans `tree` inside the sandbox and compares the totals with `du`. `mount_point` must be directly
+/// inside the tree.
+fn scan_matches_du(mounts: &[&OsStr], tree: &Path, mount_point: &Path) -> Value {
+    let report = scan(mounts, tree);
     assert_eq!(
         report["allocatedBytes"],
         reference(mounts, tree, mount_point, false),
@@ -99,6 +125,14 @@ fn scan_matches_du(mounts: &[&OsStr], tree: &Path, mount_point: &Path) -> Value 
     let mounted = entry(&report, name);
     assert_eq!(mounted["boundary"], "mountPoint", "{report}");
     assert_eq!(mounted["allocatedBytes"], 0);
+    assert_eq!(mounted["mounted"], mounted_at(mounts, mount_point));
+    for other in report["largest"].as_array().unwrap() {
+        if other["name"] != name {
+            assert_eq!(other["mounted"], Value::Null, "{report}");
+        }
+    }
+    // The fixtures are not a whole filesystem.
+    assert_eq!(report["volume"], Value::Null);
     report
 }
 
@@ -163,6 +197,11 @@ fn other_filesystem() {
     );
     assert_eq!(report["fileCount"], 1);
     assert_eq!(entry(&report, "tmp")["boundary"], "mountPoint", "{report}");
+    assert_eq!(
+        entry(&report, "tmp")["mounted"],
+        json!({ "device": "tmpfs", "fileSystem": "tmpfs" }),
+    );
+    assert_eq!(entry(&report, "file")["mounted"], Value::Null);
     assert!(du_total(&[]) >= du_total(&["-x"]) + MIB as u64);
 }
 
@@ -186,4 +225,95 @@ fn a_file_mounted_over_another() {
     let plain = du(&mounts, fixture.path(), &["-x".as_ref()]);
     let without = reference(&mounts, fixture.path(), &mount_point, false);
     assert!(plain >= without + MIB as u64, "{plain} {without}");
+}
+
+#[test]
+#[ignore = "needs bwrap"]
+fn the_last_of_two_mounts_is_the_one_that_is_named() {
+    let fixture = Fixture::new("covered-mount");
+    let source = fixture.directory("data");
+    let mount_point = fixture.directory("twice");
+    let mounts = [
+        "--bind".as_ref(),
+        source.as_os_str(),
+        mount_point.as_os_str(),
+        "--tmpfs".as_ref(),
+        mount_point.as_os_str(),
+    ];
+
+    let report = scan_matches_du(&mounts, fixture.path(), &mount_point);
+
+    assert_eq!(entry(&report, "twice")["mounted"]["fileSystem"], "tmpfs");
+}
+
+#[test]
+#[ignore = "needs bwrap"]
+fn a_whole_filesystem_shows_what_the_scan_did_not_find() {
+    let fixture = Fixture::new("whole-filesystem");
+    let mount_point = fixture.directory("disk");
+    let folder = mount_point.join("folder");
+    let mounts = ["--tmpfs".as_ref(), mount_point.as_os_str()];
+    // One file that a scan finds, and one that is deleted while the shell still holds it open. Both
+    // are on the tmpfs, which exists only inside the sandbox.
+    let fill = r#"mkdir "$0/folder" &&
+        head -c 1048576 /dev/zero >"$0/folder/file" &&
+        head -c 2097152 /dev/zero >"$0/open" &&
+        exec 3<"$0/open" && rm "$0/open" && exec "$@""#;
+    let filled = |command: &[&OsStr]| {
+        let mut all: Vec<&OsStr> = vec![
+            "sh".as_ref(),
+            "-c".as_ref(),
+            fill.as_ref(),
+            mount_point.as_os_str(),
+        ];
+        all.extend(command);
+        bwrap(&mounts, &all)
+    };
+    let scan = |path: &Path| -> Value {
+        let output = filled(&[
+            env!("CARGO_BIN_EXE_reclaimfs").as_ref(),
+            "scan".as_ref(),
+            "--json".as_ref(),
+            path.as_os_str(),
+        ]);
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let used = filled(&[
+        gnu("df", "gnudf").as_ref(),
+        "-B1".as_ref(),
+        "--output=used".as_ref(),
+        mount_point.as_os_str(),
+    ]);
+    let used = String::from_utf8_lossy(&used.stdout);
+    let used: u64 = used.lines().nth(1).unwrap().trim().parse().unwrap();
+
+    let report = scan(&mount_point);
+
+    let found = report["allocatedBytes"].as_u64().unwrap();
+    assert_eq!(
+        report["volume"],
+        json!({ "usedBytes": used, "missingBytes": used - found }),
+    );
+    assert_eq!(found, MIB as u64);
+    assert_eq!(used - found, 2 * MIB as u64);
+    assert_eq!(scan(&folder)["volume"], Value::Null);
+}
+
+#[test]
+#[ignore = "needs bwrap"]
+fn a_part_of_a_filesystem_is_not_a_whole_volume() {
+    let fixture = Fixture::new("part-mount");
+    let source = fixture.directory("data");
+    fixture.file("data/file", 4096);
+    let mount_point = fixture.directory("data-again");
+    let mounts = [
+        "--bind".as_ref(),
+        source.as_os_str(),
+        mount_point.as_os_str(),
+    ];
+
+    let report = scan(&mounts, &mount_point);
+
+    assert_eq!(report["fileCount"], 1);
+    assert_eq!(report["volume"], Value::Null);
 }

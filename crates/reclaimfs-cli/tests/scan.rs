@@ -164,6 +164,7 @@ fn json_has_the_documented_fields_and_exact_byte_counts() {
         "complete",
         "unreadableCount",
         "unreadable",
+        "volume",
         "vanishedCount",
         "largest",
         "elapsedMs",
@@ -182,8 +183,12 @@ fn json_has_the_documented_fields_and_exact_byte_counts() {
         "allocatedBytes",
         "apparentBytes",
         "fileCount",
+        "modified",
         "complete",
+        "hardLinked",
+        "countedElsewhere",
         "boundary",
+        "mounted",
     ]);
     assert_eq!(fields(&largest[0]), documented);
     assert_eq!(largest[0]["name"], "web-app");
@@ -392,54 +397,56 @@ fn large_tree(name: &str) -> Fixture {
 #[test]
 fn ctrl_c_during_the_scan_exits_with_130() {
     let tree = large_tree("cancel");
-    // The process is stopped and looked at, and only interrupted if it is provably still walking.
-    // Its signal handler is set up before the walk starts, so from then on the outcome is certain.
-    let mut caught = None;
-    for _attempt in 0..20 {
-        let mut child = Running(
-            reclaimfs()
-                .arg("scan")
-                .arg(tree.path())
-                .args(["--threads", "1"])
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap(),
-        );
-        while child.stop() {
-            if child.is_reading(tree.path()) {
-                caught = Some(child);
+    for command in ["scan", "large"] {
+        // The process is stopped and looked at, and only interrupted if it is provably still walking.
+        // Its signal handler is set up before the walk starts, so from then on the outcome is certain.
+        let mut caught = None;
+        for _attempt in 0..20 {
+            let mut child = Running(
+                reclaimfs()
+                    .arg(command)
+                    .arg(tree.path())
+                    .args(["--threads", "1"])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap(),
+            );
+            while child.stop() {
+                if child.is_reading(tree.path()) {
+                    caught = Some(child);
+                    break;
+                }
+                child.signal("-CONT");
+                thread::sleep(Duration::from_micros(200));
+            }
+            if caught.is_some() {
                 break;
             }
-            child.signal("-CONT");
-            thread::sleep(Duration::from_micros(200));
         }
-        if caught.is_some() {
-            break;
-        }
-    }
-    let mut child = caught.expect("no scan could be stopped while it was walking");
-    child.signal("-INT");
-    child.signal("-CONT");
+        let mut child = caught.expect("no scan could be stopped while it was walking");
+        child.signal("-INT");
+        child.signal("-CONT");
 
-    assert_eq!(child.wait().code(), Some(130));
-    let (mut out, mut err) = (String::new(), String::new());
-    child
-        .0
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_string(&mut out)
-        .unwrap();
-    child
-        .0
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut err)
-        .unwrap();
-    assert_eq!(out, "");
-    assert_eq!(err, "reclaimfs: the scan was cancelled\n");
+        assert_eq!(child.wait().code(), Some(130));
+        let (mut out, mut err) = (String::new(), String::new());
+        child
+            .0
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut out)
+            .unwrap();
+        child
+            .0
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut err)
+            .unwrap();
+        assert_eq!(out, "");
+        assert_eq!(err, "reclaimfs: the scan was cancelled\n");
+    }
 }
 
 #[test]

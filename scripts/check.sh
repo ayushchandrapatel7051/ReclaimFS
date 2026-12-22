@@ -63,6 +63,12 @@ check_desktop() {
     run 'TypeScript' npm --prefix "$app" run typecheck
     run 'UI tests' npm --prefix "$app" test
     run 'UI build' npm --prefix "$app" run build
+    # Where Playwright looks for Chrome. It does not search the PATH.
+    if [[ -x /opt/google/chrome/chrome ]]; then
+      run 'UI flow tests' npm --prefix "$app" run test:e2e
+    else
+      skip 'UI flow tests' 'Google Chrome is not installed: https://www.google.com/chrome/'
+    fi
   fi
 
   # The desktop crate embeds the built UI, so it comes last.

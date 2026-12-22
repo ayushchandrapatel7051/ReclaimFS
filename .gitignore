@@ -10,6 +10,8 @@
 /apps/desktop/node_modules/
 /apps/desktop/dist/
 /apps/desktop/coverage/
+/apps/desktop/playwright-report/
+/apps/desktop/test-results/
 /apps/desktop/*.tsbuildinfo
 /apps/desktop/src-tauri/target/
 /apps/desktop/src-tauri/gen/schemas/

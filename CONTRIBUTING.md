@@ -26,11 +26,17 @@ scripts/check.sh rust      # only one group
 | Group | Checks |
 |---|---|
 | `rust` | Lockfile, formatting, Clippy and tests for the core and the CLI |
-| `desktop` | ESLint, Prettier, TypeScript, UI tests, UI build, and Clippy for the desktop crate |
+| `desktop` | ESLint, Prettier, TypeScript, UI tests, UI build, UI flow tests, and Clippy for the desktop crate |
 | `deny` | Licenses, advisories and banned dependencies |
 | `commits` | Commit authorship, see [Commits](#commits) |
 
 A check that cannot run on your machine is listed as skipped, and the script exits with status 2. That is not a pass, so mention it in the pull request. CI runs everything.
+
+## Work on the UI
+
+The UI also runs in a normal browser, with an invented disk in place of the Rust side, so you need neither Rust nor the WebKitGTK headers. In `apps/desktop`, run `npm ci` and `npm run dev`, then open <http://localhost:1420/src/test/index.html>. The parameters in [`src/test/browser.ts`](apps/desktop/src/test/browser.ts) change the disk, for example to make a scan slow or a command fail.
+
+`npm run test:e2e` runs the flow tests in [`e2e/`](apps/desktop/e2e) against that page, with Playwright and axe. They use the Google Chrome on your system and start their own server on port 1434. After a failure, `npx playwright show-report` shows what happened.
 
 ## Rules that protect people's files
 

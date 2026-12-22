@@ -2,11 +2,17 @@
 //!
 //! A thin layer: every command calls into `reclaimfs-core` and returns what it says.
 
+#[cfg(test)]
+mod bindings;
 mod error;
+#[cfg(test)]
+mod permissions;
 mod scans;
 
 use std::io;
 
+use reclaimfs_core::explore::{DirectoryPage, LargeFiles, Sort, Tile};
+use reclaimfs_core::tree::NodeId;
 use reclaimfs_core::volumes::{self, Volume};
 use tauri::ipc::Channel;
 use tauri::{State, WebviewWindow};
@@ -29,7 +35,11 @@ fn main() -> tauri::Result<()> {
             list_volumes,
             pick_root,
             start_scan,
-            cancel_scan
+            cancel_scan,
+            get_children,
+            find_child,
+            get_treemap,
+            list_large_files
         ])
         .run(tauri::generate_context!())
 }
@@ -89,4 +99,68 @@ fn start_scan(
 )]
 fn cancel_scan(scan_id: u64, scans: State<'_, Scans>) {
     scans.cancel(scan_id);
+}
+
+/// Runs off the main thread, because a large result takes a while to go through.
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn get_children(
+    scan_id: u64,
+    directory: NodeId,
+    sort: Sort,
+    offset: usize,
+    limit: usize,
+    scans: State<'_, Scans>,
+) -> Result<DirectoryPage, CommandError> {
+    scans
+        .results()
+        .children(scan_id, directory, sort, offset, limit)
+}
+
+/// Runs off the main thread, because a large result takes a while to go through.
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn find_child(
+    scan_id: u64,
+    directory: NodeId,
+    sort: Sort,
+    child: NodeId,
+    scans: State<'_, Scans>,
+) -> Result<Option<usize>, CommandError> {
+    scans.results().position(scan_id, directory, sort, child)
+}
+
+/// Runs off the main thread, because a large result takes a while to go through.
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn get_treemap(
+    scan_id: u64,
+    directory: NodeId,
+    scans: State<'_, Scans>,
+) -> Result<Vec<Tile>, CommandError> {
+    scans.results().treemap(scan_id, directory)
+}
+
+/// Runs off the main thread, because a large result takes a while to go through.
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn list_large_files(
+    scan_id: u64,
+    min_bytes: u64,
+    limit: usize,
+    scans: State<'_, Scans>,
+) -> Result<LargeFiles, CommandError> {
+    scans.results().large_files(scan_id, min_bytes, limit)
 }

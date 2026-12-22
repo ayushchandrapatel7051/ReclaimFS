@@ -1,28 +1,18 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "@/app";
-import type { LargestEntry, ScanEvent, ScanReport, ScanRoot } from "./scan";
+import type { ScanEvent, ScanReport, ScanRoot } from "@/bindings";
 import { ScanView } from "./scan-view";
+
+// The list and the map have tests of their own.
+vi.mock("@/features/explore/explore-view", () => ({ ExploreView: () => null }));
 
 const GIB = 1024 ** 3;
 const data: ScanRoot = { id: 1, path: "/data/web-app" };
 const other: ScanRoot = { id: 2, path: "/data/ml-lab" };
-
-function entry(name: string, over: Partial<LargestEntry> = {}): LargestEntry {
-  return {
-    name,
-    kind: "directory",
-    allocatedBytes: GIB,
-    apparentBytes: GIB,
-    fileCount: 1,
-    complete: true,
-    boundary: null,
-    ...over,
-  };
-}
 
 function report(over: Partial<ScanReport> = {}): ScanReport {
   return {
@@ -34,8 +24,9 @@ function report(over: Partial<ScanReport> = {}): ScanReport {
     complete: true,
     unreadableCount: 0,
     unreadable: [],
+    volume: null,
     vanishedCount: 0,
-    largest: [entry("target", { allocatedBytes: 3 * GIB }), entry("notes.txt", { kind: "file" })],
+    largest: [],
     elapsedMs: 4200,
     ...over,
   };
@@ -72,6 +63,9 @@ function backend({
         });
         return start(100 + scans.length);
       }
+      // The overview asks for these after a scan. Its own tests check what it shows.
+      case "list_large_files":
+        return { count: 0, allocatedBytes: 0, files: [] };
       case "cancel_scan":
         cancelled(args.scanId as number);
         return null;
@@ -112,7 +106,7 @@ async function scan(options?: Parameters<typeof backend>[0]) {
 
 async function finish(over?: Partial<ScanReport>) {
   const mock = await scan();
-  mock.first.send({ type: "finished", report: report(over) });
+  mock.first.send({ type: "finished", scanId: 1, report: report(over) });
   return mock;
 }
 
@@ -179,82 +173,21 @@ describe("scanning", () => {
 });
 
 describe("finished", () => {
-  it("shows the space used, the counts and the largest items", async () => {
+  it("opens the result with the space used and announces it", async () => {
     await finish();
     expect(title()).toHaveTextContent(/^4\.0 GiB used$/);
     expect(title()).toHaveFocus();
+    expect(title()).toHaveAccessibleDescription(data.path);
     expect(screen.getByRole("status")).toHaveTextContent("Scan finished. 4.0 GiB used.");
-    const main = screen.getByRole("main");
-    expect(main).toHaveTextContent("12,345 files in 678 folders");
-    expect(main).toHaveTextContent("add up to 3.0 GiB");
-    expect(main).toHaveTextContent("took 4.2 seconds");
-    expect(main).not.toHaveTextContent("disappeared");
-    expect(main).not.toHaveTextContent("could not be read");
-
-    const [folder, file] = screen.getAllByRole("listitem");
-    expect(folder).toHaveTextContent("Folder: target/3.0 GiB75%");
-    expect(file).toHaveTextContent("File: notes.txt1.0 GiB25%");
-    expect(folder?.querySelector<HTMLElement>("[data-share]")?.style.width).toBe("75%");
+    expect(screen.getByRole("main")).toHaveTextContent("12,345 files in 678 folders");
+    expect(screen.getByRole("main")).not.toHaveTextContent("could not be read");
   });
 
   it("gives lower limits when folders could not be read", async () => {
-    await finish({
-      complete: false,
-      unreadableCount: 1234,
-      unreadable: Array.from({ length: 100 }, (_, index) => ({
-        path: `/data/web-app/private-${String(index)}`,
-        reason: "Permission denied (os error 13)",
-      })),
-      largest: [entry("private-0", { complete: false })],
-      vanishedCount: 2,
-    });
+    await finish({ complete: false, unreadableCount: 1234 });
     expect(title()).toHaveTextContent("At least 4.0 GiB used");
     expect(screen.getByRole("status")).toHaveTextContent("At least 4.0 GiB used.");
-    const main = screen.getByRole("main");
-    expect(main).toHaveTextContent("1,234 folders could not be read, so the real size is larger.");
-    expect(main).toHaveTextContent("add up to at least 3.0 GiB");
-    expect(main).toHaveTextContent("2 items disappeared while the scan ran.");
-    expect(main).toHaveTextContent("And 1,134 more.");
-
-    const details = screen.getByText("Folders and reasons").closest("details");
-    expect(details).not.toHaveAttribute("open");
-    await userEvent.click(screen.getByText("Folders and reasons"));
-    expect(details).toHaveAttribute("open");
-    const folders = screen.getByRole("list", { name: "Unreadable folders" });
-    expect(within(folders).getAllByRole("listitem")).toHaveLength(100);
-    expect(screen.getByRole("list", { name: "Largest items" })).toHaveTextContent(
-      "at least 1.0 GiB",
-    );
-  });
-
-  it("says why an item at a boundary has no size", async () => {
-    await finish({
-      largest: [
-        entry("disk", { boundary: "mountPoint", allocatedBytes: 0 }),
-        entry("snapshot", { boundary: "otherFileSystem", allocatedBytes: 0 }),
-        entry("skipped", { boundary: "excluded", allocatedBytes: 0 }),
-      ],
-    });
-    const items = screen.getAllByRole("listitem");
-    expect(items[0]).toHaveTextContent("Another volume is mounted here");
-    expect(items[1]).toHaveTextContent("Another filesystem");
-    expect(items[2]).toHaveTextContent("Excluded");
-    for (const item of items) {
-      expect(item).not.toHaveTextContent(/0 B|%/);
-      expect(item.querySelector("[data-share]")).toBeNull();
-    }
-  });
-
-  it("explains an empty folder", async () => {
-    await finish({ largest: [], fileCount: 0, directoryCount: 1 });
-    expect(screen.getByText("This folder is empty.")).toBeInTheDocument();
-    expect(screen.queryByRole("list")).not.toBeInTheDocument();
-  });
-
-  it("does not call a folder empty when it could not be listed", async () => {
-    await finish({ largest: [], complete: false, unreadableCount: 1 });
-    expect(screen.queryByText("This folder is empty.")).not.toBeInTheDocument();
-    expect(screen.getByText("No items in this folder could be listed.")).toBeInTheDocument();
+    expect(button("1,234 folders could not be read")).toBeInTheDocument();
   });
 
   it("scans the same folder again, deaf to the old scan", async () => {
@@ -275,7 +208,7 @@ describe("finished", () => {
 
   it("scans another folder", async () => {
     const { scans, first } = await scan({ picks: [data, null, other] });
-    first.send({ type: "finished", report: report() });
+    first.send({ type: "finished", scanId: 1, report: report() });
 
     await userEvent.click(button("Scan another folder"));
     expect(button("Scan another folder")).toHaveFocus();
@@ -288,11 +221,63 @@ describe("finished", () => {
     expect(scans[1]?.rootId).toBe(other.id);
     expect(title()).toHaveAccessibleDescription(other.path);
   });
+});
 
-  it("goes back to the volumes with the heading focused", async () => {
-    await finish();
-    await userEvent.click(button("Back to volumes"));
-    expect(await screen.findByText("No volumes found")).toHaveFocus();
+describe("the last result", () => {
+  const openResult = () => screen.queryByRole("button", { name: "Open result" });
+  const lastScan = () => screen.getByRole("region", { name: "Last scan" });
+
+  it("invites to a first scan when there is none", () => {
+    backend();
+    render(<App />);
+    expect(lastScan()).toHaveTextContent("Scan a folder to see");
+    expect(openResult()).not.toBeInTheDocument();
+  });
+
+  it("stays on the overview and opens again without a new scan", async () => {
+    const { scans } = await finish();
+    await userEvent.click(button("Back to overview"));
+    expect(title()).toHaveFocus();
+    expect(lastScan()).toHaveTextContent("4.0 GiB used");
+    expect(lastScan()).toHaveTextContent(data.path);
+
+    await userEvent.click(button("Open result"));
+    expect(title()).toHaveTextContent("4.0 GiB used");
+    expect(title()).toHaveFocus();
+    // Nothing is announced for a result that is not new.
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(scans).toHaveLength(1);
+  });
+
+  it.each<[string, ScanEvent]>([
+    ["cancelled", { type: "cancelled" }],
+    ["failed", { type: "failed", error: { code: "scan_failed", message: "no" } }],
+  ])("is kept when a new scan is %s", async (_, end) => {
+    const { scans } = await finish();
+    await userEvent.click(button("Scan again"));
+    await waitFor(() => {
+      expect(scans).toHaveLength(2);
+    });
+    scans[1]?.send(end);
+    await userEvent.click(button("Back to overview"));
+    await userEvent.click(button("Open result"));
+    expect(title()).toHaveTextContent("4.0 GiB used");
+  });
+
+  it("is replaced when a newer scan finishes", async () => {
+    const { scans } = await finish();
+    await userEvent.click(button("Scan again"));
+    await waitFor(() => {
+      expect(scans).toHaveLength(2);
+    });
+    scans[1]?.send({
+      type: "finished",
+      scanId: 2,
+      report: report({ allocatedBytes: 6 * GIB }),
+    });
+    await userEvent.click(button("Back to overview"));
+    expect(lastScan()).toHaveTextContent("6.0 GiB used");
+    expect(lastScan()).not.toHaveTextContent("4.0 GiB used");
   });
 });
 
@@ -313,7 +298,7 @@ describe("cancelling", () => {
     expect(title()).toHaveFocus();
     expect(screen.getByRole("status")).toHaveTextContent("Scan cancelled.");
     expect(button("Scan again")).toBeInTheDocument();
-    expect(button("Back to volumes")).toBeInTheDocument();
+    expect(button("Back to overview")).toBeInTheDocument();
   });
 
   it("cancels once the id arrives if the user was faster", async () => {
@@ -334,7 +319,15 @@ describe("cancelling", () => {
 
 describe("leaving during a scan", () => {
   function open() {
-    return render(<ScanView root={data} onScan={vi.fn()} onClose={vi.fn()} />);
+    return render(
+      <ScanView
+        root={data}
+        onScan={vi.fn()}
+        onFinished={vi.fn()}
+        onCancelled={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
   }
 
   it("cancels the scan", async () => {
@@ -370,7 +363,7 @@ describe("leaving during a scan", () => {
     await waitFor(() => {
       expect(scans).toHaveLength(1);
     });
-    scans[0]?.send({ type: "finished", report: report() });
+    scans[0]?.send({ type: "finished", scanId: 1, report: report() });
     await act(() => Promise.resolve());
     view.unmount();
     expect(cancelled).not.toHaveBeenCalled();
@@ -400,6 +393,6 @@ describe("failure", () => {
     expect(title()).toHaveTextContent("Scan failed");
     expect(title()).toHaveFocus();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-    expect(button("Back to volumes")).toBeInTheDocument();
+    expect(button("Back to overview")).toBeInTheDocument();
   });
 });

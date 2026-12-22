@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatCount, formatDuration, formatQuantity, formatShare } from "./format";
+import {
+  formatBytes,
+  formatCount,
+  formatDate,
+  formatDuration,
+  formatQuantity,
+  formatShare,
+  formatSize,
+  formatTime,
+  lastPart,
+} from "./format";
 
 const KIB = 1024;
 const MIB = 1024 * KIB;
@@ -8,7 +18,7 @@ const TIB = 1024 * GIB;
 const PIB = 1024 * TIB;
 
 describe("formatBytes", () => {
-  // The first rows repeat the cases in crates/reclaimfs-cli/src/table.rs. Both must agree.
+  // The first rows repeat the cases in crates/reclaimfs-cli/src/format.rs. Both must agree.
   it.each([
     [0, "0 B"],
     [1023, "1023 B"],
@@ -80,5 +90,34 @@ describe("formatDuration", () => {
     [125_000, "2 minutes 5 seconds"],
   ])("formats %d ms as %s", (milliseconds, expected) => {
     expect(formatDuration(milliseconds)).toBe(expected);
+  });
+});
+
+describe("formatSize", () => {
+  it("says when a size is a lower limit", () => {
+    expect(formatSize(MIB, true)).toBe("1.0 MiB");
+    expect(formatSize(MIB, false)).toBe("at least 1.0 MiB");
+  });
+});
+
+describe("formatDate", () => {
+  it("writes the month as a word", () => {
+    expect(formatDate(Date.UTC(2026, 11, 22, 12) / 1000)).toBe("22 Dec 2026");
+  });
+});
+
+describe("formatTime", () => {
+  it("counts to 24 hours, with seconds", () => {
+    expect(formatTime(new Date(2026, 11, 22, 14, 5, 9))).toBe("14:05:09");
+  });
+});
+
+describe("lastPart", () => {
+  it.each([
+    ["/data/web-app", "web-app"],
+    ["web-app", "web-app"],
+    ["/", "/"],
+  ])("shortens %s to %s", (path, expected) => {
+    expect(lastPart(path)).toBe(expected);
   });
 });

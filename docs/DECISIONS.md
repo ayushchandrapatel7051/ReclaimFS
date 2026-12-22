@@ -140,14 +140,28 @@ A small implementation of the FreeDesktop.org specification inside `reclaimfs-cl
 
 ### 21. Drawing the treemap
 
-`d3-hierarchy` calculates the layout and a canvas draws it, from Phase 2. Apache ECharts comes in Phase 5 for timelines and comparisons.
+`d3-hierarchy` calculates the layout and a canvas draws it. Apache ECharts comes in Phase 5 for timelines and comparisons.
 
-**Why:** the treemap needs its own zoom, hit testing and keyboard control. The other charts are standard.
-**Changes if:** a prototype in Phase 2 shows ECharts handles 2,000 tiles with keyboard control.
+**Why:** the treemap needs its own zoom, hit testing and keyboard control. The other charts are standard. With 2,000 tiles the layout takes about 1 ms and the drawing 2 to 4 ms, so the map is simply drawn again whenever its size changes.
+**Changes if:** a map has to show far more tiles at once.
 
 ### 22. Two tools for UI tests
 
-Playwright tests the UI in a browser with mocked IPC. WebdriverIO tests the packaged app.
+Playwright tests the UI in a browser with mocked IPC, and uses the Google Chrome that is installed. WebdriverIO tests the packaged app.
 
-**Why:** Playwright cannot attach to the WebKitGTK view that Tauri uses on Linux.
-**Changes if:** that changes.
+**Why:** Playwright cannot attach to the WebKitGTK view that Tauri uses on Linux. The browsers that it would download are several hundred megabytes, and its WebKit is a build of its own, so it would not say more about the real app. The runners of GitHub come with Chrome.
+**Changes if:** Playwright learns to attach to WebKitGTK, or the runners no longer come with Chrome.
+
+### 23. TypeScript types from `ts-rs`
+
+The types that cross the IPC boundary are generated from the Rust types. The functions that call the commands are written by hand.
+
+**Why:** `tauri-specta` would generate those functions too, but its version for Tauri 2 is still a release candidate. `ts-rs` is stable, understands the `serde` attributes that the types need anyway, and is compiled only for the test that compares the generated file.
+**Changes if:** `tauri-specta` 2 is released.
+
+### 24. Every entry stays in memory
+
+The scan tree keeps every file, also the smallest ones.
+
+**Why:** an entry takes 80 bytes, so a disk with a million entries needs 80 MB while its result is open. Folding small files into their directory would save up to nine tenths of that, but opening such a directory would have to read the disk again and could show other numbers than the map next to it.
+**Changes if:** people scan disks with more than about five million entries.

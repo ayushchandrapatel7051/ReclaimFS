@@ -1,5 +1,10 @@
 const UNITS = ["KiB", "MiB", "GiB", "TiB", "PiB"] as const;
 
+/** One order for everyone, because 03/04 is a different day in different countries. */
+const DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const DATE_TIME = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
+const TIME = new Intl.DateTimeFormat("en-GB", { timeStyle: "medium" });
+
 /** Formats a byte count the way `reclaimfs volumes` prints it, for example `1.5 GiB`. */
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${String(bytes)} B`;
@@ -24,6 +29,11 @@ export function formatShare(part: number, whole: number): string {
   return `${percent.toFixed(0)}%`;
 }
 
+/** Formats a size that is a lower limit if something below could not be read. */
+export function formatSize(bytes: number, complete: boolean): string {
+  return `${complete ? "" : "at least "}${formatBytes(bytes)}`;
+}
+
 /** Formats a whole number with thousands separators. */
 export function formatCount(count: number): string {
   return count.toLocaleString("en-US");
@@ -44,4 +54,24 @@ export function formatDuration(milliseconds: number): string {
   const rest = seconds % 60;
   const minutes = formatQuantity((seconds - rest) / 60, "minute");
   return rest === 0 ? minutes : `${minutes} ${formatQuantity(rest, "second")}`;
+}
+
+/** Formats a time in Unix seconds as a date, for example `22 Dec 2026`. */
+export function formatDate(seconds: number): string {
+  return DATE.format(new Date(seconds * 1000));
+}
+
+/** Formats a moment with its time of day, for example `22 Dec 2026, 14:05`. */
+export function formatDateTime(date: Date): string {
+  return DATE_TIME.format(date);
+}
+
+/** Formats a time of day to the second, for example `14:05:09`. */
+export function formatTime(date: Date): string {
+  return TIME.format(date);
+}
+
+/** The last part of a path, for example `web-app`. Only `/` has none and stays as it is. */
+export function lastPart(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1) || path;
 }

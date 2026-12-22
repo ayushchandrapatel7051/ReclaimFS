@@ -1,6 +1,6 @@
 # Architecture
 
-The volume list and the folder scanner exist today. Every other part is marked with the phase of the [plan](../PLAN.md) that builds it. For what the product does see [SPEC.md](SPEC.md), for the rules about removing data [SAFETY.md](SAFETY.md), and for the reasons behind choices [DECISIONS.md](DECISIONS.md).
+The volume list, the folder scanner, and the views that explore a scan exist today. Every other part is marked with the phase of the [plan](../PLAN.md) that builds it. For what the product does see [SPEC.md](SPEC.md), for the rules about removing data [SAFETY.md](SAFETY.md), and for the reasons behind choices [DECISIONS.md](DECISIONS.md).
 
 - [Crates](#crates)
 - [Scanner](#scanner)
@@ -41,7 +41,8 @@ Core is one crate with modules because module boundaries are cheap to move while
 |---|---|---|
 | `volumes` | Mount table and capacities | exists |
 | `scan` | Walk, boundaries, progress, cancellation | exists |
-| `tree` | Entries in memory, totals, queries | exists, more queries in 2 |
+| `tree` | Entries in memory and their totals | exists |
+| `explore` | Questions about a finished scan: pages of a directory, tiles of a map, large files | exists |
 | `detect` | Detectors, projects, Git state, categories | 3 |
 | `duplicates` | Exact duplicate pipeline | 4 |
 | `store` | SQLite, migrations, retention | 4, 5 |
@@ -114,7 +115,7 @@ That is 48 bytes per entry. With an average name of about 20 bytes, one million 
 - **Building.** The walker's threads send batches over a bounded channel to a single builder thread that owns the `Vec`. No locks are needed.
 - **Totals.** Parents are stored before their contents, so one loop from the last entry to the first adds every total to its parent. There is no recursion, so deep trees cannot overflow the stack.
 - **After the scan** the tree is wrapped in an `Arc` and never changes. The UI can read it while anything else runs.
-- **Very large scans** (Phase 2, if measurements show a need). From two million entries on, files under 64 KiB are folded into counters on their directory. In `/usr/share` and `/usr/lib` of an Ubuntu system, directories and files of at least 64 KiB were 11% of all entries, so the tree shrinks by almost nine tenths. Opening such a directory in the UI reads that one directory again to list its small files.
+- **Every entry stays in the tree**, however small ([decision 24](DECISIONS.md#24-every-entry-stays-in-memory)).
 
 ## Detectors
 
@@ -153,7 +154,7 @@ pub struct Finding {
 
 Phase 4. The stages are in [SPEC.md](SPEC.md#6-duplicate-detection).
 
-- Files below 1 MiB are ignored by default, and the limit cannot go below 64 KiB, so folded files never matter here.
+- Files below 1 MiB are ignored by default, and the limit cannot go below 64 KiB, because small files cost a lot of reading for little space.
 - The comparison before the full hash reads the first and last 16 KiB. It removes most candidates for the price of two reads.
 - Hashing streams through fixed buffers, so memory depends on the number of threads and not on file sizes.
 - Hashes are cached with size, mtime and ctime. Ctime matters because tools can set mtime back. A reused inode number has a newer ctime, so it never matches an old row.
@@ -312,23 +313,24 @@ Commands return plain data types. Errors have the form `{ "code": "scan_already_
 
 | Command | Phase |
 |---|---|
-| `list_volumes`, `pick_root`, `start_scan`, `cancel_scan` | exists |
-| `get_children`, `get_treemap`, `list_large_files` | 2 |
+| `list_volumes`, `pick_root`, `start_scan`, `cancel_scan`, `get_children`, `find_child`, `get_treemap`, `list_large_files` | exists |
 | `list_findings`, `list_projects` | 3 |
 | `find_duplicates`, `list_duplicate_groups` | 4 |
 | `list_snapshots`, `compare_snapshots` | 5 |
 | `preview_cleanup`, `run_cleanup`, `list_history`, `preview_restore`, `preview_purge` | 6 |
 
-- **The tree stays in Rust.** `get_children` returns one page of one directory. `get_treemap` returns at most 2,000 tiles and combines the rest into "smaller items".
+- **The tree stays in Rust.** `get_children` returns one page of one directory, at most 1,000 entries. The order of the last four directories is kept, so scrolling does not sort again. `find_child` tells the UI in which row an entry is, so the list can jump to what was picked on the map. `get_treemap` returns at most 2,000 tiles: the largest entries at any depth, the directories around them, and one tile per directory for everything smaller.
+- **One result is kept.** The last scan that finished stays in memory until a newer one finishes, so a cancelled scan does not take the old result away. A question about any other scan gets `unknown_scan`, and the UI offers to scan again.
 - **Progress** uses a Tauri `Channel`, which delivers in order and is meant for streaming, instead of the event system. The first message is sent as soon as the scan starts, then at most ten per second.
 - **Paths.** The UI receives a display string and an id made of scan and node. `pick_root` opens the folder dialog on the Rust side and also returns an id, so no path ever has to survive a round trip through JavaScript.
 - **Numbers.** Sizes are JSON numbers, exact up to 2^53 bytes, about 9 PB. Inode numbers can be larger and are not sent.
-- **Types.** TypeScript types are written by hand while there are few. From Phase 2 they are generated from the Rust types, so the two cannot drift apart.
+- **Types.** `apps/desktop/src/bindings.ts` is generated from the Rust types ([decision 23](DECISIONS.md#23-typescript-types-from-ts-rs)). A test fails when it is out of date and says how to update it. Each command has one function that calls it, written by hand.
 
 ## Concurrency and cancellation
 
 - Core uses threads, not async. File I/O on Linux blocks a thread either way, and plain threads are easier to debug. Tauri commands start the work on its own thread and return.
 - Up to 8 walker threads on SSDs and 2 on rotating disks, read from `queue/rotational` in sysfs, and never more than the processor can run. With a warm cache, 16 threads needed [about a quarter less time](BENCHMARKS.md#scanner) than 8, but took the whole processor. The value for rotating disks is an estimate that no measurement has confirmed. `--threads` overrides both.
+- A disk that stopped responding can block a system call forever, and nothing can end the thread that waits for it. So each volume is measured on its own thread, and after two seconds the list is returned without the sizes that are still missing. While such a thread hangs, asking again does not start another one for that disk. A scan has no time limit.
 - One scan per volume at a time. A second request gets `scan_already_running`.
 - Cancellation is a shared `AtomicBool`. A scan checks it for every entry, and at least every 20 ms while it waits for the disk. Hashing (Phase 4) checks it after every 1 MiB.
 - Channels are bounded, so a slow consumer slows the producer instead of filling memory.
@@ -341,16 +343,16 @@ These are goals, not measurements. The results are in [BENCHMARKS.md](BENCHMARKS
 | Target | Goal | How it is measured |
 |---|---|---|
 | Application start | under 2 s | Process start to the first volume list on screen, median of 10, cold and warm reported separately |
-| Idle memory | under 150 MB | Sum of `Pss` in `/proc/<pid>/smaps_rollup` over the app and its WebKit processes, 60 s after start, no scan loaded |
+| Idle memory | under 100 MB of its own | Sum of `Pss_Anon` in `/proc/<pid>/smaps_rollup` over the app and its WebKit processes, 60 s after start, no scan loaded. [Why not all memory](BENCHMARKS.md#idle-memory) |
 | Scan tree | under 100 bytes per entry | Heap growth over a generated tree of one million entries |
 | First scan feedback | under 500 ms | `start_scan` call to first progress shown |
 | Scan of 1 million files on NVMe | under 30 s | Generated tree, median of 5. Page cache, dentries and inodes are dropped before each run with `echo 3 > /proc/sys/vm/drop_caches` as root. The warm figure is reported next to it |
+| Opening a directory | under 100 ms | 95th percentile over 1,000 random directories of the same tree |
+| Treemap | under 500 ms, at most 2,000 tiles | Map of the whole tree, median of 5 |
 | UI updates while scanning | 5 to 10 per second | Progress messages counted in the web view |
 | Reaction to cancel | under 200 ms | Cancel call to scan thread ended, on the same tree |
 | Idle CPU | under 1% | CPU time of all processes over 5 minutes |
 | Network | none | Full UI test run inside a network namespace without interfaces |
-
-Idle memory misses its goal. An empty WebKitGTK window already needs more than that, so the [goal was wrong](BENCHMARKS.md#idle-memory), and Phase 2 sets a new one.
 
 ## Testing
 
@@ -361,7 +363,7 @@ Idle memory misses its goal. An empty WebKitGTK window already needs more than t
 | Mount fixtures | The same, inside `bwrap` without root | Bind mounts, nested filesystems | now |
 | Disk images | The same, on images mounted as root and tested as a normal user | XFS, Btrfs, shared extents | Phase 4 |
 | Components | Vitest with mocked IPC | UI logic | now |
-| UI flows | Playwright in a browser with mocked IPC | Navigation, keyboard, accessibility | Phase 2 |
+| UI flows | Playwright in a browser with mocked IPC | Navigation, keyboard, accessibility | now |
 | Packaged app | WebdriverIO with `@wdio/tauri-service` | The real app end to end | Phase 7 |
 
 Playwright cannot attach to the WebKitGTK view that Tauri uses on Linux, so it tests the UI in a browser and WebdriverIO tests the packaged app.

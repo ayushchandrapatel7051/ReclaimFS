@@ -8,6 +8,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "pick_root",
         "start_scan",
         "cancel_scan",
+        "get_children",
+        "find_child",
+        "get_treemap",
+        "list_large_files",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))?;
     Ok(())

@@ -9,7 +9,7 @@ This file says what is built in which order and how to tell that a step is finis
 - [docs/SAFETY.md](docs/SAFETY.md): the rules for removing data
 - [docs/DECISIONS.md](docs/DECISIONS.md): what was decided, and why
 
-**Status:** pre-alpha. ReclaimFS lists volumes and measures a folder of your choice, in the terminal and on the desktop. Phase 1 is finished except for one measurement with a cold cache. Nothing is ever deleted.
+**Status:** pre-alpha. ReclaimFS lists volumes, measures a folder of your choice and shows what fills it: as a list, as a treemap and by its largest files. Phases 1 and 2 are finished except for one measurement with a cold cache. Nothing is ever deleted.
 
 ## What v0.1 does
 
@@ -145,27 +145,27 @@ This walker stays in the test suite as the yardstick for the fast one.
 
 2 weeks, v0.1.
 
-- [ ] `get_children` with sorting and pages, and an explorer that only draws visible rows.
-- [ ] `get_treemap` and a canvas treemap with zoom, breadcrumbs, details on hover and full keyboard control.
-- [ ] Every view also available as a table.
-- [ ] Overview: all volumes with reserved space, largest directories and files, the last scan and whether it was complete.
-- [ ] The gap between used space and what the scan found, with unreadable directories listed.
-- [ ] Mount points inside a tree name the volume they lead to.
-- [ ] Volumes whose size could not be read are listed as unknown. Today they are left out, with a warning on stderr only.
-- [ ] A time limit for measuring each volume. Today one disk that stopped responding blocks the whole list.
-- [ ] `list_large_files`, and `reclaimfs large <path> --min-size 500M`.
-- [ ] Light and dark appearance.
-- [ ] Empty, loading, incomplete and error states for every view.
-- [ ] TypeScript types generated from Rust.
-- [ ] Fold small files in very large scans, if a need for it shows. Phase 1 measured 80 bytes per entry, which is 800 MB for ten million.
-- [ ] A new goal for idle memory. The old one, 150 MB, is less than [WebKitGTK needs](docs/BENCHMARKS.md#idle-memory) for an empty window.
+- [x] `get_children` with sorting and pages, and an explorer that only draws visible rows.
+- [x] `get_treemap` and a canvas treemap with zoom, breadcrumbs, details on hover and full keyboard control.
+- [x] Every view also available as a table.
+- [x] Overview: all volumes with reserved space, largest directories and files, the last scan and whether it was complete.
+- [x] The gap between used space and what the scan found, with unreadable directories listed.
+- [x] Mount points inside a tree name the volume they lead to.
+- [x] Volumes whose size could not be read are listed as unknown, with the reason.
+- [x] A time limit for measuring each volume, so that one disk that stopped responding does not block the whole list.
+- [x] `list_large_files`, and `reclaimfs large <path> --min-size 500M`.
+- [x] Light and dark appearance.
+- [x] Empty, loading, incomplete and error states for every view.
+- [x] TypeScript types generated from Rust.
+- [x] Decide whether very large scans need small files folded together. They [do not for now](docs/DECISIONS.md#24-every-entry-stays-in-memory).
+- [x] A new goal for idle memory that [counts only what is ours](docs/BENCHMARKS.md#idle-memory).
 
 | Exit criterion | Settled by |
 |---|---|
-| Opening a directory in a tree of a million entries takes under 100 ms (95th percentile) | Benchmark over 1,000 random directories |
-| The treemap of that tree appears within 500 ms and has at most 2,000 tiles | Benchmark and unit test |
+| Opening a directory in a tree of a million entries takes under 100 ms (95th percentile) | [`bench_explore`](docs/BENCHMARKS.md#explorer-and-treemap) over 1,000 random directories |
+| The treemap of that tree appears within 500 ms and has at most 2,000 tiles | `bench_explore` and a unit test of `explore::treemap` |
 | 5 to 10 progress updates per second are sent during a scan | Unit test of the throttle in Rust |
-| Everything can be reached by keyboard, with no serious accessibility findings | Playwright with axe |
+| Everything can be reached by keyboard, with no serious accessibility findings | `npm run test:e2e` in `apps/desktop`, Playwright with axe |
 | Start under 2 s, idle memory under its new goal | `docs/BENCHMARKS.md` |
 
 ---

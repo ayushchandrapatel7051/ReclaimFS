@@ -11,7 +11,7 @@ use std::fmt;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::scan::Entry;
 
@@ -19,7 +19,8 @@ use crate::scan::Entry;
 const NONE: u32 = u32::MAX;
 
 /// Identifies one entry of one [`ScanTree`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct NodeId(u32);
 
 impl NodeId {
@@ -33,6 +34,7 @@ impl NodeId {
 
 /// What an entry is. Symlinks are never followed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
     /// A directory.
@@ -47,6 +49,7 @@ pub enum Kind {
 
 /// Why the scan stopped at an entry. Such an entry is in the tree, but it has no size and no contents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum Boundary {
     /// Something else is mounted here. This includes bind mounts, whose contents would otherwise be
@@ -382,6 +385,12 @@ impl ScanTree {
         NodeRef { tree: self, id }
     }
 
+    /// Looks up an entry by an id that may come from elsewhere, such as the user interface.
+    #[must_use]
+    pub fn get(&self, id: NodeId) -> Option<NodeRef<'_>> {
+        (id.index() < self.nodes.len()).then_some(NodeRef { tree: self, id })
+    }
+
     /// Every entry, directories before their contents. The order is otherwise arbitrary and can
     /// differ between two scans of the same directory.
     pub fn nodes(&self) -> impl Iterator<Item = NodeRef<'_>> {
@@ -504,6 +513,15 @@ impl<'a> NodeRef<'a> {
     #[must_use]
     pub fn is_complete(self) -> bool {
         self.data().flags & INCOMPLETE == 0
+    }
+
+    /// The directory that holds this entry. `None` for the scanned directory.
+    #[must_use]
+    pub fn parent(self) -> Option<Self> {
+        (self.id != NodeId::ROOT).then(|| Self {
+            tree: self.tree,
+            id: NodeId(self.data().parent),
+        })
     }
 
     /// The entries of a directory, in no particular order.

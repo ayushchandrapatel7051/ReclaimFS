@@ -1,0 +1,426 @@
+//! The result of the last finished scan, and the questions that the UI asks about it.
+//!
+//! A tree can have millions of entries, so the lock is held only to look something up or to store it.
+//! Sorting, searching and dropping happen outside it.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use reclaimfs_core::explore::{self, DirectoryPage, LargeFiles, Listing, Sort, Tile};
+use reclaimfs_core::scan::Scan;
+use reclaimfs_core::tree::NodeId;
+
+use crate::error::{CommandError, ErrorCode};
+
+/// The most entries in one page, whatever the UI asks for.
+const MAX_PAGE_ENTRIES: usize = 1000;
+
+/// The most large files in one answer, whatever the UI asks for.
+const MAX_LARGE_FILES: usize = 1000;
+
+/// How many sorted directories are kept, so that scrolling through one does not sort it again.
+const KEPT_LISTINGS: usize = 4;
+
+/// Holds one result. A newer one replaces it.
+#[derive(Debug, Default)]
+pub(crate) struct Results(Mutex<Option<Kept>>);
+
+#[derive(Debug)]
+struct Kept {
+    scan_id: u64,
+    scan: Arc<Scan>,
+    /// The most recently used last. They are part of this, so that they go when the scan goes.
+    listings: Vec<(ListingKey, Arc<Listing>)>,
+}
+
+type ListingKey = (NodeId, Sort);
+
+impl Results {
+    fn lock(&self) -> MutexGuard<'_, Option<Kept>> {
+        // Every change leaves the data usable, so a panic cannot leave it half done.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Replaces the kept result.
+    pub(super) fn keep(&self, scan_id: u64, scan: Scan) {
+        let kept = Kept {
+            scan_id,
+            scan: Arc::new(scan),
+            listings: Vec::new(),
+        };
+        let replaced = self.lock().replace(kept);
+        // A statement of its own, so that the lock is released before the old tree is dropped.
+        drop(replaced);
+    }
+
+    /// One page of the contents of a directory.
+    pub(crate) fn children(
+        &self,
+        scan_id: u64,
+        directory: NodeId,
+        sort: Sort,
+        offset: usize,
+        limit: usize,
+    ) -> Result<DirectoryPage, CommandError> {
+        let (scan, listing) = self.listing(scan_id, (directory, sort))?;
+        Ok(listing.page(&scan, offset, limit.min(MAX_PAGE_ENTRIES)))
+    }
+
+    /// The position of an entry among the sorted contents of a directory. `None` if it is not
+    /// directly in it.
+    pub(crate) fn position(
+        &self,
+        scan_id: u64,
+        directory: NodeId,
+        sort: Sort,
+        child: NodeId,
+    ) -> Result<Option<usize>, CommandError> {
+        let (_, listing) = self.listing(scan_id, (directory, sort))?;
+        Ok(listing.position(child))
+    }
+
+    /// What a map of a directory shows.
+    pub(crate) fn treemap(
+        &self,
+        scan_id: u64,
+        directory: NodeId,
+    ) -> Result<Vec<Tile>, CommandError> {
+        let scan = self.scan(scan_id)?;
+        explore::treemap(&scan, directory).ok_or_else(unknown_directory)
+    }
+
+    /// The files that use at least `min_bytes`.
+    pub(crate) fn large_files(
+        &self,
+        scan_id: u64,
+        min_bytes: u64,
+        limit: usize,
+    ) -> Result<LargeFiles, CommandError> {
+        let scan = self.scan(scan_id)?;
+        let limit = limit.min(MAX_LARGE_FILES);
+        Ok(explore::large_files(&scan, min_bytes, limit))
+    }
+
+    fn scan(&self, scan_id: u64) -> Result<Arc<Scan>, CommandError> {
+        match &*self.lock() {
+            Some(kept) if kept.scan_id == scan_id => Ok(Arc::clone(&kept.scan)),
+            _ => Err(unknown_scan()),
+        }
+    }
+
+    /// The sorted contents of a directory, from the cache if they are there.
+    fn listing(
+        &self,
+        scan_id: u64,
+        key: ListingKey,
+    ) -> Result<(Arc<Scan>, Arc<Listing>), CommandError> {
+        let scan = self.scan(scan_id)?;
+        let cached = self.lock().as_ref().and_then(|kept| {
+            if kept.scan_id != scan_id {
+                return None;
+            }
+            let found = kept.listings.iter().find(|(kept_key, _)| *kept_key == key);
+            found.map(|(_, listing)| Arc::clone(listing))
+        });
+        let listing = match cached {
+            Some(listing) => listing,
+            // Two requests can both get here. Each sorts, and the second replaces the first.
+            None => Arc::new(Listing::new(&scan, key.0, key.1).ok_or_else(unknown_directory)?),
+        };
+        self.remember(scan_id, key, Arc::clone(&listing));
+        Ok((scan, listing))
+    }
+
+    /// Makes a listing the most recently used one. Does nothing if its scan was replaced meanwhile.
+    fn remember(&self, scan_id: u64, key: ListingKey, listing: Arc<Listing>) {
+        let mut guard = self.lock();
+        let Some(kept) = guard.as_mut().filter(|kept| kept.scan_id == scan_id) else {
+            return;
+        };
+        kept.listings.retain(|(kept_key, _)| *kept_key != key);
+        let excess = (kept.listings.len() + 1).saturating_sub(KEPT_LISTINGS);
+        let evicted: Vec<_> = kept.listings.drain(..excess).collect();
+        kept.listings.push((key, listing));
+        drop(guard);
+        drop(evicted);
+    }
+}
+
+fn unknown_scan() -> CommandError {
+    CommandError::new(
+        ErrorCode::UnknownScan,
+        "the result of this scan is no longer kept, scan the folder again",
+    )
+}
+
+fn unknown_directory() -> CommandError {
+    CommandError::new(
+        ErrorCode::UnknownDirectory,
+        "this folder is not in the scan, go back to the scanned folder",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, File};
+    use std::io::Write;
+    use std::path::Path;
+    use std::sync::mpsc;
+
+    use reclaimfs_core::explore::{SortKey, TileContent};
+
+    use super::super::tests::{Fixture, Held, TIMEOUT, scan_all};
+    use super::super::{ScanEvent, Scans};
+    use super::*;
+
+    const BY_NAME: Sort = Sort {
+        key: SortKey::Name,
+        descending: false,
+    };
+
+    fn write(path: &Path, bytes: usize) {
+        File::create_new(path)
+            .unwrap()
+            .write_all(&vec![1; bytes])
+            .unwrap();
+    }
+
+    fn finished_id(events: &[ScanEvent]) -> u64 {
+        match events.last() {
+            Some(ScanEvent::Finished { scan_id, .. }) => *scan_id,
+            other => panic!("expected a report, got {other:?}"),
+        }
+    }
+
+    /// Scans the fixture and returns the root id and the scan id.
+    fn scanned(scans: &Scans, fixture: &Fixture) -> (usize, u64) {
+        let root = scans.add_root(fixture.0.clone()).id;
+        (root, finished_id(&scan_all(scans, root)))
+    }
+
+    fn names(page: &DirectoryPage) -> Vec<&str> {
+        page.items
+            .iter()
+            .map(|item| item.info.name.to_str().unwrap())
+            .collect()
+    }
+
+    fn assert_unknown_scan(scans: &Scans, scan_id: u64) {
+        let results = scans.results();
+        let errors = [
+            results
+                .children(scan_id, NodeId::ROOT, BY_NAME, 0, 10)
+                .unwrap_err(),
+            results
+                .position(scan_id, NodeId::ROOT, BY_NAME, NodeId::ROOT)
+                .unwrap_err(),
+            results.treemap(scan_id, NodeId::ROOT).unwrap_err(),
+            results.large_files(scan_id, 0, 10).unwrap_err(),
+        ];
+        for error in errors {
+            assert_eq!(error.code, ErrorCode::UnknownScan, "{error:?}");
+        }
+    }
+
+    fn assert_kept(scans: &Scans, scan_id: u64) {
+        let page = scans
+            .results()
+            .children(scan_id, NodeId::ROOT, BY_NAME, 0, 10);
+        assert_eq!(page.unwrap().total, 2);
+    }
+
+    #[test]
+    fn a_finished_scan_answers_for_pages_a_map_and_large_files() {
+        let fixture = Fixture::new("queries");
+        write(&fixture.0.join("web-app/bundle"), 100_000);
+        let scans = Scans::default();
+        let (_, id) = scanned(&scans, &fixture);
+        let results = scans.results();
+
+        let page = results.children(id, NodeId::ROOT, BY_NAME, 1, 10).unwrap();
+        assert_eq!((page.total, page.offset), (2, 1));
+        assert_eq!(names(&page), ["web-app"]);
+        let web_app = page.items[0].id;
+        let position = |child| results.position(id, NodeId::ROOT, BY_NAME, child);
+        assert_eq!(position(web_app), Ok(Some(1)));
+        assert_eq!(position(NodeId::ROOT), Ok(None));
+        let inside = results.children(id, web_app, BY_NAME, 0, 10).unwrap();
+        assert_eq!(names(&inside), ["bundle"]);
+
+        let tiles = results.treemap(id, web_app).unwrap();
+        assert_eq!(tiles.len(), 2, "{tiles:?}");
+        assert!(
+            matches!(&tiles[1].content, TileContent::Item { name, .. } if name == "bundle"),
+            "{tiles:?}"
+        );
+
+        let large = results.large_files(id, 100_000, 10).unwrap();
+        assert_eq!(large.count, 1);
+        assert_eq!(large.files[0].path, fixture.0.join("web-app/bundle"));
+    }
+
+    #[test]
+    fn nothing_is_known_before_a_scan_or_about_another_id() {
+        let scans = Scans::default();
+        assert_unknown_scan(&scans, 1);
+
+        let fixture = Fixture::new("other-id");
+        let (_, id) = scanned(&scans, &fixture);
+        assert_unknown_scan(&scans, id + 1);
+    }
+
+    #[test]
+    fn a_file_or_a_missing_id_is_no_directory() {
+        let fixture = Fixture::new("no-directory");
+        let scans = Scans::default();
+        let (_, id) = scanned(&scans, &fixture);
+        let results = scans.results();
+        let page = results.children(id, NodeId::ROOT, BY_NAME, 0, 1).unwrap();
+        assert_eq!(names(&page), ["notes"]);
+        // There is no way to make an id but to receive one, as the UI sends it.
+        let missing: NodeId = serde_json::from_str("999").unwrap();
+
+        for directory in [page.items[0].id, missing] {
+            let errors = [
+                results.children(id, directory, BY_NAME, 0, 10).unwrap_err(),
+                results
+                    .position(id, directory, BY_NAME, directory)
+                    .unwrap_err(),
+                results.treemap(id, directory).unwrap_err(),
+            ];
+            for error in errors {
+                assert_eq!(error.code, ErrorCode::UnknownDirectory, "{error:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cancelled_and_a_failed_scan_leave_the_result_and_a_finished_one_replaces_it() {
+        let fixture = Fixture::new("replaced");
+        let gone = Fixture::new("replaced-gone");
+        let scans = Scans::default();
+        let (root, first) = scanned(&scans, &fixture);
+        let missing = scans.add_root(gone.0.clone()).id;
+        drop(gone);
+
+        let running = Held::start(&scans, root, false);
+        assert_kept(&scans, first);
+        scans.cancel(running.id);
+        assert_eq!(running.finish(), [ScanEvent::Cancelled]);
+        assert_kept(&scans, first);
+
+        let events = scan_all(&scans, missing);
+        assert!(matches!(events.last(), Some(ScanEvent::Failed { .. })));
+        assert_kept(&scans, first);
+
+        let second = finished_id(&scan_all(&scans, root));
+        assert_unknown_scan(&scans, first);
+        assert_kept(&scans, second);
+    }
+
+    #[test]
+    fn a_scan_can_be_asked_about_as_soon_as_it_is_announced() {
+        let fixture = Fixture::new("at-once");
+        let scans = Scans::default();
+        let root = scans.add_root(fixture.0.clone()).id;
+        let (sender, answers) = mpsc::channel();
+        let asking = scans.clone();
+
+        scans
+            .start(root, move |event| {
+                if let ScanEvent::Finished { scan_id, .. } = event {
+                    let page = asking
+                        .results()
+                        .children(scan_id, NodeId::ROOT, BY_NAME, 0, 10);
+                    sender.send(page.map(|page| page.total)).unwrap();
+                }
+                true
+            })
+            .unwrap();
+
+        assert_eq!(answers.recv_timeout(TIMEOUT).unwrap(), Ok(2));
+    }
+
+    #[test]
+    fn a_listing_is_sorted_once_while_it_is_among_the_last_used() {
+        let fixture = Fixture::new("cache");
+        let scans = Scans::default();
+        let (_, id) = scanned(&scans, &fixture);
+        let results = scans.results();
+        let listing = |key, descending| {
+            let sort = Sort { key, descending };
+            results.listing(id, (NodeId::ROOT, sort)).unwrap().1
+        };
+
+        let first = listing(SortKey::Name, false);
+        let second = listing(SortKey::Name, true);
+        assert!(!Arc::ptr_eq(&first, &second));
+        listing(SortKey::Size, false);
+        listing(SortKey::Size, true);
+        assert!(Arc::ptr_eq(&first, &listing(SortKey::Name, false)));
+
+        // A fifth one pushes out the one that was used longest ago, which is `second`.
+        listing(SortKey::Files, false);
+        assert!(Arc::ptr_eq(&first, &listing(SortKey::Name, false)));
+        assert!(!Arc::ptr_eq(&second, &listing(SortKey::Name, true)));
+    }
+
+    #[test]
+    fn a_listing_does_not_outlive_its_scan() {
+        let fixture = Fixture::new("outlive");
+        let scans = Scans::default();
+        let (root, first) = scanned(&scans, &fixture);
+        let results = scans.results();
+        let key = (NodeId::ROOT, BY_NAME);
+        let (_, listing) = results.listing(first, key).unwrap();
+        let watched = Arc::downgrade(&listing);
+        drop(listing);
+        assert!(watched.upgrade().is_some());
+
+        fs::File::create_new(fixture.0.join("added")).unwrap();
+        let second = finished_id(&scan_all(&scans, root));
+
+        assert!(watched.upgrade().is_none());
+        let page = results
+            .children(second, NodeId::ROOT, BY_NAME, 0, 10)
+            .unwrap();
+        assert_eq!(names(&page), ["added", "notes", "web-app"]);
+    }
+
+    #[test]
+    fn a_listing_that_was_sorted_for_a_replaced_scan_is_not_kept() {
+        let fixture = Fixture::new("late");
+        let scans = Scans::default();
+        let (root, first) = scanned(&scans, &fixture);
+        let results = scans.results();
+        let key = (NodeId::ROOT, BY_NAME);
+        let (_, late) = results.listing(first, key).unwrap();
+
+        let second = finished_id(&scan_all(&scans, root));
+        results.remember(first, key, Arc::clone(&late));
+
+        let (_, fresh) = results.listing(second, key).unwrap();
+        assert!(!Arc::ptr_eq(&late, &fresh));
+    }
+
+    #[test]
+    fn a_page_and_a_list_of_large_files_have_an_upper_bound() {
+        let fixture = Fixture::new("bounds");
+        for index in 0..=MAX_PAGE_ENTRIES {
+            File::create_new(fixture.0.join(format!("web-app/{index}"))).unwrap();
+        }
+        let scans = Scans::default();
+        let (_, id) = scanned(&scans, &fixture);
+        let results = scans.results();
+        let top = results.children(id, NodeId::ROOT, BY_NAME, 1, 1).unwrap();
+        assert_eq!(names(&top), ["web-app"]);
+
+        let page = results
+            .children(id, top.items[0].id, BY_NAME, 0, usize::MAX)
+            .unwrap();
+        assert_eq!((page.total, page.items.len()), (1001, 1000));
+
+        // `notes` is one file more.
+        let large = results.large_files(id, 0, usize::MAX).unwrap();
+        assert_eq!((large.count, large.files.len()), (1002, 1000));
+    }
+}

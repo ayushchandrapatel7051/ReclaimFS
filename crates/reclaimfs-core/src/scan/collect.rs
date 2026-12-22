@@ -1,6 +1,6 @@
 //! Turns what the walk finds into the scan tree. It runs on one thread.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -8,8 +8,8 @@ use std::time::Instant;
 
 use super::boundary::Boundaries;
 use super::walk::Found;
-use super::{Entry, Scan, ScanError};
-use crate::tree::{Kind, NodeId, TreeBuilder};
+use super::{Entry, Mounted, Scan, ScanError};
+use crate::tree::{Boundary, Kind, NodeId, TreeBuilder};
 
 pub(super) struct Collector<'a> {
     /// The scanned directory, with symlinks resolved.
@@ -25,6 +25,7 @@ pub(super) struct Collector<'a> {
     failures: Vec<(PathBuf, io::Error)>,
     unreadable: Vec<(NodeId, io::Error)>,
     marked: HashSet<NodeId>,
+    mounted: HashMap<NodeId, Mounted>,
     vanished_count: u64,
     current_directory: Arc<Path>,
 }
@@ -46,6 +47,7 @@ impl<'a> Collector<'a> {
             failures: Vec::new(),
             unreadable: Vec::new(),
             marked: HashSet::new(),
+            mounted: HashMap::new(),
             vanished_count: 0,
         }
     }
@@ -72,6 +74,13 @@ impl<'a> Collector<'a> {
                     Ok(entry) => {
                         let boundary = self.boundaries.of(&self.current_directory, &name, &entry);
                         let id = self.builder.add(parent, &name, &entry, boundary)?;
+                        // Only here is a path built, since almost no entry is a mount point.
+                        if boundary == Some(Boundary::MountPoint)
+                            && let Some(mounted) =
+                                self.boundaries.mounted(&self.current_directory.join(&name))
+                        {
+                            self.mounted.insert(id, mounted.clone());
+                        }
                         if let Some(number) = directory
                             && entry.kind == Kind::Directory
                         {
@@ -140,6 +149,8 @@ impl<'a> Collector<'a> {
         Ok(Scan {
             tree: self.builder.finish(),
             unreadable: self.unreadable,
+            mounted: self.mounted,
+            volume_used_bytes: None,
             vanished_count: self.vanished_count,
             elapsed: started.elapsed(),
         })
@@ -276,6 +287,41 @@ mod tests {
         assert!(scan.unreadable.is_empty());
         assert_eq!(scan.vanished_count, 2);
         assert!(scan.tree.root().is_complete());
+    }
+
+    #[test]
+    fn a_mount_point_names_what_is_mounted_there() {
+        let mounted = Mounted {
+            device: "/dev/sdb1".into(),
+            file_system: "ext4".into(),
+        };
+        let mounts = [(PathBuf::from("/data/web-app/disk"), mounted.clone())];
+        let boundaries = Arc::new(Boundaries::new(Path::new("/data"), 1, mounts, []));
+        let mut collector = Collector::new(
+            "/data".into(),
+            Path::new("/data"),
+            &entry(Kind::Directory),
+            boundaries,
+        );
+        let mut items = directories();
+        items.push(found(
+            "/data/web-app",
+            2,
+            "disk",
+            None,
+            Ok(entry(Kind::Directory)),
+        ));
+        for item in items {
+            collector.add(item).unwrap();
+        }
+        let scan = collector.finish(Instant::now()).unwrap();
+
+        let found: Vec<_> = scan
+            .mounted
+            .iter()
+            .map(|(id, mounted)| (scan.tree.node(*id).path(), mounted))
+            .collect();
+        assert_eq!(found, [(PathBuf::from("/data/web-app/disk"), &mounted)]);
     }
 
     #[test]

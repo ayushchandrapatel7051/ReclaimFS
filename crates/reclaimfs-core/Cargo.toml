@@ -13,7 +13,12 @@ dua-core.workspace = true
 rustix.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
+
+ts-rs = { workspace = true, optional = true }
+
+[features]
+# Declares the types for TypeScript. Only the tests of the desktop app use it.
+typescript = ["dep:ts-rs"]
 
 [dev-dependencies]
 serde_json.workspace = true

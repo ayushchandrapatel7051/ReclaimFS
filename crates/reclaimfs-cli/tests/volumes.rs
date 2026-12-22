@@ -27,6 +27,11 @@ fn volumes_as_json() -> Vec<Value> {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+fn fields(object: &Value) -> BTreeSet<&str> {
+    let object = object.as_object().unwrap();
+    object.keys().map(String::as_str).collect()
+}
+
 /// One column of what `df` says about the filesystem that holds `path`.
 fn df(column: &str, path: &str) -> String {
     let output = Command::new("df")
@@ -51,38 +56,43 @@ fn agrees_with_df() {
     // Used and available space can change between the two commands. The total does not.
     for volume in &volumes {
         let total = df("size", volume["mountPoint"].as_str().unwrap());
-        assert_eq!(volume["totalBytes"].to_string(), total, "{volume}");
+        let capacity = &volume["capacity"];
+        if !capacity.is_null() {
+            assert_eq!(capacity["totalBytes"].to_string(), total, "{volume}");
+        }
     }
 }
 
 #[test]
 fn json_has_the_documented_fields_and_the_sizes_add_up() {
     for volume in &volumes_as_json() {
-        let fields: BTreeSet<&str> = volume
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
         let documented = BTreeSet::from([
             "mountPoint",
             "device",
             "fileSystem",
-            "totalBytes",
-            "usedBytes",
-            "availableBytes",
-            "reservedBytes",
             "readOnly",
+            "capacity",
+            "problem",
         ]);
-        assert_eq!(fields, documented);
+        assert_eq!(fields(volume), documented);
+        assert!(volume["mountPoint"].as_str().unwrap().starts_with('/'));
+        assert!(volume["readOnly"].is_boolean());
 
-        let bytes = |field: &str| volume[field].as_u64().unwrap();
+        // Either the size is known, or the reason why it is not.
+        let capacity = &volume["capacity"];
+        if capacity.is_null() {
+            assert!(volume["problem"].is_string(), "{volume}");
+            continue;
+        }
+        assert!(volume["problem"].is_null(), "{volume}");
+        let documented =
+            BTreeSet::from(["totalBytes", "usedBytes", "availableBytes", "reservedBytes"]);
+        assert_eq!(fields(capacity), documented);
+        let bytes = |field: &str| capacity[field].as_u64().unwrap();
         assert_eq!(
             bytes("totalBytes"),
             bytes("usedBytes") + bytes("availableBytes") + bytes("reservedBytes"),
         );
-        assert!(volume["mountPoint"].as_str().unwrap().starts_with('/'));
-        assert!(volume["readOnly"].is_boolean());
     }
 }
 

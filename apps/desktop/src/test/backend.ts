@@ -1,0 +1,309 @@
+import { mockIPC } from "@tauri-apps/api/mocks";
+import type {
+  CommandError,
+  DirectoryPage,
+  LargeFiles,
+  NodeId,
+  ScanEvent,
+  ScanReport,
+  Sort,
+  Tile,
+  Volume,
+} from "@/bindings";
+import { GIB, inventedDisk, pathOf, scanned, type Draft, type Entry } from "./disk";
+
+/**
+ * A stand-in for the Rust side, so that the UI runs in a browser and in tests. It answers every command
+ * with the figures of an invented disk, by the same rules as `reclaimfs-core`.
+ */
+export interface BackendOptions {
+  disk?: Draft;
+  /** What `list_volumes` answers. */
+  volumes?: Volume[] | CommandError;
+  /** How long a scan takes, in milliseconds. */
+  scanMs?: number;
+  /** How long every other answer takes, in milliseconds. */
+  latencyMs?: number;
+  /** Commands that reject every call, each with its error. */
+  failing?: Partial<Record<string, CommandError>>;
+}
+
+/** What a command rejects with. */
+class Rejection extends Error {
+  readonly code: CommandError["code"];
+
+  constructor({ code, message }: CommandError) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** The most tiles of a map, and the share of the map below which a tile is not worth drawing. */
+const MAX_TILES = 2000;
+const SMALLEST_SHARE = 1 / 20_000;
+
+const capacity = (total: number, used: number, reserved: number) => ({
+  totalBytes: total * GIB,
+  usedBytes: used * GIB,
+  availableBytes: (total - used - reserved) * GIB,
+  reservedBytes: reserved * GIB,
+});
+
+export const VOLUMES: Volume[] = [
+  {
+    mountPoint: "/",
+    device: "/dev/sda2",
+    fileSystem: "ext4",
+    readOnly: false,
+    capacity: capacity(120, 97, 6),
+    problem: null,
+  },
+  {
+    mountPoint: "/data",
+    device: "/dev/sdb1",
+    fileSystem: "ext4",
+    readOnly: false,
+    capacity: capacity(256, 58, 12),
+    problem: null,
+  },
+  {
+    mountPoint: "/data/usb-drive",
+    device: "/dev/sdc1",
+    fileSystem: "exfat",
+    readOnly: true,
+    capacity: null,
+    problem: "Permission denied (os error 13)",
+  },
+];
+
+export function installBackend({
+  disk = inventedDisk(),
+  volumes = VOLUMES,
+  scanMs = 0,
+  latencyMs = 0,
+  failing = {},
+}: BackendOptions = {}): void {
+  const entries = scanned(disk);
+  const root = entries[0];
+  if (!root) throw new Error("the disk has no entries");
+  const running = new Map<number, () => void>();
+  let lastScanId = 0;
+  let finishedId: number | null = null;
+
+  /** The folder with this id, or the error that Rust would return. */
+  function directory(scanId: unknown, id: unknown): Entry {
+    if (scanId !== finishedId) {
+      throw new Rejection({ code: "unknown_scan", message: "this scan is no longer in memory" });
+    }
+    const entry = entries[id as NodeId];
+    if (entry?.item.kind !== "directory") {
+      throw new Rejection({ code: "unknown_directory", message: "this folder is not in the scan" });
+    }
+    return entry;
+  }
+
+  function startScan(send: (event: ScanEvent) => void): number {
+    const scanId = ++lastScanId;
+    const steps = scanMs > 0 ? Math.max(1, Math.round(scanMs / 100)) : 1;
+    let step = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function next() {
+      if (step === steps) {
+        running.delete(scanId);
+        finishedId = scanId;
+        send({ type: "finished", scanId, report: report(entries, scanMs) });
+        return;
+      }
+      const at = entries[Math.floor((entries.length - 1) * (step / steps))];
+      send({
+        type: "progress",
+        entries: Math.ceil(entries.length * (step / steps)) || 1,
+        allocatedBytes: Math.round(((root?.item.allocatedBytes ?? 0) * step) / steps),
+        currentDirectory: at ? pathOf(at.parent ?? at) : "",
+        fraction: step / steps,
+      });
+      step += 1;
+      timer = setTimeout(next, scanMs / steps);
+    }
+    running.set(scanId, () => {
+      clearTimeout(timer);
+      running.delete(scanId);
+      send({ type: "cancelled" });
+    });
+    timer = setTimeout(next, 0);
+    return scanId;
+  }
+
+  function answer(command: string, args: Record<string, unknown>): unknown {
+    const failure = failing[command];
+    if (failure) throw new Rejection(failure);
+    switch (command) {
+      case "list_volumes":
+        if (!Array.isArray(volumes)) throw new Rejection(volumes);
+        return volumes;
+      case "pick_root":
+        return { id: 0, path: root?.item.name };
+      case "start_scan": {
+        const channel = args.onEvent as { onmessage: (event: ScanEvent) => void };
+        return startScan((event) => {
+          channel.onmessage(event);
+        });
+      }
+      case "cancel_scan":
+        running.get(args.scanId as number)?.();
+        return null;
+      case "get_children":
+        return page(
+          directory(args.scanId, args.directory),
+          args.sort as Sort,
+          args.offset as number,
+          args.limit as number,
+        );
+      case "find_child": {
+        const { children } = directory(args.scanId, args.directory);
+        const sorted = children.toSorted(inOrder(args.sort as Sort));
+        const position = sorted.findIndex(({ item }) => item.id === args.child);
+        return position === -1 ? null : position;
+      }
+      case "get_treemap":
+        return treemap(directory(args.scanId, args.directory));
+      case "list_large_files":
+        directory(args.scanId, 0);
+        return largeFiles(entries, args.minBytes as number, args.limit as number);
+      default:
+        throw new Error(`unexpected command ${command}`);
+    }
+  }
+
+  mockIPC(async (command, payload) => {
+    if (latencyMs > 0) await new Promise((resolve) => setTimeout(resolve, latencyMs));
+    return answer(command, payload as Record<string, unknown>);
+  });
+}
+
+/** Largest first, then by name. */
+function bySize(a: Entry, b: Entry): number {
+  return b.item.allocatedBytes - a.item.allocatedBytes || byName(a, b);
+}
+
+function byName(a: Entry, b: Entry): number {
+  const [left, right] = [a.item.name.toLowerCase(), b.item.name.toLowerCase()];
+  return left < right ? -1 : Number(left > right);
+}
+
+/** Entries that were not measured come last, whatever the direction. */
+function inOrder({ key, descending }: Sort): (a: Entry, b: Entry) => number {
+  const direction = descending ? -1 : 1;
+  const unmeasured = ({ item }: Entry) => Number(item.boundary !== null);
+  const field = { size: "allocatedBytes", files: "fileCount", modified: "modified" } as const;
+  if (key === "name") return (a, b) => direction * byName(a, b);
+  const by = field[key];
+  return (a, b) =>
+    (key === "modified" ? 0 : unmeasured(a) - unmeasured(b)) ||
+    direction * (a.item[by] - b.item[by]) ||
+    byName(a, b);
+}
+
+function page(directory: Entry, sort: Sort, offset: number, limit: number): DirectoryPage {
+  const ancestors = [];
+  for (let at = directory.parent; at; at = at.parent) {
+    ancestors.unshift({ id: at.item.id, name: at.item.name });
+  }
+  const sorted = directory.children.toSorted(inOrder(sort));
+  return {
+    directory: directory.item,
+    ancestors,
+    total: sorted.length,
+    offset,
+    items: sorted.slice(offset, offset + limit).map((entry) => entry.item),
+  };
+}
+
+function below(directory: Entry): Entry[] {
+  return directory.children.flatMap((child) => [child, ...below(child)]);
+}
+
+/** The largest entries at any depth, and for every folder one tile for the rest. */
+function treemap(directory: Entry): Tile[] {
+  const smallest = directory.item.allocatedBytes * SMALLEST_SHARE;
+  const candidates = below(directory)
+    .filter(({ item }) => item.allocatedBytes > smallest)
+    // A folder is never smaller than what is in it. Its lower id puts it first when they are equal.
+    .sort((a, b) => b.item.allocatedBytes - a.item.allocatedBytes || a.item.id - b.item.id);
+
+  for (let shown = Math.min(candidates.length, MAX_TILES - 1); ; shown -= 100) {
+    const tiles = tilesFor([directory, ...candidates.slice(0, shown)]);
+    if (tiles.length <= MAX_TILES) return tiles;
+  }
+}
+
+function tilesFor(shown: Entry[]): Tile[] {
+  const position = new Map(shown.map((entry, index) => [entry, index]));
+  const tiles: Tile[] = shown.map((entry, index) => ({
+    type: "item",
+    parent: index === 0 || !entry.parent ? null : (position.get(entry.parent) ?? null),
+    id: entry.item.id,
+    name: entry.item.name,
+    kind: entry.item.kind,
+    allocatedBytes: entry.item.allocatedBytes,
+    fileCount: entry.item.fileCount,
+    complete: entry.item.complete,
+  }));
+  shown.forEach((entry, parent) => {
+    const rest = entry.children.filter(
+      (child) => child.item.allocatedBytes > 0 && !position.has(child),
+    );
+    if (rest.length === 0) return;
+    const allocatedBytes = rest.reduce((sum, child) => sum + child.item.allocatedBytes, 0);
+    tiles.push({ type: "smaller", parent, count: rest.length, allocatedBytes });
+  });
+  return tiles;
+}
+
+function largeFiles(entries: Entry[], minBytes: number, limit: number): LargeFiles {
+  const found = entries
+    .filter(({ item }) => item.kind === "file" && !item.countedElsewhere)
+    .filter(({ item }) => item.allocatedBytes >= minBytes)
+    .sort(bySize);
+  return {
+    count: found.length,
+    allocatedBytes: found.reduce((sum, { item }) => sum + item.allocatedBytes, 0),
+    files: found.slice(0, limit).map((entry) => ({
+      id: entry.item.id,
+      directory: entry.parent?.item.id ?? 0,
+      path: pathOf(entry),
+      allocatedBytes: entry.item.allocatedBytes,
+      apparentBytes: entry.item.apparentBytes,
+      modified: entry.item.modified,
+      hardLinked: entry.item.hardLinked,
+    })),
+  };
+}
+
+function report(entries: Entry[], elapsedMs: number): ScanReport {
+  const [root] = entries;
+  if (!root) throw new Error("the disk has no entries");
+  const unreadable = entries.flatMap((entry) =>
+    entry.unreadable === null ? [] : [{ path: pathOf(entry), reason: entry.unreadable }],
+  );
+  const missingBytes = 3 * GIB;
+  return {
+    root: root.item.name,
+    allocatedBytes: root.item.allocatedBytes,
+    apparentBytes: root.item.apparentBytes,
+    fileCount: root.item.fileCount,
+    directoryCount: entries.filter(
+      ({ item }) => item.kind === "directory" && item.boundary === null,
+    ).length,
+    complete: root.item.complete,
+    unreadableCount: unreadable.length,
+    unreadable,
+    volume: { usedBytes: root.item.allocatedBytes + missingBytes, missingBytes },
+    vanishedCount: 2,
+    largest: root.children
+      .toSorted(bySize)
+      .slice(0, 10)
+      .map(({ item }) => item),
+    elapsedMs,
+  };
+}

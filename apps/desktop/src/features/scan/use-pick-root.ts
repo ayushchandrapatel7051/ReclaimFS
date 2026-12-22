@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
+import type { ScanRoot } from "@/bindings";
 import { toCommandError } from "@/lib/command-error";
-import { pickRoot, type ScanRoot } from "./scan";
+import { pickRoot } from "./scan";
 
 /** Lets the user choose a folder. Closing the dialog does nothing. */
 export function usePickRoot(onPick: (root: ScanRoot) => void) {

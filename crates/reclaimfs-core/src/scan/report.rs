@@ -5,16 +5,18 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use super::Scan;
+use super::{Mounted, Scan};
 use crate::tree::{Boundary, Kind, NodeRef};
 
 /// What a scan found. The command line prints it as JSON, and the desktop app receives the same
 /// fields. Paths are for display only: bytes that are not valid UTF-8 are replaced.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ScanReport {
     /// The scanned directory, with symlinks resolved.
     #[serde(serialize_with = "crate::lossy::serialize")]
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub root: PathBuf,
     /// Disk space in use, including the directories themselves. Every hard-linked file counts once.
     pub allocated_bytes: u64,
@@ -31,61 +33,90 @@ pub struct ScanReport {
     pub unreadable_count: usize,
     /// Those directories and the reasons, sorted by path.
     pub unreadable: Vec<UnreadableDirectory>,
+    /// What the volume says is in use. Known only if the scanned directory is a whole volume.
+    pub volume: Option<VolumeUsage>,
     /// Entries that disappeared while the scan ran. That is normal on a system in use.
     pub vanished_count: u64,
     /// The largest entries directly inside the scanned directory, largest first.
-    pub largest: Vec<LargestEntry>,
+    pub largest: Vec<EntryInfo>,
     /// How long the scan took, in milliseconds.
     pub elapsed_ms: u64,
 }
 
+/// The space that a scanned volume has in use, next to what the scan found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct VolumeUsage {
+    /// Space in use on the volume when the scan ended.
+    pub used_bytes: u64,
+    /// The part of it that the scan did not find. `None` if the scan found more than is in use, which
+    /// happens when copies of a file share their space.
+    pub missing_bytes: Option<u64>,
+}
+
 /// A directory whose contents could not be read completely.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct UnreadableDirectory {
     /// The directory.
     #[serde(serialize_with = "crate::lossy::serialize")]
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub path: PathBuf,
     /// What the system reported.
     pub reason: String,
 }
 
-/// One of the largest entries in the scanned directory.
+/// What is known about one entry of a scan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-pub struct LargestEntry {
-    /// Name inside the scanned directory.
+pub struct EntryInfo {
+    /// Its name, for display only. For the scanned directory this is the whole path.
     #[serde(serialize_with = "crate::lossy::serialize")]
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub name: OsString,
     /// What the entry is.
     pub kind: Kind,
-    /// Disk space in use, including everything below.
+    /// Disk space in use, for a directory including everything below it.
     pub allocated_bytes: u64,
     /// Sum of the lengths of all files and symlinks.
     pub apparent_bytes: u64,
     /// Files below, if this is a directory.
     pub file_count: u32,
+    /// When the content last changed, in Unix seconds.
+    pub modified: i64,
     /// Whether everything below could be read. If not, the sizes are lower limits.
     pub complete: bool,
-    /// Why the scan did not count this entry, if it did not.
+    /// Whether the file has more than one hard link.
+    pub hard_linked: bool,
+    /// Whether another name of the same file carries its size. The sizes are zero then.
+    pub counted_elsewhere: bool,
+    /// Why the scan did not measure this entry, if it did not. The sizes are unknown then, not zero.
     pub boundary: Option<Boundary>,
+    /// What is mounted here, if the boundary is a mount point.
+    pub mounted: Option<Mounted>,
 }
 
-impl From<NodeRef<'_>> for LargestEntry {
-    fn from(node: NodeRef<'_>) -> Self {
-        Self {
+impl Scan {
+    /// Describes an entry of the scan.
+    pub(crate) fn info(&self, node: NodeRef<'_>) -> EntryInfo {
+        EntryInfo {
             name: node.name().to_owned(),
             kind: node.kind(),
             allocated_bytes: node.allocated_bytes(),
             apparent_bytes: node.apparent_bytes(),
             file_count: node.file_count(),
+            modified: node.modified(),
             complete: node.is_complete(),
+            hard_linked: node.is_hard_linked(),
+            counted_elsewhere: node.is_counted_elsewhere(),
             boundary: node.boundary(),
+            mounted: self.mounted.get(&node.id()).cloned(),
         }
     }
-}
 
-impl Scan {
     /// Summarises the scan, with the `largest` biggest entries directly inside the scanned directory.
     #[must_use]
     pub fn report(&self, largest: usize) -> ScanReport {
@@ -109,11 +140,15 @@ impl Scan {
             complete: root.is_complete(),
             unreadable_count: unreadable.len(),
             unreadable,
+            volume: self.volume_used_bytes.map(|used_bytes| VolumeUsage {
+                used_bytes,
+                missing_bytes: used_bytes.checked_sub(root.allocated_bytes()),
+            }),
             vanished_count: self.vanished_count,
             largest: root
                 .largest_children(largest)
                 .into_iter()
-                .map(LargestEntry::from)
+                .map(|node| self.info(node))
                 .collect(),
             elapsed_ms: u64::try_from(self.elapsed.as_millis()).unwrap_or(u64::MAX),
         }
@@ -122,6 +157,7 @@ impl Scan {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::ffi::OsStr;
     use std::io;
     use std::os::unix::ffi::OsStrExt;
@@ -164,7 +200,7 @@ mod tests {
         add(&mut builder, web, b"data.bin", &file, None);
         let second = add(&mut builder, web, b"z", &directory, None);
         let first = add(&mut builder, web, b"a", &directory, None);
-        add(
+        let mount = add(
             &mut builder,
             NodeId::ROOT,
             b"mnt",
@@ -177,6 +213,14 @@ mod tests {
         let scan = Scan {
             tree: builder.finish(),
             unreadable: vec![(second, denied()), (first, denied())],
+            mounted: HashMap::from([(
+                mount,
+                Mounted {
+                    device: "/dev/sdb1".into(),
+                    file_system: "ext4".into(),
+                },
+            )]),
+            volume_used_bytes: Some(30_000),
             vanished_count: 3,
             elapsed: Duration::from_micros(1_234_999),
         };
@@ -193,6 +237,7 @@ mod tests {
                 { "path": "/data/\u{fffd}/caf\u{fffd}/a", "reason": "permission denied" },
                 { "path": "/data/\u{fffd}/caf\u{fffd}/z", "reason": "permission denied" },
             ],
+            "volume": { "usedBytes": 30000, "missingBytes": 5424 },
             "vanishedCount": 3,
             "largest": [
                 {
@@ -201,8 +246,12 @@ mod tests {
                     "allocatedBytes": 20480,
                     "apparentBytes": 5000,
                     "fileCount": 1,
+                    "modified": 0,
                     "complete": false,
+                    "hardLinked": false,
+                    "countedElsewhere": false,
                     "boundary": null,
+                    "mounted": null,
                 },
                 {
                     "name": "mnt",
@@ -210,8 +259,12 @@ mod tests {
                     "allocatedBytes": 0,
                     "apparentBytes": 0,
                     "fileCount": 0,
+                    "modified": 0,
                     "complete": true,
+                    "hardLinked": false,
+                    "countedElsewhere": false,
                     "boundary": "mountPoint",
+                    "mounted": { "device": "/dev/sdb1", "fileSystem": "ext4" },
                 },
             ],
             "elapsedMs": 1234,

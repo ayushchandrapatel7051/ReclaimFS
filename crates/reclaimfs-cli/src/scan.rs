@@ -1,6 +1,7 @@
-//! The `scan` command: runs the scan, shows that it is running and prints the result.
+//! The `scan` command, and how every command that scans does it: shows that the scan is running,
+//! stops on Ctrl-C and reports what could not be read.
 
-use std::io::{self, BufWriter, IsTerminal, Write};
+use std::io::{self, BufWriter, IsTerminal, StdoutLock, Write};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -22,23 +23,48 @@ const CANCELLED: u8 = 130;
 /// Returns to the start of the line and erases it.
 const ERASE_LINE: &str = "\r\x1b[K";
 
+/// What to scan and how.
 #[derive(Debug, Args)]
-#[command(after_help = EXIT_CODES)]
-pub(crate) struct ScanArgs {
+pub(crate) struct Target {
     /// The directory to measure
     path: PathBuf,
-    /// How many of the largest entries to list, 0 for only the total
-    #[arg(long, value_name = "N", default_value_t = 10)]
-    top: usize,
     /// Threads that read directories, 1 to 256 [default: chosen by the disk type]
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..=256))]
     threads: Option<u16>,
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = EXIT_CODES)]
+pub(crate) struct ScanArgs {
+    #[command(flatten)]
+    target: Target,
+    /// How many of the largest entries to list, 0 for only the total
+    #[arg(long, value_name = "N", default_value_t = 10)]
+    top: usize,
     /// Print JSON with exact byte counts instead of a table
     #[arg(long)]
     json: bool,
 }
 
 pub(crate) fn run(args: &ScanArgs) -> Result<ExitCode, CliError> {
+    run_and_print(&args.target, args.top, |out, scan, report| {
+        if args.json {
+            serde_json::to_writer_pretty(&mut *out, report)?;
+            writeln!(out)
+        } else {
+            let rest = (args.top > 0).then(|| rest(scan, report.largest.len()));
+            summary::write(out, report, rest)
+        }
+    })
+}
+
+/// Scans the target and lets `print` write the result to stdout. `print` gets a report with the
+/// `largest` biggest entries. What could not be read goes to stderr and decides the exit code.
+pub(crate) fn run_and_print(
+    target: &Target,
+    largest: usize,
+    print: impl FnOnce(&mut BufWriter<StdoutLock<'static>>, &Scan, &ScanReport) -> io::Result<()>,
+) -> Result<ExitCode, CliError> {
     let interrupted = Arc::new(AtomicBool::new(false));
     // The order matters: the first Ctrl-C finds the flag unset and only sets it. A second one finds
     // it set and ends the process at once.
@@ -48,11 +74,11 @@ pub(crate) fn run(args: &ScanArgs) -> Result<ExitCode, CliError> {
     let cancel = CancelToken::from(interrupted);
 
     let options = ScanOptions {
-        threads: args.threads.and_then(|n| NonZeroUsize::new(n.into())),
+        threads: target.threads.and_then(|n| NonZeroUsize::new(n.into())),
         ..ScanOptions::default()
     };
     let show_progress = io::stderr().is_terminal();
-    let result = scan::scan(&args.path, &options, &cancel, |progress| {
+    let result = scan::scan(&target.path, &options, &cancel, |progress| {
         if show_progress {
             // A progress line that cannot be written is no reason to stop the scan.
             let _ = write!(io::stderr(), "{ERASE_LINE}{}", progress_line(&progress));
@@ -68,8 +94,9 @@ pub(crate) fn run(args: &ScanArgs) -> Result<ExitCode, CliError> {
         _ if cancel.is_cancelled() => return Ok(cancelled()),
         result => result?,
     };
-    let report = scan.report(args.top);
-    match print(args, &scan, &report) {
+    let report = scan.report(largest);
+    let mut out = BufWriter::new(io::stdout().lock());
+    match print(&mut out, &scan, &report).and_then(|()| out.flush()) {
         // The reader has seen enough. What could not be read still has to be said.
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
         result => result?,
@@ -86,18 +113,6 @@ pub(crate) fn run(args: &ScanArgs) -> Result<ExitCode, CliError> {
 fn cancelled() -> ExitCode {
     let _ = writeln!(io::stderr(), "reclaimfs: the scan was cancelled");
     ExitCode::from(CANCELLED)
-}
-
-fn print(args: &ScanArgs, scan: &Scan, report: &ScanReport) -> io::Result<()> {
-    let mut out = BufWriter::new(io::stdout().lock());
-    if args.json {
-        serde_json::to_writer_pretty(&mut out, report)?;
-        writeln!(out)?;
-    } else {
-        let rest = (args.top > 0).then(|| rest(scan, report.largest.len()));
-        summary::write(&mut out, report, rest)?;
-    }
-    out.flush()
 }
 
 /// Sums up the entries after the `listed` largest ones. The total of the report cannot be used for

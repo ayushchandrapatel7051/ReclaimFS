@@ -1,6 +1,8 @@
-//! The folders the user picked and the scans that are running.
+//! The folders the user picked, the scans that are running and the result of the last finished one.
 //!
 //! Nothing here knows about Tauri: events go to a closure, so tests need no window.
+
+mod results;
 
 use std::collections::HashMap;
 use std::fs;
@@ -15,6 +17,7 @@ use reclaimfs_core::scan::{self, CancelToken, Progress, ScanError, ScanOptions, 
 use serde::Serialize;
 
 use crate::error::{CommandError, ErrorCode};
+use crate::scans::results::Results;
 
 /// How many of the largest entries a report lists.
 const LARGEST_ENTRIES: usize = 10;
@@ -24,6 +27,7 @@ const LISTED_UNREADABLE: usize = 100;
 
 /// A picked folder, as the UI knows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct ScanRoot {
     pub(crate) id: usize,
     /// For display only. The path itself stays in [`Scans`].
@@ -32,17 +36,29 @@ pub(crate) struct ScanRoot {
 
 /// What a scan tells the UI: any number of `Progress`, then exactly one of the others.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub(crate) enum ScanEvent {
     Progress(Progress),
-    Finished { report: Box<ScanReport> },
+    #[serde(rename_all = "camelCase")]
+    Finished {
+        /// Further questions about the result refer to it by this id.
+        scan_id: u64,
+        report: Box<ScanReport>,
+    },
     Cancelled,
-    Failed { error: CommandError },
+    Failed {
+        error: CommandError,
+    },
 }
 
 /// The application state. Clones share it.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Scans(Arc<Mutex<Registry>>);
+pub(crate) struct Scans {
+    registry: Arc<Mutex<Registry>>,
+    /// Apart from the registry, so that questions about a result never wait for it.
+    results: Arc<Results>,
+}
 
 #[derive(Debug, Default)]
 struct Registry {
@@ -74,7 +90,12 @@ impl Drop for Reservation {
 impl Scans {
     fn lock(&self) -> MutexGuard<'_, Registry> {
         // Every change is a single insert or remove, so a panic cannot leave the data half done.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.registry.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What can be asked about the last finished scan.
+    pub(crate) fn results(&self) -> &Results {
+        &self.results
     }
 
     /// Remembers a folder that the user picked.
@@ -164,10 +185,15 @@ fn run(
                 cancel.cancel();
             }
         })?;
-        Ok(scan.report(LARGEST_ENTRIES))
+        let report = scan.report(LARGEST_ENTRIES);
+        Ok((scan, report))
     }));
     let last = match outcome {
-        Ok(Ok(report)) => finished(report),
+        Ok(Ok((scan, report))) => {
+            // Before the event, because the UI asks about the result as soon as it has it.
+            reservation.scans.results.keep(reservation.id, scan);
+            finished(reservation.id, report)
+        }
         Ok(Err(ScanError::Cancelled)) => ScanEvent::Cancelled,
         Ok(Err(error)) => ScanEvent::Failed {
             error: error.into(),
@@ -182,9 +208,10 @@ fn run(
     emit(last);
 }
 
-fn finished(mut report: ScanReport) -> ScanEvent {
+fn finished(scan_id: u64, mut report: ScanReport) -> ScanEvent {
     report.unreadable.truncate(LISTED_UNREADABLE);
     ScanEvent::Finished {
+        scan_id,
         report: Box::new(report),
     }
 }
@@ -194,19 +221,19 @@ mod tests {
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::time::Duration;
 
-    use reclaimfs_core::scan::{LargestEntry, UnreadableDirectory};
+    use reclaimfs_core::scan::{EntryInfo, UnreadableDirectory};
     use reclaimfs_core::tree::Kind;
     use serde_json::json;
 
     use super::*;
 
-    const TIMEOUT: Duration = Duration::from_secs(10);
+    pub(super) const TIMEOUT: Duration = Duration::from_secs(10);
 
     /// A directory with a file and a subdirectory, removed again when dropped.
-    struct Fixture(PathBuf);
+    pub(super) struct Fixture(pub(super) PathBuf);
 
     impl Fixture {
-        fn new(name: &str) -> Self {
+        pub(super) fn new(name: &str) -> Self {
             let name = format!("reclaimfs-desktop-{}-{name}", std::process::id());
             let path = std::env::temp_dir().join(name);
             fs::create_dir(&path).unwrap();
@@ -228,15 +255,15 @@ mod tests {
     }
 
     /// A scan that waits at its first progress message until it is released.
-    struct Held {
-        id: u64,
+    pub(super) struct Held {
+        pub(super) id: u64,
         release: Sender<()>,
         events: Receiver<ScanEvent>,
     }
 
     impl Held {
         /// With `panics`, the scan thread panics once it is released.
-        fn start(scans: &Scans, root: usize, panics: bool) -> Self {
+        pub(super) fn start(scans: &Scans, root: usize, panics: bool) -> Self {
             let (release, released) = mpsc::channel();
             let (sender, events) = mpsc::channel();
             let mut first = true;
@@ -262,7 +289,7 @@ mod tests {
         }
 
         /// Lets the scan continue and returns everything after its first message.
-        fn finish(self) -> Vec<ScanEvent> {
+        pub(super) fn finish(self) -> Vec<ScanEvent> {
             self.release.send(()).unwrap();
             rest(&self.events)
         }
@@ -280,7 +307,7 @@ mod tests {
         }
     }
 
-    fn scan_all(scans: &Scans, root: usize) -> Vec<ScanEvent> {
+    pub(super) fn scan_all(scans: &Scans, root: usize) -> Vec<ScanEvent> {
         let (sender, events) = mpsc::channel();
         scans
             .start(root, move |event| sender.send(event).is_ok())
@@ -328,7 +355,7 @@ mod tests {
 
         assert!(matches!(events[0], ScanEvent::Progress(_)), "{events:?}");
         assert_eq!(events.iter().filter(|event| is_final(event)).count(), 1);
-        let Some(ScanEvent::Finished { report }) = events.last() else {
+        let Some(ScanEvent::Finished { report, .. }) = events.last() else {
             panic!("expected a report, got {events:?}");
         };
         assert_eq!((report.file_count, report.directory_count), (1, 2));
@@ -468,15 +495,20 @@ mod tests {
                     reason: "permission denied".into(),
                 })
                 .collect(),
+            volume: None,
             vanished_count: 3,
-            largest: vec![LargestEntry {
+            largest: vec![EntryInfo {
                 name: "web-app".into(),
                 kind: Kind::Directory,
                 allocated_bytes: 4096,
                 apparent_bytes: 100,
                 file_count: 1,
+                modified: 7,
                 complete: true,
+                hard_linked: false,
+                counted_elsewhere: false,
                 boundary: None,
+                mounted: None,
             }],
             elapsed_ms: 5,
         }
@@ -505,9 +537,10 @@ mod tests {
     #[test]
     fn finished_serializes_to_the_documented_json() {
         assert_eq!(
-            serde_json::to_value(finished(report(1))).unwrap(),
+            serde_json::to_value(finished(4, report(1))).unwrap(),
             json!({
                 "type": "finished",
+                "scanId": 4,
                 "report": {
                     "root": "/data",
                     "allocatedBytes": 8192,
@@ -517,6 +550,7 @@ mod tests {
                     "complete": false,
                     "unreadableCount": 1,
                     "unreadable": [{ "path": "/data/0", "reason": "permission denied" }],
+                    "volume": null,
                     "vanishedCount": 3,
                     "largest": [{
                         "name": "web-app",
@@ -524,8 +558,12 @@ mod tests {
                         "allocatedBytes": 4096,
                         "apparentBytes": 100,
                         "fileCount": 1,
+                        "modified": 7,
                         "complete": true,
+                        "hardLinked": false,
+                        "countedElsewhere": false,
                         "boundary": null,
+                        "mounted": null,
                     }],
                     "elapsedMs": 5,
                 },
@@ -550,7 +588,7 @@ mod tests {
 
     #[test]
     fn a_report_lists_at_most_100_unreadable_directories_and_counts_all() {
-        let ScanEvent::Finished { report } = finished(report(101)) else {
+        let ScanEvent::Finished { report, .. } = finished(1, report(101)) else {
             panic!("expected a report");
         };
         assert_eq!(

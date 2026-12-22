@@ -19,7 +19,9 @@ tauri-plugin-dialog = "2.9"
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+reclaimfs-core = { workspace = true, features = ["typescript"] }
 serde_json.workspace = true
+ts-rs.workspace = true
 
 [lints]
 workspace = true

@@ -1,20 +1,26 @@
 //! Mounted, device-backed filesystems and how full they are.
 
+mod deadline;
 mod mountinfo;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rustix::fs::{AtFlags, CWD, StatVfs, StatxFlags, statvfs, statx};
 use serde::Serialize;
 use thiserror::Error;
 
+use deadline::Measurements;
 pub(crate) use mountinfo::{DeviceNumber, Mount};
 
 /// The mounts visible to this process, in the format described by `proc_pid_mountinfo(5)`.
 const MOUNT_TABLE: &str = "/proc/self/mountinfo";
+
+/// Longest wait for the disks. One that stopped responding can block its system calls forever.
+const TIME_LIMIT: Duration = Duration::from_secs(2);
 
 /// Major number of loop devices, which present an image file as a disk.
 const LOOP_MAJOR: u32 = 7;
@@ -24,20 +30,35 @@ const LOOP_MAJOR: u32 = 7;
 const POOLED_FILE_SYSTEMS: [&str; 3] = ["btrfs", "zfs", "bcachefs"];
 
 /// A mounted, device-backed filesystem.
-///
-/// `total_bytes` always equals `used_bytes + reserved_bytes + available_bytes`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Volume {
-    /// Where the filesystem is mounted. Serialized for display, so bytes that are not valid UTF-8
-    /// are replaced.
+    /// Where the filesystem is mounted, for display only.
     #[serde(serialize_with = "crate::lossy::serialize")]
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub mount_point: PathBuf,
-    /// The mount source: usually a path under `/dev`, a dataset name for ZFS.
+    /// The mount source, for display only: usually a path under `/dev`, a dataset name for ZFS.
     #[serde(serialize_with = "crate::lossy::serialize")]
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub device: OsString,
     /// Filesystem type as the kernel names it, for example `ext4`.
     pub file_system: String,
+    /// Whether the filesystem is mounted read-only.
+    pub read_only: bool,
+    /// How full it is. `None` if that could not be read, for the reason in `problem`.
+    pub capacity: Option<Capacity>,
+    /// Why the capacity is unknown, for display. `None` if it is known.
+    pub problem: Option<String>,
+}
+
+/// How the space of a filesystem is divided.
+///
+/// `total_bytes` always equals `used_bytes + reserved_bytes + available_bytes`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct Capacity {
     /// Size of the filesystem.
     pub total_bytes: u64,
     /// Space in use.
@@ -46,8 +67,6 @@ pub struct Volume {
     pub available_bytes: u64,
     /// Free space that the filesystem holds back, such as the 5% that ext4 keeps for root by default.
     pub reserved_bytes: u64,
-    /// Whether the filesystem is mounted read-only.
-    pub read_only: bool,
 }
 
 /// Why the volumes could not be listed.
@@ -73,19 +92,53 @@ pub enum VolumeError {
 /// left out. A filesystem that is mounted in several places, for example through bind mounts, appears
 /// once.
 ///
-/// A volume whose size cannot be read, usually because it is mounted below a directory that the
-/// user may not enter, is skipped and reported as a `tracing` warning.
+/// A volume whose size cannot be read, usually because it is mounted below a directory that the user
+/// may not enter, is listed without a capacity. So is one that does not answer within two seconds.
 ///
 /// # Errors
 ///
 /// Returns an error if the kernel's mount table cannot be read or understood.
 pub fn list() -> Result<Vec<Volume>, VolumeError> {
-    let mut volumes: Vec<Volume> = group_by_file_system(mounts()?)
-        .iter()
-        .filter_map(|mounts| measure(mounts))
+    static RUNNING: Measurements<DeviceNumber, Option<Volume>> = Measurements::new();
+    let groups = group_by_file_system(mounts()?);
+    Ok(measure_all(&RUNNING, groups, TIME_LIMIT, |mounts| {
+        measure(mounts)
+    }))
+}
+
+/// Measures all filesystems at the same time, each through its group of mounts. One that does not
+/// answer in time is listed by its best mount, without a capacity.
+fn measure_all(
+    running: &'static Measurements<DeviceNumber, Option<Volume>>,
+    groups: Vec<Vec<Mount>>,
+    limit: Duration,
+    measure: impl Fn(&[Mount]) -> Option<Volume> + Clone + Send + 'static,
+) -> Vec<Volume> {
+    let (best, measurements): (Vec<_>, Vec<_>) = groups
+        .into_iter()
+        .filter_map(|mounts| {
+            let best = mounts.first()?.clone();
+            let device_number = best.device_number;
+            let measure = measure.clone();
+            Some((best, (device_number, move || measure(&mounts))))
+        })
+        .unzip();
+    let mut volumes: Vec<Volume> = running
+        .run(measurements, limit)
+        .into_iter()
+        .zip(best)
+        .filter_map(|(result, best)| match result {
+            Ok(Some(volume)) => volume,
+            Ok(None) => {
+                let seconds = TIME_LIMIT.as_secs();
+                let error = io::Error::other(format!("did not answer within {seconds} seconds"));
+                Some(Volume::new(&best, Err(&error)))
+            }
+            Err(error) => Some(Volume::new(&best, Err(&error))),
+        })
         .collect();
     volumes.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
-    Ok(volumes)
+    volumes
 }
 
 /// Every mount, whatever it is, in the order of the mount table.
@@ -138,32 +191,31 @@ fn preference(mount: &Mount) -> (bool, bool, usize, usize) {
     )
 }
 
-/// Measures a filesystem through the first of its mounts that can be read.
+/// Measures a filesystem through the first of its mounts that can be read. If there is none, the
+/// result says why the first of them could not. Returns `None` only for an empty list.
 fn measure(mounts: &[Mount]) -> Option<Volume> {
     let mut first_failure = None;
     for mount in mounts {
         match read_capacity(mount) {
-            Ok(capacity) => return Some(Volume::new(mount, capacity)),
+            Ok(capacity) => return Some(Volume::new(mount, Ok(capacity))),
             Err(error) => {
                 first_failure.get_or_insert((mount, error));
             }
         }
     }
-    if let Some((mount, error)) = first_failure {
-        tracing::warn!(
-            mount_point = ?mount.target,
-            %error,
-            "skipped a volume because its size could not be read"
-        );
-    }
-    None
+    first_failure.map(|(mount, error)| Volume::new(mount, Err(&error)))
 }
 
 fn read_capacity(mount: &Mount) -> io::Result<Capacity> {
     if is_hidden(mount) {
         return Err(io::Error::other("another mount covers this one"));
     }
-    Capacity::from_stat(&statvfs(&mount.target)?)
+    capacity_at(&mount.target)
+}
+
+/// The capacity of the filesystem that holds `path`.
+pub(crate) fn capacity_at(path: &Path) -> io::Result<Capacity> {
+    Capacity::from_stat(&statvfs(path)?)
 }
 
 /// Whether the mount point now leads to a different mount, whose size would be reported instead.
@@ -174,15 +226,6 @@ fn is_hidden(mount: &Mount) -> bool {
         StatxFlags::from_bits_retain(found.stx_mask).contains(StatxFlags::MNT_ID)
             && found.stx_mnt_id != mount.id
     })
-}
-
-/// How the space of a filesystem is divided, in bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Capacity {
-    total: u64,
-    used: u64,
-    available: u64,
-    reserved: u64,
 }
 
 impl Capacity {
@@ -214,25 +257,23 @@ impl Capacity {
         let free = free.saturating_mul(block_size);
         let available = available.saturating_mul(block_size);
         Self {
-            total,
-            used: total - free,
-            available,
-            reserved: free - available,
+            total_bytes: total,
+            used_bytes: total - free,
+            available_bytes: available,
+            reserved_bytes: free - available,
         }
     }
 }
 
 impl Volume {
-    fn new(mount: &Mount, capacity: Capacity) -> Self {
+    fn new(mount: &Mount, capacity: Result<Capacity, &io::Error>) -> Self {
         Self {
             mount_point: mount.target.clone(),
             device: mount.source.clone(),
             file_system: mount.file_system.clone(),
-            total_bytes: capacity.total,
-            used_bytes: capacity.used,
-            available_bytes: capacity.available,
-            reserved_bytes: capacity.reserved,
             read_only: mount.read_only,
+            capacity: capacity.ok(),
+            problem: capacity.err().map(ToString::to_string),
         }
     }
 }
@@ -345,10 +386,10 @@ mod tests {
         // 100 blocks of 4 KiB, 40 of them free, 5 of those kept for root.
         let capacity = Capacity::from_stat(&stat(100, 40, 35)).unwrap();
         let expected = Capacity {
-            total: 100 * 4096,
-            used: 60 * 4096,
-            available: 35 * 4096,
-            reserved: 5 * 4096,
+            total_bytes: 100 * 4096,
+            used_bytes: 60 * 4096,
+            available_bytes: 35 * 4096,
+            reserved_bytes: 5 * 4096,
         };
         assert_eq!(capacity, expected);
     }
@@ -358,26 +399,25 @@ mod tests {
         assert!(Capacity::from_stat(&stat(0, 0, 0)).is_err());
     }
 
+    const CAPACITY: Capacity = Capacity {
+        total_bytes: 100,
+        used_bytes: 60,
+        available_bytes: 35,
+        reserved_bytes: 5,
+    };
+
     #[test]
     fn a_volume_combines_its_mount_and_its_capacity() {
         let mount = &mountinfo::parse(b"36 35 8:1 / /data ro - ext4 /dev/sda1 rw").unwrap()[0];
-        let capacity = Capacity {
-            total: 100,
-            used: 60,
-            available: 35,
-            reserved: 5,
-        };
         let expected = Volume {
             mount_point: "/data".into(),
             device: "/dev/sda1".into(),
             file_system: "ext4".into(),
-            total_bytes: 100,
-            used_bytes: 60,
-            available_bytes: 35,
-            reserved_bytes: 5,
             read_only: true,
+            capacity: Some(CAPACITY),
+            problem: None,
         };
-        assert_eq!(Volume::new(mount, capacity), expected);
+        assert_eq!(Volume::new(mount, Ok(CAPACITY)), expected);
     }
 
     #[test]
@@ -389,8 +429,8 @@ mod tests {
                     for available in counts {
                         let parts = Capacity::from_blocks(block_size, blocks, free, available);
                         assert_eq!(
-                            parts.total,
-                            parts.used + parts.reserved + parts.available,
+                            parts.total_bytes,
+                            parts.used_bytes + parts.reserved_bytes + parts.available_bytes,
                             "{block_size} {blocks} {free} {available}",
                         );
                     }
@@ -401,27 +441,43 @@ mod tests {
 
     #[test]
     fn serializes_to_the_documented_json() {
-        let volume = Volume {
+        let known = Volume {
             mount_point: OsString::from_vec(b"/media/caf\xe9".to_vec()).into(),
             device: "/dev/sda1".into(),
             file_system: "ext4".into(),
-            total_bytes: 100,
-            used_bytes: 60,
-            available_bytes: 35,
-            reserved_bytes: 5,
             read_only: false,
+            capacity: Some(CAPACITY),
+            problem: None,
         };
-        let expected = serde_json::json!({
-            "mountPoint": "/media/caf\u{fffd}",
-            "device": "/dev/sda1",
-            "fileSystem": "ext4",
-            "totalBytes": 100,
-            "usedBytes": 60,
-            "availableBytes": 35,
-            "reservedBytes": 5,
-            "readOnly": false,
-        });
-        assert_eq!(serde_json::to_value(&volume).unwrap(), expected);
+        let unknown = Volume {
+            capacity: None,
+            problem: Some("permission denied".into()),
+            ..known.clone()
+        };
+        let expected = serde_json::json!([
+            {
+                "mountPoint": "/media/caf\u{fffd}",
+                "device": "/dev/sda1",
+                "fileSystem": "ext4",
+                "readOnly": false,
+                "capacity": {
+                    "totalBytes": 100,
+                    "usedBytes": 60,
+                    "availableBytes": 35,
+                    "reservedBytes": 5,
+                },
+                "problem": null,
+            },
+            {
+                "mountPoint": "/media/caf\u{fffd}",
+                "device": "/dev/sda1",
+                "fileSystem": "ext4",
+                "readOnly": false,
+                "capacity": null,
+                "problem": "permission denied",
+            },
+        ]);
+        assert_eq!(serde_json::to_value([known, unknown]).unwrap(), expected);
     }
 
     #[test]
@@ -462,7 +518,52 @@ mod tests {
 
         let volume = measure(&[missing.clone(), mount(root_id, "/")]).unwrap();
         assert_eq!(volume.mount_point, Path::new("/"));
-        assert_eq!(measure(&[missing]), None);
+        assert!(volume.capacity.is_some());
+
+        let unknown = measure(&[missing]).unwrap();
+        assert_eq!(unknown.mount_point, Path::new("/no/such/directory"));
+        assert_eq!(unknown.capacity, None);
+        assert!(unknown.problem.is_some());
+    }
+
+    #[test]
+    fn a_filesystem_that_does_not_answer_is_listed_without_a_capacity() {
+        static RUNNING: Measurements<DeviceNumber, Option<Volume>> = Measurements::new();
+        let table = "\
+21 1 8:2 / /z rw - ext4 /dev/sda2 rw
+22 21 8:1 / /stuck rw - ext4 /dev/sda1 rw
+23 21 8:1 /part /a rw - ext4 /dev/sda1 rw
+24 21 8:3 / /b rw - ext4 /dev/sda3 rw
+";
+        let groups = group_by_file_system(mountinfo::parse(table.as_bytes()).unwrap());
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let released = std::sync::Arc::new(std::sync::Mutex::new(released));
+        // Long enough for the two that answer, however busy the computer is.
+        let limit = Duration::from_millis(500);
+        let volumes = measure_all(&RUNNING, groups, limit, move |mounts| {
+            if mounts[0].device_number.minor == 1 {
+                released.lock().unwrap().recv().ok();
+            }
+            Some(Volume::new(&mounts[0], Ok(CAPACITY)))
+        });
+        drop(release);
+
+        let found: Vec<_> = volumes
+            .iter()
+            .map(|volume| {
+                let mount_point = volume.mount_point.to_str().unwrap();
+                (mount_point, volume.capacity, volume.problem.as_deref())
+            })
+            .collect();
+        let problem = Some("did not answer within 2 seconds");
+        assert_eq!(
+            found,
+            [
+                ("/b", Some(CAPACITY), None),
+                ("/stuck", None, problem),
+                ("/z", Some(CAPACITY), None),
+            ],
+        );
     }
 
     #[test]
@@ -470,9 +571,9 @@ mod tests {
         let volumes = list().unwrap();
         assert!(volumes.is_sorted_by(|a, b| a.mount_point < b.mount_point));
         for volume in volumes {
-            assert_eq!(
-                volume.total_bytes,
-                volume.used_bytes + volume.reserved_bytes + volume.available_bytes,
+            assert_ne!(
+                volume.capacity.is_some(),
+                volume.problem.is_some(),
                 "{volume:?}",
             );
         }

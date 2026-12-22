@@ -8,6 +8,8 @@ mod report;
 mod threads;
 mod walk;
 
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::num::NonZeroUsize;
@@ -20,7 +22,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 pub use entry::Entry;
-pub use report::{LargestEntry, ScanReport, UnreadableDirectory};
+pub use report::{EntryInfo, ScanReport, UnreadableDirectory, VolumeUsage};
 
 use crate::tree::{Kind, NodeId, ScanTree, TreeFull};
 use crate::volumes::{self, Mount, VolumeError};
@@ -65,6 +67,7 @@ impl From<Arc<AtomicBool>> for CancelToken {
 
 /// How far a running scan is.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
     /// Entries found so far.
@@ -73,10 +76,24 @@ pub struct Progress {
     pub allocated_bytes: u64,
     /// The directory that was read last, for display.
     #[serde(serialize_with = "crate::lossy::serialize")]
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub current_directory: PathBuf,
     /// Share of the volume that has been scanned, from 0 to 1. Known only when the scanned directory is
     /// a whole volume whose filesystem reports how many files it holds.
     pub fraction: Option<f64>,
+}
+
+/// What is mounted at an entry where the scan stopped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct Mounted {
+    /// The mount source, for display only: usually a path under `/dev`, or a name such as `proc`.
+    #[serde(serialize_with = "crate::lossy::serialize")]
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
+    pub device: OsString,
+    /// Filesystem type as the kernel names it, for example `ext4`.
+    pub file_system: String,
 }
 
 /// A finished scan.
@@ -86,6 +103,11 @@ pub struct Scan {
     pub tree: ScanTree,
     /// Directories whose contents could not be read completely, and the first reason for each.
     pub unreadable: Vec<(NodeId, io::Error)>,
+    /// What is mounted at the entries whose boundary is a mount point.
+    pub mounted: HashMap<NodeId, Mounted>,
+    /// Space that the volume had in use when the scan ended. Known only if the scanned directory is a
+    /// whole volume.
+    pub volume_used_bytes: Option<u64>,
     /// Entries that disappeared while the scan ran. That is normal on a system in use.
     pub vanished_count: u64,
     /// How long the scan took.
@@ -167,7 +189,13 @@ pub fn scan(
     let boundaries = Arc::new(Boundaries::new(
         &canonical,
         root_entry.device,
-        mounts.iter().map(|mount| mount.target.clone()),
+        mounts.iter().map(|mount| {
+            let mounted = Mounted {
+                device: mount.source.clone(),
+                file_system: mount.file_system.clone(),
+            };
+            (mount.target.clone(), mounted)
+        }),
         excluded,
     ));
     let threads = options.threads.map_or_else(
@@ -209,7 +237,9 @@ pub fn scan(
     if cancel.is_cancelled() {
         return Err(ScanError::Cancelled);
     }
-    collector.finish(started)
+    let mut scan = collector.finish(started)?;
+    scan.volume_used_bytes = volume_used_bytes(&mounts, &canonical);
+    Ok(scan)
 }
 
 /// The mount that `path` is on: the deepest mount point above it, and of several mounts there the
@@ -221,11 +251,24 @@ fn mount_of<'a>(mounts: &'a [Mount], path: &Path) -> Option<&'a Mount> {
         .max_by_key(|mount| mount.target.as_os_str().len())
 }
 
-/// How many inodes the scan can expect to find. Known only if `path` is where a whole filesystem is
-/// mounted, not a part of one as with a bind mount or a subvolume.
+/// Whether `path` is where a whole filesystem is mounted, not a part of one as with a bind mount or
+/// a subvolume. Only then do the figures of the filesystem describe what a scan of `path` covers.
+fn is_whole_filesystem(mounts: &[Mount], path: &Path) -> bool {
+    mount_of(mounts, path).is_some_and(|mount| mount.target == path && mount.root == "/")
+}
+
+/// The space in use on the volume, if `path` is a whole one.
+fn volume_used_bytes(mounts: &[Mount], path: &Path) -> Option<u64> {
+    if !is_whole_filesystem(mounts, path) {
+        return None;
+    }
+    let capacity = volumes::capacity_at(path).ok()?;
+    Some(capacity.used_bytes)
+}
+
+/// How many inodes the scan can expect to find. Known only if `path` is a whole volume.
 fn used_inodes(mounts: &[Mount], path: &Path) -> Option<u64> {
-    let mount = mount_of(mounts, path)?;
-    if mount.target != path || mount.root != "/" {
+    if !is_whole_filesystem(mounts, path) {
         return None;
     }
     let stat = rustix::fs::statvfs(path).ok()?;

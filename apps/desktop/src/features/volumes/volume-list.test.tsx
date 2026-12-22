@@ -3,7 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "@/app";
-import type { Volume } from "./volume";
+import type { Volume } from "@/bindings";
 
 const GIB = 1024 ** 3;
 const FAILURE = "could not read /proc/self/mountinfo: Permission denied (os error 13)";
@@ -12,21 +12,27 @@ const system: Volume = {
   mountPoint: "/",
   device: "/dev/sda1",
   fileSystem: "ext4",
-  totalBytes: 100 * GIB,
-  usedBytes: 80 * GIB,
-  availableBytes: 15 * GIB,
-  reservedBytes: 5 * GIB,
   readOnly: false,
+  capacity: {
+    totalBytes: 100 * GIB,
+    usedBytes: 80 * GIB,
+    availableBytes: 15 * GIB,
+    reservedBytes: 5 * GIB,
+  },
+  problem: null,
 };
 const data: Volume = {
   mountPoint: "/data",
   device: "/dev/sdb1",
   fileSystem: "xfs",
-  totalBytes: 500 * GIB,
-  usedBytes: 475 * GIB,
-  availableBytes: 25 * GIB,
-  reservedBytes: 0,
   readOnly: true,
+  capacity: {
+    totalBytes: 500 * GIB,
+    usedBytes: 475 * GIB,
+    availableBytes: 25 * GIB,
+    reservedBytes: 0,
+  },
+  problem: null,
 };
 
 /** Answers `list_volumes` with one reply per call, in order. */
@@ -120,7 +126,8 @@ describe("volumes view", () => {
   });
 
   it("shows a full volume as full", async () => {
-    mockVolumes(volumes({ ...system, usedBytes: 95 * GIB, availableBytes: 0 }));
+    const full = { totalBytes: 100 * GIB, usedBytes: 95 * GIB, availableBytes: 0 };
+    mockVolumes(volumes({ ...system, capacity: { ...full, reservedBytes: 5 * GIB } }));
     render(<App />);
     expect(await screen.findByRole("listitem")).toHaveTextContent("0 B available");
   });

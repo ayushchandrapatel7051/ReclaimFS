@@ -1,5 +1,5 @@
+import type { Progress } from "@/bindings";
 import { formatBytes, formatCount } from "@/lib/format";
-import type { Progress } from "./scan";
 
 /** `progress` is `null` until the first report arrives. */
 export function ScanProgress({ progress }: { progress: Progress | null }) {

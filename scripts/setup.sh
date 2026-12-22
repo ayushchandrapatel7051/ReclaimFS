@@ -62,6 +62,10 @@ elif ! have pkg-config || ! pkg-config --exists webkit2gtk-4.1; then
 fi
 
 # --- Optional ---
+if [[ ! -x /opt/google/chrome/chrome ]]; then
+  printf '\nOptional: Google Chrome runs the UI flow tests. CI runs them either way.\n    %s\n' \
+    'https://www.google.com/chrome/'
+fi
 if ! have bwrap; then
   printf '\nOptional: bubblewrap runs the tests that mount filesystems. CI runs them either way.\n    %s\n' \
     'sudo apt install bubblewrap'

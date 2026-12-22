@@ -2,7 +2,7 @@
 
 Results for the [performance targets](ARCHITECTURE.md#performance-targets). They come from release builds on one machine, so compare them with each other and not with another computer.
 
-**Machine:** AMD Ryzen 7 250 (8 cores, 16 threads), 14 GiB of memory, WD PC SN7100S NVMe SSD, ext4, Linux 7.0. Measured in December 2026, after Phase 1.
+**Machine:** AMD Ryzen 7 250 (8 cores, 16 threads), 14 GiB of memory, WD PC SN7100S NVMe SSD, ext4, Linux 7.0. Measured in December 2026.
 
 ## Summary
 
@@ -14,8 +14,10 @@ Results for the [performance targets](ARCHITECTURE.md#performance-targets). They
 | UI updates while scanning | 5 to 10 per second | 10 per second, counted in the core | yes |
 | Reaction to cancel | under 200 ms | 0.3 ms, at most 4 ms | yes |
 | Application start | under 2 s | 0.36 s with a warm cache, at most 1.6 s | yes |
-| Idle memory | under 150 MB | 198 MB | [no](#idle-memory) |
-| Idle CPU | under 1% | 0.06% of one core over 50 seconds | yes |
+| Opening a directory | under 100 ms | 0.014 ms in the core (95th percentile), at most 28 ms until the window changes | yes |
+| Treemap of 1 million entries | under 500 ms, at most 2,000 tiles | 1.3 ms in the core, 2,000 tiles | yes |
+| Idle memory | under 100 MB of its own | [75 MB](#idle-memory) | yes |
+| Idle CPU | under 1% | 0.04% of one core over 50 seconds | yes |
 
 ## Scanner
 
@@ -59,6 +61,25 @@ All three reported the total of `du`. On a tree with a path longer than 4,096 by
 
 The program that compared them is not in the repository, because it would add two dependencies for a question that has been answered.
 
+## Explorer and treemap
+
+Questions to the finished scan of the tree above. Its fullest directory has 8,019 entries. The benchmark ran three times, and each figure is the highest of the three.
+
+| Question | Repeated | Median | Slowest |
+|---|---:|---:|---:|
+| Open a random directory | 1,000 times | 0.005 ms | 0.036 ms |
+| Sort the fullest directory by any column | 5 times | 1.4 ms | 2.2 ms |
+| Map of the whole tree, 2,000 tiles | 5 times | 1.3 ms | 1.7 ms |
+| Map of a random directory | 1,000 times | 0.003 ms | 3.2 ms |
+| Files of 100 MiB or more | 5 times | 2.3 ms | 3.5 ms |
+| The 1,000 largest of all files | 5 times | 64 ms | 79 ms |
+
+```bash
+cargo run --release -p reclaimfs-core --example bench_explore -- target/tree-1m
+```
+
+In the window, with the same tree, the picture changed 11 to 28 ms after a key was pressed that highlights a row, opens a folder or goes back up. The zoom that follows was over after at most 286 ms. These are 18 key presses, recorded from a virtual screen at 60 pictures per second.
+
 ## Cold cache
 
 Not measured yet, because emptying the cache needs root. It is the case that matters most to users: the first scan after a start reads everything from the disk. To measure it, run this once per thread count:
@@ -70,19 +91,21 @@ cargo run --release -p reclaimfs-cli -- scan target/tree-1m --top 0 --threads 8
 
 ## Desktop app
 
-Measured on a virtual X server without a graphics card, with a WebKitGTK that no other program was using.
+Measured on a virtual X server without a graphics card.
 
-**Start** is the time until the first volume bar is on screen. The median of 22 starts was 0.36 s. The first start after other work took 1.6 s. Seven starts took half a second longer than the rest, always by the same amount. The reason is not known.
+**Start** is the time until the first volume bar is on screen. The median of 22 starts after Phase 1 was 0.36 s, and it is the same after Phase 2. The first start after other work took 1.6 s. About one start in four took half a second longer than the rest, always by the same amount. The reason is not known.
 
 ### Idle memory
 
 | Process | ReclaimFS | Empty window |
 |---|---:|---:|
-| Application | 66 MiB | not comparable |
-| WebKit, page | 106 MiB | 70 MiB |
-| WebKit, network | 18 MiB | 17 MiB |
-| Together | 189 MiB (198 MB) | |
+| Application | 28 MiB | not comparable |
+| WebKit, page | 36 MiB | 22 MiB |
+| WebKit, network | 7 MiB | 7 MiB |
+| Together | 71 MiB (75 MB) | |
 
-These are the proportional set sizes 60 seconds after the start, with no scan loaded. The empty window shows a blank page in WebKitGTK and was measured after 25 seconds.
+This is the memory that nothing but the app uses, 60 seconds after the start, with no scan loaded. The empty window shows a blank page in WebKitGTK.
 
-**The goal of 150 MB cannot be reached with WebKitGTK.** The two WebKit processes of an empty window and the application together already need 153 MiB, which is 160 MB. The page itself adds about 36 MiB, and only that part is ours to reduce. Phase 2 sets a new goal.
+**Why libraries do not count.** The first goal was 150 MB for everything, including the libraries of WebKitGTK and GTK. Linux shares those between all programs that use them, so our part depends on what else is running: the same app measured between 155 and 230 MiB on the same computer. It was also out of reach, because the application and the two WebKit processes of an empty window already needed 160 MB. The new goal counts only what a change in ReclaimFS can improve.
+
+An open result of a million entries adds about 125 MiB: 89 MiB for the scan tree and what belongs to it, and the rest for the page.

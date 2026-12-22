@@ -132,6 +132,20 @@ fn a_fraction_needs_the_whole_filesystem() {
 }
 
 #[test]
+fn the_used_space_of_a_volume_needs_the_whole_filesystem() {
+    let mounts = volumes::mounts().unwrap();
+    let fixture = Fixture::new();
+    assert_eq!(volume_used_bytes(&mounts, &fixture.0), None);
+    assert!(volume_used_bytes(&mounts, Path::new("/dev")).is_some());
+
+    // A scan carries the figure with it.
+    let scan = run(Path::new("/dev"), &ScanOptions::default()).unwrap();
+    assert!(scan.volume_used_bytes.is_some());
+    let scan = run(&fixture.0, &ScanOptions::default()).unwrap();
+    assert_eq!(scan.volume_used_bytes, None);
+}
+
+#[test]
 fn cancelling_before_the_start_reports_nothing() {
     let cancel = CancelToken::default();
     cancel.cancel();

@@ -1,0 +1,18 @@
+import { cn } from "cn";
+
+/** A path on one line. It is cut at the start, because the end says where it leads. */
+export function PathLine({
+  path,
+  id,
+  className,
+}: {
+  path: string;
+  id?: string;
+  className?: string;
+}) {
+  return (
+    <p id={id} dir="rtl" title={path} className={cn("truncate text-left", className)}>
+      <bdi dir="ltr">{path}</bdi>
+    </p>
+  );
+}
