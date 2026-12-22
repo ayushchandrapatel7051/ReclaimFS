@@ -7,6 +7,7 @@ This file lists what changes for people who use ReclaimFS. It follows [Keep a Ch
 ### Added
 
 - `reclaimfs volumes` lists mounted volumes with their used, available and reserved space. `--json` prints exact byte counts for scripts.
-- A desktop window that shows the same list.
+- `reclaimfs scan <path>` measures everything below a directory and lists its largest entries. It stays on one volume, counts hard-linked files once, and says so when it could not read everything. `--json` prints exact byte counts for scripts.
+- A desktop window that shows the volumes and scans a folder of your choice.
 
 [Unreleased]: https://github.com/ayushchandrapatel7051/ReclaimFS/commits/main

@@ -44,8 +44,9 @@ const volumes =
   (...list: Volume[]) =>
   () =>
     Promise.resolve(list);
-// eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Tauri rejects with the command's string
-const failure = () => Promise.reject(FAILURE);
+const rejection = { code: "volumes_unreadable", message: FAILURE };
+// eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Tauri rejects with a plain object
+const failure = () => Promise.reject(rejection);
 const never = () => new Promise<Volume[]>(() => undefined);
 
 const title = () => screen.getByRole("heading", { level: 1 });
@@ -107,6 +108,8 @@ describe("volumes view", () => {
 
     const user = userEvent.setup();
     await user.tab();
+    expect(screen.getByRole("button", { name: "Scan a folder" })).toHaveFocus();
+    await user.tab();
     expect(refreshButton()).toHaveFocus();
     await user.tab();
     expect(meter).toHaveFocus();
@@ -141,7 +144,7 @@ describe("volumes view", () => {
   });
 
   it("shows that a retry is running and announces a second failure", async () => {
-    let fail: (reason: string) => void = () => undefined;
+    let fail: (reason: object) => void = () => undefined;
     const pending = () =>
       new Promise<Volume[]>((_, reject) => {
         fail = reject;
@@ -154,7 +157,7 @@ describe("volumes view", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Reading volumes…");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
-    fail(FAILURE);
+    fail(rejection);
     expect(await screen.findByRole("alert")).toHaveTextContent(FAILURE);
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });

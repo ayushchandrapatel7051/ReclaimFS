@@ -62,6 +62,10 @@ elif ! have pkg-config || ! pkg-config --exists webkit2gtk-4.1; then
 fi
 
 # --- Optional ---
+if ! have bwrap; then
+  printf '\nOptional: bubblewrap runs the tests that mount filesystems. CI runs them either way.\n    %s\n' \
+    'sudo apt install bubblewrap'
+fi
 if have cargo && ! cargo deny --version >/dev/null 2>&1; then
   printf '\nOptional: cargo-deny checks dependencies locally. CI runs it either way.\n    %s\n' \
     'cargo install --locked cargo-deny'

@@ -8,4 +8,7 @@
 #[cfg(not(target_os = "linux"))]
 compile_error!("ReclaimFS supports only Linux for now.");
 
+mod lossy;
+pub mod scan;
+pub mod tree;
 pub mod volumes;

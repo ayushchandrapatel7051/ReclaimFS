@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatShare } from "./format";
+import { formatBytes, formatCount, formatDuration, formatQuantity, formatShare } from "./format";
 
 const KIB = 1024;
 const MIB = 1024 * KIB;
@@ -53,5 +53,32 @@ describe("formatShare", () => {
 
   it("reads as 0% when the whole is empty", () => {
     expect(formatShare(0, 0)).toBe("0%");
+  });
+});
+
+describe("formatCount and formatQuantity", () => {
+  it("separates thousands", () => {
+    expect(formatCount(1234567)).toBe("1,234,567");
+  });
+
+  it("uses the singular for one thing only", () => {
+    expect(formatQuantity(0, "file")).toBe("0 files");
+    expect(formatQuantity(1, "file")).toBe("1 file");
+    expect(formatQuantity(2000, "file")).toBe("2,000 files");
+  });
+});
+
+describe("formatDuration", () => {
+  it.each([
+    [0, "less than a second"],
+    [999, "less than a second"],
+    [1000, "1 second"],
+    [4240, "4.2 seconds"],
+    [9960, "10 seconds"],
+    [59_400, "59 seconds"],
+    [59_600, "1 minute"],
+    [125_000, "2 minutes 5 seconds"],
+  ])("formats %d ms as %s", (milliseconds, expected) => {
+    expect(formatDuration(milliseconds)).toBe(expected);
   });
 });

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { toCommandError } from "@/lib/command-error";
 import { listVolumes, type Volume } from "./volume";
 
 interface Reading {
@@ -19,8 +20,7 @@ async function read(): Promise<{ reading: Reading; error: null } | { error: stri
     const volumes = await listVolumes();
     return { reading: { volumes, takenAt: new Date() }, error: null };
   } catch (error) {
-    // Tauri rejects with the string that the Rust command returned.
-    return { error: error instanceof Error ? error.message : String(error) };
+    return { error: toCommandError(error).message };
   }
 }
 

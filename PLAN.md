@@ -9,7 +9,7 @@ This file says what is built in which order and how to tell that a step is finis
 - [docs/SAFETY.md](docs/SAFETY.md): the rules for removing data
 - [docs/DECISIONS.md](docs/DECISIONS.md): what was decided, and why
 
-**Status:** pre-alpha. The project skeleton is in place and lists mounted volumes. There is no scanner yet, and nothing is ever deleted.
+**Status:** pre-alpha. ReclaimFS lists volumes and measures a folder of your choice, in the terminal and on the desktop. Phase 1 is finished except for one measurement with a cold cache. Nothing is ever deleted.
 
 ## What v0.1 does
 
@@ -67,9 +67,9 @@ The estimates assume one person and add up to 19 weeks.
 
 Tests come first here, because `du` already knows the correct numbers.
 
-- [ ] Fixture builder in `crates/reclaimfs-core/tests/common/` that creates each tree below in a directory of its own under `CARGO_TARGET_TMPDIR`. Not under `/tmp`, which is often a `tmpfs`, where directories occupy no blocks. The builder needs the lint exemption for test fixtures described in `clippy.toml`. Files are flushed with `sync_all`, since block counts can change until the filesystem has written them.
-- [ ] Helper that runs `gnudu` if it exists, otherwise `du`, with `LC_ALL=C` and `-x -s -B1`, then again with `--apparent-size`. Failures print the version used. For `unreadable`, `du` exits with 1 but still prints a partial total, and that total is the reference.
-- [ ] `tests/fixtures.rs`, which builds every fixture except the last two and compares what `du` says with sizes written by hand. Cargo does not compile `tests/common/` by itself, so this is what shows that Step 1 works.
+- [x] Fixture builder in `crates/reclaimfs-core/tests/common/` that creates each tree below in a directory of its own under `CARGO_TARGET_TMPDIR`. Not under `/tmp`, which is often a `tmpfs`, where directories occupy no blocks. The builder needs the lint exemption for test fixtures described in `clippy.toml`. Files are flushed with `sync_all`, since block counts can change until the filesystem has written them.
+- [x] Helper that runs `gnudu` if it exists, otherwise `du`, with `LC_ALL=C` and `-x -s -B1`, then again with `--apparent-size`. Failures print the version used. For `unreadable`, `du` exits with 1 but still prints a partial total, and that total is the reference.
+- [x] `tests/fixtures.rs`, which builds every fixture except the last two and compares what `du` says with sizes written by hand. Cargo does not compile `tests/common/` by itself, so this is what shows that Step 1 works.
 
 | Fixture | Contents | Catches |
 |---|---|---|
@@ -89,44 +89,45 @@ The last two are the mount fixtures. They need the finished command and follow i
 
 ### Step 2: the simplest correct scanner
 
-- [ ] `scan::Entry` from `std::fs::symlink_metadata`: kind, allocated and apparent size, device, inode, link count, mtime.
-- [ ] Reference walker: one thread, `std::fs::read_dir`, an explicit stack instead of recursion. It counts each hard-linked inode once, records errors and carries on.
-- [ ] `tests/accuracy.rs`: the reference walker equals `du` on every fixture except the mount fixtures. For `deep` it reports an incomplete total instead.
+- [x] `scan::Entry` from `std::fs::symlink_metadata`: kind, allocated and apparent size, device, inode, link count, mtime.
+- [x] Reference walker: one thread, `std::fs::read_dir`, an explicit stack instead of recursion. It counts each hard-linked inode once, records errors and carries on.
+- [x] `tests/accuracy.rs`: the reference walker equals `du` on every fixture except the mount fixtures. For `deep` it reports an incomplete total instead.
 
 This walker stays in the test suite as the yardstick for the fast one.
 
 ### Step 3: the scan tree
 
-- [ ] `tree::ScanTree` as described in [ARCHITECTURE.md](docs/ARCHITECTURE.md#scan-tree): entries in a `Vec`, a shared name buffer, totals in one backward loop.
-- [ ] Rule for which name of a hard-linked file carries its size.
-- [ ] Unit tests on hand-built trees, including one 10,000 levels deep.
+- [x] `tree::ScanTree` as described in [ARCHITECTURE.md](docs/ARCHITECTURE.md#scan-tree): entries in a `Vec`, a shared name buffer, totals in one backward loop.
+- [x] Rule for which name of a hard-linked file carries its size.
+- [x] Unit tests on hand-built trees, including one 10,000 levels deep.
 
 ### Step 4: choose the traversal library
 
-- [ ] `crates/reclaimfs-core/examples/make_tree.rs` generates large trees from a seed (`--entries 1000000`). Half of the files are empty and the rest hold up to 4 KiB, so a million entries need about 2 GB and a million free inodes.
-- [ ] Compare `dua-core`, `ignore` and a small `rayon` and `statx` walker at 1, 2, 4, 8 and 16 threads, with a cold and a warm cache.
-- [ ] Write the numbers and the hardware to `docs/BENCHMARKS.md` and update [decision 10](docs/DECISIONS.md#10-traversal-library).
+- [x] `crates/reclaimfs-core/examples/make_tree.rs` generates large trees from a seed (`--entries 1000000`). Half of the files are empty and the rest hold up to 4 KiB, so a million entries need about 2 GB and a million free inodes.
+- [x] Compare `dua-core`, `ignore` and a small walker built on `rayon` at 1, 2, 4, 8 and 16 threads, with a warm cache.
+- [ ] The scanner with a [cold cache](docs/BENCHMARKS.md#cold-cache), at the same numbers of threads. This needs root.
+- [x] Write the numbers and the hardware to `docs/BENCHMARKS.md` and update [decision 10](docs/DECISIONS.md#10-traversal-library).
 
 ### Step 5: the real scanner
 
-- [ ] `scan::walk` around the chosen library, sending batches over a bounded channel to the thread that builds the tree.
-- [ ] Boundaries: canonicalise the root, then stop at mount points from the mount table, at other devices and at excluded paths.
-- [ ] Progress with entries, bytes and current directory, and a fraction where the number of used inodes is known.
-- [ ] Cancellation.
-- [ ] Thread count by device type, with `--threads` to override it.
-- [ ] Tests: equal to the reference walker on every fixture from Step 2, and an identical tree at every thread count.
+- [x] `scan::walk` around the chosen library, sending batches over a bounded channel to the thread that builds the tree.
+- [x] Boundaries: canonicalise the root, then stop at mount points from the mount table, at other devices and at excluded paths.
+- [x] Progress with entries, bytes and current directory, and a fraction where the number of used inodes is known.
+- [x] Cancellation.
+- [x] Thread count by device type, with `--threads` to override it.
+- [x] Tests: equal to the reference walker on every fixture from Step 2, and an identical tree at every thread count.
 
 ### Step 6: command line
 
-- [ ] `reclaimfs scan <path> [--top N] [--threads N] [--json]`
-- [ ] Exit codes: 0 complete, 1 failed, 2 wrong usage, 3 finished but some directories were unreadable, 130 cancelled with Ctrl-C.
-- [ ] The mount fixtures, as ignored tests in `crates/reclaimfs-cli/tests/mounts.rs` that start the `reclaimfs` binary inside `bwrap`. CI installs `bubblewrap` and runs them too.
+- [x] `reclaimfs scan <path> [--top N] [--threads N] [--json]`
+- [x] Exit codes: 0 complete, 1 failed, 2 wrong usage, 3 finished but some directories were unreadable, 130 cancelled with Ctrl-C.
+- [x] The mount fixtures, as ignored tests in `crates/reclaimfs-cli/tests/mounts.rs` that start the `reclaimfs` binary inside `bwrap`. CI installs `bubblewrap` and runs them too.
 
 ### Step 7: desktop
 
-- [ ] `pick_root`, `start_scan` and `cancel_scan`, with progress over a channel.
-- [ ] Scan view with progress, cancel, the result, and the number of unreadable directories.
-- [ ] First measurement of start time and idle memory, the target [most at risk](docs/ARCHITECTURE.md#performance-targets).
+- [x] `pick_root`, `start_scan` and `cancel_scan`, with progress over a channel.
+- [x] Scan view with progress, cancel, the result, and the number of unreadable directories.
+- [x] First measurement of start time and idle memory, the target [most at risk](docs/ARCHITECTURE.md#performance-targets).
 
 ### Exit criteria
 
@@ -156,7 +157,8 @@ This walker stays in the test suite as the yardstick for the fast one.
 - [ ] Light and dark appearance.
 - [ ] Empty, loading, incomplete and error states for every view.
 - [ ] TypeScript types generated from Rust.
-- [ ] Fold small files in very large scans, if Phase 1 measured a need for it.
+- [ ] Fold small files in very large scans, if a need for it shows. Phase 1 measured 80 bytes per entry, which is 800 MB for ten million.
+- [ ] A new goal for idle memory. The old one, 150 MB, is less than [WebKitGTK needs](docs/BENCHMARKS.md#idle-memory) for an empty window.
 
 | Exit criterion | Settled by |
 |---|---|
@@ -164,7 +166,7 @@ This walker stays in the test suite as the yardstick for the fast one.
 | The treemap of that tree appears within 500 ms and has at most 2,000 tiles | Benchmark and unit test |
 | 5 to 10 progress updates per second are sent during a scan | Unit test of the throttle in Rust |
 | Everything can be reached by keyboard, with no serious accessibility findings | Playwright with axe |
-| Start under 2 s, idle memory under 150 MB | `docs/BENCHMARKS.md` |
+| Start under 2 s, idle memory under its new goal | `docs/BENCHMARKS.md` |
 
 ---
 

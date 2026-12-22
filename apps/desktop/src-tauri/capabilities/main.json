@@ -3,5 +3,5 @@
   "identifier": "main",
   "description": "Everything the main window may do. It has no access to files, the shell or the network.",
   "windows": ["main"],
-  "permissions": ["allow-list-volumes"]
+  "permissions": ["allow-list-volumes", "allow-pick-root", "allow-start-scan", "allow-cancel-scan"]
 }

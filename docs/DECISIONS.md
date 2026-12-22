@@ -73,10 +73,10 @@ Commands return data types, progress streams over a Tauri `Channel` at no more t
 
 ### 10. Traversal library
 
-`dua-core` is the starting choice, hidden behind one internal function. A Phase 1 benchmark compares it with `ignore` and a small walker built on `rayon` and `statx`, and the numbers decide.
+`dua-core`, used in one file only, `scan/walk.rs`. A [benchmark](BENCHMARKS.md#traversal-library) compared it with `ignore` and with a small walker built on `rayon` and `std::fs`.
 
-**Why:** the original choice, `jwalk`, was declared unmaintained in its 0.9.0 release of August 2026, which recommends `dua-core` instead. `dua-core` is MIT-licensed, can be cancelled, and delivers a directory before its contents, which the scan tree needs.
-**Changes if:** the benchmark says so. The criteria are time on a cold and a warm cache, memory, behaviour on paths longer than 4,096 bytes, and dependencies added.
+**Why:** with a warm cache it is as fast as the small walker, to within about 4%, and `ignore` takes about a third longer. All three need about the same memory and stop at paths longer than 4,096 bytes. `dua-core` brings `crossbeam` and nothing else, while `ignore` also brings a regular expression engine, and a walker of our own would be ours to maintain. It delivers a directory before its contents, which the scan tree needs. The original choice, `jwalk`, was declared unmaintained in its 0.9.0 release of August 2026, which recommends `dua-core` instead.
+**Changes if:** a cold cache gives a different picture, which has not been measured, or if paths longer than 4,096 bytes turn out to matter to people. Those need a walker that opens directories relative to each other.
 
 ### 11. Volume sizes from `mountinfo` and `statvfs`
 

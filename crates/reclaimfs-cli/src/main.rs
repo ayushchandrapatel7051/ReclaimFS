@@ -1,11 +1,16 @@
 //! Command line interface for `ReclaimFS`.
 
+mod format;
+mod scan;
+mod summary;
 mod table;
 
+use std::ffi::OsStr;
 use std::io::{self, BufWriter, Write};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use reclaimfs_core::scan::ScanError;
 use reclaimfs_core::volumes::{self, VolumeError};
 use thiserror::Error;
 use tracing::Level;
@@ -14,7 +19,9 @@ const EXIT_CODES: &str = "\
 Exit codes:
   0  Success
   1  The command failed
-  2  The arguments are not valid";
+  2  The arguments are not valid
+  3  The scan finished, but some directories could not be read
+  130  The scan was cancelled with Ctrl-C";
 
 /// Understand where your storage goes. This version only reads and never changes a file.
 #[derive(Debug, Parser)]
@@ -32,12 +39,18 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Measure a directory and list what uses the most space in it
+    Scan(scan::ScanArgs),
 }
 
 #[derive(Debug, Error)]
 enum CliError {
     #[error("could not list the volumes")]
     Volumes(#[from] VolumeError),
+    #[error(transparent)]
+    Scan(#[from] ScanError),
+    #[error("could not listen for Ctrl-C")]
+    Signal(#[source] io::Error),
     #[error("could not write the output")]
     Output(#[from] io::Error),
 }
@@ -52,7 +65,7 @@ fn main() -> ExitCode {
         .init();
 
     match run(&cli.command) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         // The reader has seen enough, as in `reclaimfs volumes | head -1`.
         Err(CliError::Output(error)) if error.kind() == io::ErrorKind::BrokenPipe => {
             ExitCode::SUCCESS
@@ -64,18 +77,21 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(command: &Command) -> Result<(), CliError> {
-    let mut out = BufWriter::new(io::stdout().lock());
+fn run(command: &Command) -> Result<ExitCode, CliError> {
     match command {
-        Command::Volumes { json } => {
-            let volumes = volumes::list()?;
-            if *json {
-                serde_json::to_writer_pretty(&mut out, &volumes).map_err(io::Error::from)?;
-                writeln!(out)?;
-            } else {
-                table::write(&mut out, &volumes)?;
-            }
-        }
+        Command::Volumes { json } => list_volumes(*json).map(|()| ExitCode::SUCCESS),
+        Command::Scan(args) => scan::run(args),
+    }
+}
+
+fn list_volumes(json: bool) -> Result<(), CliError> {
+    let volumes = volumes::list()?;
+    let mut out = BufWriter::new(io::stdout().lock());
+    if json {
+        serde_json::to_writer_pretty(&mut out, &volumes).map_err(io::Error::from)?;
+        writeln!(out)?;
+    } else {
+        table::write(&mut out, &volumes)?;
     }
     out.flush()?;
     Ok(())
@@ -91,5 +107,6 @@ fn report(error: &CliError) {
         source = cause.source();
     }
     // Nothing useful is left to do when stderr is gone as well.
-    let _ = writeln!(io::stderr(), "{message}");
+    // The message can contain a path, and with it whatever a file name can contain.
+    let _ = writeln!(io::stderr(), "{}", format::printable(OsStr::new(&message)));
 }

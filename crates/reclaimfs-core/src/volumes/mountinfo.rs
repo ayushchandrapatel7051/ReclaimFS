@@ -10,24 +10,24 @@ use super::VolumeError;
 
 /// The device number the kernel assigned to a filesystem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct DeviceNumber {
-    pub(super) major: u32,
-    pub(super) minor: u32,
+pub(crate) struct DeviceNumber {
+    pub(crate) major: u32,
+    pub(crate) minor: u32,
 }
 
 /// One mounted filesystem, or one mounted part of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Mount {
-    pub(super) id: u64,
-    pub(super) device_number: DeviceNumber,
+pub(crate) struct Mount {
+    pub(crate) id: u64,
+    pub(crate) device_number: DeviceNumber,
     /// The directory inside the filesystem that is mounted. `/` unless this is a bind mount or a
     /// subvolume.
-    pub(super) root: OsString,
+    pub(crate) root: OsString,
     /// The mount point.
-    pub(super) target: PathBuf,
-    pub(super) read_only: bool,
-    pub(super) file_system: String,
-    pub(super) source: OsString,
+    pub(crate) target: PathBuf,
+    pub(crate) read_only: bool,
+    pub(crate) file_system: String,
+    pub(crate) source: OsString,
 }
 
 /// Parses the whole table and fails on the first line that is not in the documented format, because

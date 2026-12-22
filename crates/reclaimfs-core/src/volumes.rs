@@ -3,15 +3,15 @@
 mod mountinfo;
 
 use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{AtFlags, CWD, StatVfs, StatxFlags, statvfs, statx};
-use serde::{Serialize, Serializer};
+use serde::Serialize;
 use thiserror::Error;
 
-use mountinfo::{DeviceNumber, Mount};
+pub(crate) use mountinfo::{DeviceNumber, Mount};
 
 /// The mounts visible to this process, in the format described by `proc_pid_mountinfo(5)`.
 const MOUNT_TABLE: &str = "/proc/self/mountinfo";
@@ -31,10 +31,10 @@ const POOLED_FILE_SYSTEMS: [&str; 3] = ["btrfs", "zfs", "bcachefs"];
 pub struct Volume {
     /// Where the filesystem is mounted. Serialized for display, so bytes that are not valid UTF-8
     /// are replaced.
-    #[serde(serialize_with = "serialize_lossy")]
+    #[serde(serialize_with = "crate::lossy::serialize")]
     pub mount_point: PathBuf,
     /// The mount source: usually a path under `/dev`, a dataset name for ZFS.
-    #[serde(serialize_with = "serialize_lossy")]
+    #[serde(serialize_with = "crate::lossy::serialize")]
     pub device: OsString,
     /// Filesystem type as the kernel names it, for example `ext4`.
     pub file_system: String,
@@ -80,13 +80,18 @@ pub enum VolumeError {
 ///
 /// Returns an error if the kernel's mount table cannot be read or understood.
 pub fn list() -> Result<Vec<Volume>, VolumeError> {
-    let table = std::fs::read(MOUNT_TABLE).map_err(VolumeError::ReadMountTable)?;
-    let mut volumes: Vec<Volume> = group_by_file_system(mountinfo::parse(&table)?)
+    let mut volumes: Vec<Volume> = group_by_file_system(mounts()?)
         .iter()
         .filter_map(|mounts| measure(mounts))
         .collect();
     volumes.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
     Ok(volumes)
+}
+
+/// Every mount, whatever it is, in the order of the mount table.
+pub(crate) fn mounts() -> Result<Vec<Mount>, VolumeError> {
+    let table = std::fs::read(MOUNT_TABLE).map_err(VolumeError::ReadMountTable)?;
+    mountinfo::parse(&table)
 }
 
 /// Keeps the mounts that belong to volumes and groups them by filesystem, best mount first.
@@ -230,15 +235,6 @@ impl Volume {
             read_only: mount.read_only,
         }
     }
-}
-
-/// Serializes a path or device name for display.
-fn serialize_lossy<T, S>(value: &T, serializer: S) -> Result<S::Ok, S::Error>
-where
-    T: AsRef<OsStr>,
-    S: Serializer,
-{
-    serializer.serialize_str(&value.as_ref().to_string_lossy())
 }
 
 #[cfg(test)]

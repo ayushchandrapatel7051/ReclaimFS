@@ -1,11 +1,26 @@
-import { CircleAlert, RefreshCw } from "lucide-react";
+import { CircleAlert, FolderSearch, RefreshCw } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
+import { PickError } from "@/features/scan/pick-error";
+import type { ScanRoot } from "@/features/scan/scan";
+import { usePickRoot } from "@/features/scan/use-pick-root";
 import { formatBytes } from "@/lib/format";
 import { CapacityMeter, Swatch } from "./capacity-meter";
 import { useVolumes } from "./use-volumes";
 import type { Volume } from "./volume";
 
-export function VolumesView() {
+interface VolumesViewProps {
+  onScan: (root: ScanRoot) => void;
+  /** Set when the user comes back from another view, whose focused control is gone. */
+  focusHeading: boolean;
+}
+
+export function VolumesView({ onScan, focusHeading }: VolumesViewProps) {
+  const { pick, error: pickError } = usePickRoot(onScan);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (focusHeading) heading.current?.focus();
+  }, [focusHeading]);
   const { reading, error, loading, refresh } = useVolumes();
   const volumes = reading?.volumes ?? [];
 
@@ -21,22 +36,36 @@ export function VolumesView() {
     <main className="mx-auto max-w-5xl px-6 py-8 sm:px-10 sm:py-10">
       <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-balance">{title}</h1>
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            className="text-3xl font-bold tracking-tight text-balance outline-none"
+          >
+            {title}
+          </h1>
           <p role="status" className="mt-1 min-h-6 text-muted-foreground">
             {status}
           </p>
         </div>
-        {/* aria-disabled instead of disabled, so that the button keeps the keyboard focus. */}
-        <Button
-          variant="outline"
-          aria-disabled={loading}
-          onClick={refresh}
-          className="aria-disabled:opacity-50"
-        >
-          <RefreshCw aria-hidden />
-          Refresh
-        </Button>
+        <div className="flex flex-wrap gap-3">
+          <Button onClick={pick}>
+            <FolderSearch aria-hidden />
+            Scan a folder
+          </Button>
+          {/* aria-disabled instead of disabled, so that the button keeps the keyboard focus. */}
+          <Button
+            variant="outline"
+            aria-disabled={loading}
+            onClick={refresh}
+            className="aria-disabled:opacity-50"
+          >
+            <RefreshCw aria-hidden />
+            Refresh
+          </Button>
+        </div>
       </header>
+
+      {pickError !== null && <PickError message={pickError} />}
 
       {/* Hidden while a new attempt runs, so that a second failure is announced again. */}
       {error !== null && !loading && (

@@ -44,6 +44,11 @@ check_rust() {
   run 'Rust formatting' cargo fmt --all --check
   run 'Clippy, core and CLI' cargo clippy --all-targets -- -D warnings
   run 'Rust tests' cargo test
+  if have bwrap; then
+    run 'Mount tests' cargo test -p reclaimfs-cli --test mounts -- --ignored
+  else
+    skip 'Mount tests' 'bwrap is not installed: sudo apt install bubblewrap'
+  fi
 }
 
 check_desktop() {
@@ -62,13 +67,14 @@ check_desktop() {
 
   # The desktop crate embeds the built UI, so it comes last.
   if ! have cargo; then
-    skip 'Clippy, desktop' 'cargo is not installed, run scripts/setup.sh'
+    skip 'Rust checks, desktop' 'cargo is not installed, run scripts/setup.sh'
   elif ! have pkg-config || ! pkg-config --exists webkit2gtk-4.1; then
-    skip 'Clippy, desktop' 'the WebKitGTK headers are not installed, run scripts/setup.sh'
+    skip 'Rust checks, desktop' 'the WebKitGTK headers are not installed, run scripts/setup.sh'
   elif [[ ! -d $app/dist ]]; then
-    skip 'Clippy, desktop' 'the UI has not been built'
+    skip 'Rust checks, desktop' 'the UI has not been built'
   else
     run 'Clippy, desktop' cargo clippy -p reclaimfs-desktop --all-targets -- -D warnings
+    run 'Desktop tests' cargo test -p reclaimfs-desktop
   fi
 }
 

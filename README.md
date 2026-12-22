@@ -12,9 +12,9 @@ ReclaimFS is an open source storage analyser for developers, AI engineers and an
 
 ## Status
 
-**Pre-alpha.** Today ReclaimFS lists your volumes, in the terminal and in a desktop window. Scanning comes next.
+**Pre-alpha.** Today ReclaimFS lists your volumes and measures a folder of your choice, in the terminal and in a desktop window. Its totals match GNU `du` to the byte. The treemap and the folder explorer come next.
 
-It cannot delete anything. Cleanup arrives only after its measurements have been checked against `du`, and it will always show a preview and ask first. [docs/SAFETY.md](docs/SAFETY.md) has the rules.
+It cannot delete anything. Cleanup arrives later, and it will always show a preview and ask first. [docs/SAFETY.md](docs/SAFETY.md) has the rules.
 
 ## Planned for v0.1 on Linux
 
@@ -34,7 +34,8 @@ Docker and AI model analysis follow in v0.2, and forecasting with goal-based cle
 You need [Rust](https://rustup.rs) and a C compiler. The right Rust version installs itself from `rust-toolchain.toml`. That is enough for the command line tool:
 
 ```bash
-cargo run -p reclaimfs-cli -- volumes
+cargo run --release -p reclaimfs-cli -- volumes
+cargo run --release -p reclaimfs-cli -- scan ~/Downloads
 ```
 
 The desktop app also needs Node.js 22 (22.22.2 or later), 24 (24.15 or later), or 26 and newer, plus the WebKitGTK headers. On Debian or Ubuntu:

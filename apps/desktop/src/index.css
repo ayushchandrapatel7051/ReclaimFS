@@ -79,6 +79,18 @@
   --color-used: var(--used);
   --color-available: var(--available);
   --color-reserved: var(--reserved);
+
+  /* A segment that crosses a progress bar whose share is unknown. */
+  --animate-sweep: sweep 1.4s ease-in-out infinite;
+
+  @keyframes sweep {
+    from {
+      translate: -100% 0;
+    }
+    to {
+      translate: 250% 0;
+    }
+  }
 }
 
 @layer base {

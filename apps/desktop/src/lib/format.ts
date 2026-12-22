@@ -23,3 +23,25 @@ export function formatShare(part: number, whole: number): string {
   if (percent > 99 && percent < 100) return ">99%";
   return `${percent.toFixed(0)}%`;
 }
+
+/** Formats a whole number with thousands separators. */
+export function formatCount(count: number): string {
+  return count.toLocaleString("en-US");
+}
+
+/** Formats a number of things, for example `1 file` or `1,234 files`. */
+export function formatQuantity(count: number, noun: string): string {
+  return `${formatCount(count)} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** Formats how long something took, in words. */
+export function formatDuration(milliseconds: number): string {
+  if (milliseconds < 1000) return "less than a second";
+  const tenths = Math.round(milliseconds / 100);
+  if (tenths < 100) return tenths === 10 ? "1 second" : `${(tenths / 10).toFixed(1)} seconds`;
+  const seconds = Math.round(milliseconds / 1000);
+  if (seconds < 60) return formatQuantity(seconds, "second");
+  const rest = seconds % 60;
+  const minutes = formatQuantity((seconds - rest) / 60, "minute");
+  return rest === 0 ? minutes : `${minutes} ${formatQuantity(rest, "second")}`;
+}
