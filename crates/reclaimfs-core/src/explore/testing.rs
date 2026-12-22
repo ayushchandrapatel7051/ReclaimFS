@@ -23,6 +23,7 @@ pub(super) fn entry(kind: Kind, bytes: u64) -> Entry {
         device: 1,
         inode: 0,
         links: 1,
+        owned: true,
     }
 }
 
@@ -78,6 +79,7 @@ impl Fixture {
             tree: self.builder.finish(),
             unreadable: Vec::new(),
             mounted: self.mounted,
+            file_system: None,
             volume_used_bytes: None,
             vanished_count: 0,
             elapsed: Duration::ZERO,

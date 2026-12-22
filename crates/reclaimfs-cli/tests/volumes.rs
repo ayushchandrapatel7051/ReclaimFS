@@ -7,13 +7,15 @@
 
 use std::collections::BTreeSet;
 use std::io;
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
 fn reclaimfs(arguments: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_reclaimfs"));
-    command.args(arguments);
+    let no_settings = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-settings");
+    command.args(arguments).env("XDG_CONFIG_HOME", no_settings);
     command
 }
 

@@ -18,7 +18,7 @@ test("the overview without a result", async ({ page }) => {
 test("the overview with a result", async ({ page }) => {
   await openResultOf(page);
   await button(page, "Back to overview").click();
-  await expect(page.getByRole("region", { name: "Last scan" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "What can be freed" })).toBeVisible();
   await expectAccessible(page);
 });
 
@@ -53,6 +53,32 @@ test("a failed scan", async ({ page }) => {
 test("the folders of a result", async ({ page }) => {
   await openResultOf(page);
   await expect(list(page, "/data").getByRole("row").filter({ hasText: "ml-lab" })).toBeVisible();
+  await expectAccessible(page);
+});
+
+test("the projects of a result", async ({ page }) => {
+  await openResultOf(page);
+  await tab(page, "Projects").click();
+  // Between them they have every risk, an issue and a note.
+  for (const name of ["web-app", "old-shop", "ml-lab"]) await button(page, name).click();
+  await expect(page.getByRole("list", { name: "Found in ml-lab" })).toBeVisible();
+  await expectAccessible(page);
+});
+
+test("the settings", async ({ page }) => {
+  await openApp(page);
+  await button(page, "Settings").click();
+  await expect(page.getByRole("list", { name: "Left out of scans" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Leave out by name" }).fill("a/b");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expectAccessible(page);
+});
+
+test("settings that cannot be read", async ({ page }) => {
+  await openApp(page, { fail: "get_settings", code: "settings_unreadable" });
+  await button(page, "Settings").click();
+  await expect(page.getByRole("alert")).toContainText("Input/output error (os error 5)");
   await expectAccessible(page);
 });
 

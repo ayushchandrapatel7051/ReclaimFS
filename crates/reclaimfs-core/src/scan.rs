@@ -3,6 +3,7 @@
 mod boundary;
 mod collect;
 mod entry;
+mod pattern;
 mod progress;
 mod report;
 mod threads;
@@ -22,6 +23,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 pub use entry::Entry;
+pub use pattern::{NamePattern, PatternError};
 pub use report::{EntryInfo, ScanReport, UnreadableDirectory, VolumeUsage};
 
 use crate::tree::{Kind, NodeId, ScanTree, TreeFull};
@@ -35,8 +37,11 @@ use walk::Walk;
 /// How to scan.
 #[derive(Debug, Clone, Default)]
 pub struct ScanOptions {
-    /// Directories to leave out. They stay in the tree, marked as [`Excluded`](crate::tree::Boundary::Excluded).
+    /// Files and directories to leave out. They stay in the tree, marked as
+    /// [`Excluded`](crate::tree::Boundary::Excluded).
     pub excluded: Vec<PathBuf>,
+    /// Names to leave out, wherever they are. The scanned directory itself can have such a name.
+    pub excluded_names: Vec<NamePattern>,
     /// Number of threads that read directories. `None` chooses by the type of the disk.
     pub threads: Option<NonZeroUsize>,
 }
@@ -105,6 +110,8 @@ pub struct Scan {
     pub unreadable: Vec<(NodeId, io::Error)>,
     /// What is mounted at the entries whose boundary is a mount point.
     pub mounted: HashMap<NodeId, Mounted>,
+    /// Type of the filesystem that the scanned directory is on, as the kernel names it.
+    pub file_system: Option<String>,
     /// Space that the volume had in use when the scan ended. Known only if the scanned directory is a
     /// whole volume.
     pub volume_used_bytes: Option<u64>,
@@ -112,6 +119,15 @@ pub struct Scan {
     pub vanished_count: u64,
     /// How long the scan took.
     pub elapsed: Duration,
+}
+
+impl Scan {
+    /// Whether two files can share the same blocks on this filesystem. The sizes do not show it then.
+    pub(crate) fn can_share_blocks(&self) -> bool {
+        self.file_system
+            .as_deref()
+            .is_some_and(|name| matches!(name, "bcachefs" | "btrfs" | "ocfs2" | "xfs" | "zfs"))
+    }
 }
 
 /// Why there is no result.
@@ -197,6 +213,7 @@ pub fn scan(
             (mount.target.clone(), mounted)
         }),
         excluded,
+        options.excluded_names.clone(),
     ));
     let threads = options.threads.map_or_else(
         || {
@@ -238,6 +255,7 @@ pub fn scan(
         return Err(ScanError::Cancelled);
     }
     let mut scan = collector.finish(started)?;
+    scan.file_system = mount_of(&mounts, &canonical).map(|mount| mount.file_system.clone());
     scan.volume_used_bytes = volume_used_bytes(&mounts, &canonical);
     Ok(scan)
 }

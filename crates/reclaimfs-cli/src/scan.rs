@@ -1,5 +1,5 @@
-//! The `scan` command, and how every command that scans does it: shows that the scan is running,
-//! stops on Ctrl-C and reports what could not be read.
+//! The `scan` command, and how every command that scans does it: leaves out what the settings say,
+//! shows that the scan is running, stops on Ctrl-C and reports what could not be read.
 
 use std::io::{self, BufWriter, IsTerminal, StdoutLock, Write};
 use std::num::NonZeroUsize;
@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicBool;
 
 use clap::Args;
 use reclaimfs_core::scan::{self, CancelToken, Progress, Scan, ScanError, ScanOptions, ScanReport};
+use reclaimfs_core::settings::{Settings, SettingsError, SettingsFile};
 use signal_hook::consts::SIGINT;
 
 use crate::format::iec;
@@ -22,6 +23,9 @@ const INCOMPLETE: u8 = 3;
 const CANCELLED: u8 = 130;
 /// Returns to the start of the line and erases it.
 const ERASE_LINE: &str = "\r\x1b[K";
+
+/// Where the result is written.
+pub(crate) type Stdout = BufWriter<StdoutLock<'static>>;
 
 /// What to scan and how.
 #[derive(Debug, Args)]
@@ -47,7 +51,8 @@ pub(crate) struct ScanArgs {
 }
 
 pub(crate) fn run(args: &ScanArgs) -> Result<ExitCode, CliError> {
-    run_and_print(&args.target, args.top, |out, scan, report| {
+    let nothing_more = |_: &Scan, _: &Settings, _: &CancelToken| Some(());
+    let print = |out: &mut Stdout, scan: &Scan, report: &ScanReport, ()| {
         if args.json {
             serde_json::to_writer_pretty(&mut *out, report)?;
             writeln!(out)
@@ -55,16 +60,24 @@ pub(crate) fn run(args: &ScanArgs) -> Result<ExitCode, CliError> {
             let rest = (args.top > 0).then(|| rest(scan, report.largest.len()));
             summary::write(out, report, rest)
         }
-    })
+    };
+    run_and_print(&args.target, args.top, args.json, nothing_more, print)
 }
 
-/// Scans the target and lets `print` write the result to stdout. `print` gets a report with the
-/// `largest` biggest entries. What could not be read goes to stderr and decides the exit code.
-pub(crate) fn run_and_print(
+/// Scans the target, without what the settings leave out, and lets `print` write the result to
+/// stdout. `print` gets a report with the `largest` biggest entries, and what `examine` made of the
+/// scan. `examine` returns `None` if it was cancelled. Unless the output is JSON, a line after it
+/// says that something was left out. What could not be read goes to stderr and decides the exit
+/// code.
+pub(crate) fn run_and_print<T>(
     target: &Target,
     largest: usize,
-    print: impl FnOnce(&mut BufWriter<StdoutLock<'static>>, &Scan, &ScanReport) -> io::Result<()>,
+    json: bool,
+    examine: impl FnOnce(&Scan, &Settings, &CancelToken) -> Option<T>,
+    print: impl FnOnce(&mut Stdout, &Scan, &ScanReport, T) -> io::Result<()>,
 ) -> Result<ExitCode, CliError> {
+    // Before anything else: the user relies on what is in the file.
+    let (settings, settings_file) = load_settings()?;
     let interrupted = Arc::new(AtomicBool::new(false));
     // The order matters: the first Ctrl-C finds the flag unset and only sets it. A second one finds
     // it set and ends the process at once.
@@ -75,7 +88,7 @@ pub(crate) fn run_and_print(
 
     let options = ScanOptions {
         threads: target.threads.and_then(|n| NonZeroUsize::new(n.into())),
-        ..ScanOptions::default()
+        ..settings.scan_options()
     };
     let show_progress = io::stderr().is_terminal();
     let result = scan::scan(&target.path, &options, &cancel, |progress| {
@@ -94,9 +107,18 @@ pub(crate) fn run_and_print(
         _ if cancel.is_cancelled() => return Ok(cancelled()),
         result => result?,
     };
+    let Some(examined) = examine(&scan, &settings, &cancel) else {
+        return Ok(cancelled());
+    };
     let report = scan.report(largest);
     let mut out = BufWriter::new(io::stdout().lock());
-    match print(&mut out, &scan, &report).and_then(|()| out.flush()) {
+    let written = print(&mut out, &scan, &report, examined)
+        .and_then(|()| match &settings_file {
+            Some(file) if !json => summary::write_left_out(&mut out, report.excluded_count, file),
+            _ => Ok(()),
+        })
+        .and_then(|()| out.flush());
+    match written {
         // The reader has seen enough. What could not be read still has to be said.
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
         result => result?,
@@ -108,6 +130,29 @@ pub(crate) fn run_and_print(
     } else {
         ExitCode::from(INCOMPLETE)
     })
+}
+
+/// The settings of the user, and the file that they come from. Without a home directory there are
+/// none.
+fn load_settings() -> Result<(Settings, Option<PathBuf>), SettingsError> {
+    match SettingsFile::of_current_user() {
+        Ok(file) => Ok((file.load()?, Some(file.path().to_path_buf()))),
+        Err(SettingsError::NoHome) => Ok((Settings::default(), None)),
+        Err(error) => Err(error),
+    }
+}
+
+/// Runs `work` and shows `message` meanwhile, if stderr is a terminal.
+pub(crate) fn with_status<T>(message: &str, work: impl FnOnce() -> T) -> T {
+    let show = io::stderr().is_terminal();
+    if show {
+        let _ = write!(io::stderr(), "{ERASE_LINE}{message}");
+    }
+    let result = work();
+    if show {
+        let _ = write!(io::stderr(), "{ERASE_LINE}");
+    }
+    result
 }
 
 fn cancelled() -> ExitCode {

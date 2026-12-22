@@ -11,6 +11,13 @@
     "allow-get-children",
     "allow-find-child",
     "allow-get-treemap",
-    "allow-list-large-files"
+    "allow-list-large-files",
+    "allow-get-analysis",
+    "allow-get-settings",
+    "allow-exclude-folder",
+    "allow-exclude-name",
+    "allow-stop-excluding",
+    "allow-keep-folder",
+    "allow-stop-keeping"
   ]
 }

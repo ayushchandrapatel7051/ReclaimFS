@@ -27,6 +27,7 @@ fn bwrap(mounts: &[&OsStr], command: &[&OsStr]) -> Output {
         .arg("--")
         .args(command)
         .env("LC_ALL", "C")
+        .env("XDG_CONFIG_HOME", common::no_settings())
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", stderr(&output));

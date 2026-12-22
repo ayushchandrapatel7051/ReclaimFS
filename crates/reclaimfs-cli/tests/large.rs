@@ -13,15 +13,15 @@ use std::fs::{self, Permissions};
 use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
-use common::{Fixture, stderr};
+use common::{Fixture, reclaimfs, stderr};
 use serde_json::Value;
 
 const MIB: usize = 1024 * 1024;
 
 fn large(path: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_reclaimfs"))
+    reclaimfs()
         .arg("large")
         .arg(path)
         .args(arguments)
@@ -114,6 +114,7 @@ fn json_has_the_documented_fields_and_exact_byte_counts() {
             "minBytes",
             "complete",
             "unreadableCount",
+            "excludedCount",
             "count",
             "allocatedBytes",
             "files",
@@ -167,7 +168,7 @@ fn an_unreadable_directory_exits_with_3() {
     let as_json = large(tree.path(), &["--min-size", "1M", "--json"]);
     let (reader, writer) = io::pipe().unwrap();
     drop(reader);
-    let closed_pipe = Command::new(env!("CARGO_BIN_EXE_reclaimfs"))
+    let closed_pipe = reclaimfs()
         .arg("large")
         .arg(tree.path())
         .stdout(writer)

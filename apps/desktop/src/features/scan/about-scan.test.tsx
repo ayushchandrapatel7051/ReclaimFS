@@ -16,6 +16,7 @@ function about(over: Partial<ScanReport> = {}) {
     unreadableCount: 0,
     unreadable: [],
     volume: null,
+    excludedCount: 0,
     vanishedCount: 0,
     largest: [],
     elapsedMs: 4200,
@@ -91,5 +92,14 @@ describe("about a scan", () => {
   it("says when everything was found", () => {
     const text = about({ volume: { usedBytes: 4 * GIB, missingBytes: 0 } });
     expect(text).toHaveTextContent("The scan found all of it.");
+  });
+
+  it("says what the settings left out, and that its size is not known", () => {
+    const text = about({ excludedCount: 3, volume: { usedBytes: 9 * GIB, missingBytes: 5 * GIB } });
+    expect(text).toHaveTextContent(
+      "3 files and folders were left out because of the settings. Their size is not known.",
+    );
+    expect(text).toHaveTextContent("Every folder that was scanned could be read.");
+    expect(text).toHaveTextContent("it can be part of this space");
   });
 });

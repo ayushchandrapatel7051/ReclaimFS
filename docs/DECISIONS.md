@@ -8,7 +8,7 @@ Each entry says what was decided, why, and what would change it. To change a dec
 
 No code may delete, move, truncate or change permissions of a user's file before then. A lint enforces it (`disallowed-methods` in `clippy.toml`). From Phase 6 on, only the crate `reclaimfs-cleanup` is exempt.
 
-ReclaimFS's own settings file is not a user's file. From Phase 3 on, one function in core may replace it. That function builds the path itself and takes none from its caller.
+ReclaimFS's own settings file is not a user's file. One function in core may replace it, and it can write nothing but `reclaimfs/config.toml` in the configuration directory.
 
 **Why:** the analysis has to be proven right before anything acts on it.
 **Changes if:** it does not. The exemption for user files may move to another crate, but never to core or an interface.
@@ -165,3 +165,17 @@ The scan tree keeps every file, also the smallest ones.
 
 **Why:** an entry takes 80 bytes, so a disk with a million entries needs 80 MB while its result is open. Folding small files into their directory would save up to nine tenths of that, but opening such a directory would have to read the disk again and could show other numbers than the map next to it.
 **Changes if:** people scan disks with more than about five million entries.
+
+### 25. Settings are a TOML file that people can edit
+
+`$XDG_CONFIG_HOME/reclaimfs/config.toml`, changed with `toml_edit`. A file that is not valid stops a scan instead of being ignored.
+
+**Why:** exclusions are also useful for the command line, where a text file is easiest to change. `toml_edit` keeps the comments and the order that somebody gave the file, which writing it anew would lose. A scan that ignored a broken file would measure and show what somebody chose to leave out.
+**Changes if:** there are so many settings that nobody edits them by hand.
+
+### 26. The installed Git is asked
+
+ReclaimFS runs the `git` command instead of linking a library such as `libgit2` or `gix`.
+
+**Why:** the answer decides what counts as safe, so it has to be the one that people get themselves, with their ignore rules and with every extension of the repository format. A library that does not know an extension gives no answer or a wrong one. A process can also be stopped after a time limit.
+**Changes if:** starting Git for hundreds of repositories turns out to be too slow.

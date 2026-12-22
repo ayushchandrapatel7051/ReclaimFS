@@ -1,32 +1,47 @@
 import { cn } from "cn";
-import { FolderSearch, RefreshCw } from "lucide-react";
+import { FolderSearch, RefreshCw, Settings } from "lucide-react";
 import { useEffect, useId, useRef } from "react";
 import type { ScanRoot, Volume } from "@/bindings";
 import { Notice } from "@/components/notice";
 import { Button } from "@/components/ui/button";
 import { PickError } from "@/features/scan/pick-error";
+import type { ResultTab } from "@/features/scan/result-page";
 import type { FinishedScan } from "@/features/scan/scan";
 import { usePickRoot } from "@/features/scan/use-pick-root";
 import { useVolumes } from "@/features/volumes/use-volumes";
 import { VolumeList } from "@/features/volumes/volume-list";
 import { formatTime } from "@/lib/format";
 import { AppearanceChoice } from "./appearance-choice";
+import { Largest } from "./largest";
 import { LastScan } from "./last-scan";
 
 interface OverviewPageProps {
   lastScan: FinishedScan | null;
   onScan: (root: ScanRoot) => void;
-  onOpenResult: () => void;
-  /** Set when the user comes back from another view, whose focused control is gone. */
-  focusHeading: boolean;
+  /** Opens the last result, on a certain tab if one is given. */
+  onOpenResult: (tab?: ResultTab) => void;
+  onOpenSettings: () => void;
+  /**
+   * Set when the user comes back from another view, whose focused control is gone: to the heading, or
+   * to the button that led to the settings.
+   */
+  focus: "heading" | "settings" | null;
 }
 
-export function OverviewPage({ lastScan, onScan, onOpenResult, focusHeading }: OverviewPageProps) {
+export function OverviewPage({
+  lastScan,
+  onScan,
+  onOpenResult,
+  onOpenSettings,
+  focus,
+}: OverviewPageProps) {
   const { pick, error: pickError } = usePickRoot(onScan);
   const heading = useRef<HTMLHeadingElement>(null);
+  const settingsButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (focusHeading) heading.current?.focus();
-  }, [focusHeading]);
+    if (focus === "heading") heading.current?.focus();
+    if (focus === "settings") settingsButton.current?.focus();
+  }, [focus]);
   const { reading, error, loading, refresh } = useVolumes();
   const volumes = reading?.volumes ?? [];
   const lastScanId = useId();
@@ -74,6 +89,10 @@ export function OverviewPage({ lastScan, onScan, onOpenResult, focusHeading }: O
             <RefreshCw aria-hidden />
             Refresh
           </Button>
+          <Button ref={settingsButton} variant="outline" onClick={onOpenSettings}>
+            <Settings aria-hidden />
+            Settings
+          </Button>
         </div>
       </header>
 
@@ -109,7 +128,17 @@ export function OverviewPage({ lastScan, onScan, onOpenResult, focusHeading }: O
             Last scan
           </h2>
           {lastScan ? (
-            <LastScan scan={lastScan} onOpen={onOpenResult} onScan={onScan} />
+            <LastScan
+              key={lastScan.scanId}
+              scan={lastScan}
+              onOpen={() => {
+                onOpenResult();
+              }}
+              onShowProjects={() => {
+                onOpenResult("projects");
+              }}
+              onScan={onScan}
+            />
           ) : (
             <p className="max-w-prose text-pretty">
               Scan a folder to see which folders and files take up its space. Nothing is changed or
@@ -118,7 +147,8 @@ export function OverviewPage({ lastScan, onScan, onOpenResult, focusHeading }: O
           )}
         </section>
 
-        <div className="min-w-0">
+        {/* Below each other, a line shows where the last scan ends and the volumes begin. */}
+        <div className={cn("min-w-0", lastScan && "max-md:border-t max-md:pt-6")}>
           {reading && volumes.length === 0 && (
             <p className="max-w-prose text-pretty">
               ReclaimFS shows filesystems that are mounted from a disk or partition. Mount one, then
@@ -126,6 +156,11 @@ export function OverviewPage({ lastScan, onScan, onOpenResult, focusHeading }: O
             </p>
           )}
           {volumes.length > 0 && <VolumeList volumes={volumes} busy={loading} />}
+          {lastScan && (
+            <div className={cn(volumes.length > 0 && "mt-8 border-t pt-6")}>
+              <Largest key={lastScan.scanId} scan={lastScan} />
+            </div>
+          )}
         </div>
       </div>
 

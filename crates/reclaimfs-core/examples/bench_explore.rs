@@ -1,5 +1,5 @@
-//! Measures the questions about a finished scan: opening a directory, sorting, the map and the large
-//! files. Run it with `--release`.
+//! Measures the questions about a finished scan: opening a directory, sorting, the map, the large
+//! files, and looking for projects. Run it with `--release`.
 //!
 //! ```text
 //! cargo run --release -p reclaimfs-core --example make_tree -- target/tree --entries 1000000
@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use reclaimfs_core::detect::{AnalysisOptions, Places, analyse};
 use reclaimfs_core::explore::{Listing, Sort, SortKey, large_files, treemap};
 use reclaimfs_core::scan::{CancelToken, Scan, ScanOptions, scan};
 use reclaimfs_core::tree::{Kind, NodeId};
@@ -193,7 +194,19 @@ fn measure(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
             Ok(())
         })?;
     }
+    let options = AnalysisOptions {
+        places: Places::current(),
+        now: i64::MAX,
+        ..AnalysisOptions::default()
+    };
+    let mut found = (0, 0);
+    row(&mut out, "look for projects", 0..RUNS, |_| {
+        let analysis = analyse(&scan, &options, &CancelToken::default())?;
+        found = (analysis.projects.len(), analysis.findings.len());
+        Ok(())
+    })?;
     writeln!(out, "\nmost tiles in a map: {most_tiles}")?;
+    writeln!(out, "projects: {}, findings: {}", found.0, found.1)?;
     Ok(())
 }
 

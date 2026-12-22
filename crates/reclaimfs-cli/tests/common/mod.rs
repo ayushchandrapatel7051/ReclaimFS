@@ -9,7 +9,7 @@ use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{self, Output};
+use std::process::{self, Command, Output};
 
 /// A new directory under `CARGO_TARGET_TMPDIR`, which is removed again when the test is done.
 /// `/tmp` is often a tmpfs, where directories occupy no blocks.
@@ -53,6 +53,22 @@ impl Drop for Fixture {
         // What is left behind is in the target directory.
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// Where the tests look for settings. Nothing is ever written there, so the binary never reads the
+/// settings of the developer.
+pub(crate) fn no_settings() -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-settings")
+}
+
+/// The binary, without the settings and the home directory of the developer.
+#[allow(dead_code, reason = "the mount tests start it through bwrap")]
+pub(crate) fn reclaimfs() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_reclaimfs"));
+    command
+        .env("XDG_CONFIG_HOME", no_settings())
+        .env("HOME", no_settings());
+    command
 }
 
 pub(crate) fn stderr(output: &Output) -> String {

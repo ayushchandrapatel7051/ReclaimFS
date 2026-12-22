@@ -17,11 +17,12 @@ reclaimfs-core = { path = "crates/reclaimfs-core" }
 
 clap = { version = "4.6", features = ["derive"] }
 dua-core = "7.1"
-rustix = { version = "1.1", features = ["fs"] }
+rustix = { version = "1.1", features = ["fs", "process"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 signal-hook = { version = "0.4", default-features = false }
 thiserror = "2.0"
+toml_edit = "0.25"
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 ts-rs = { version = "12.0", features = ["no-serde-warnings"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }

@@ -106,16 +106,36 @@ function title(state: ScanState, cancelling: boolean): string {
     case "cancelled":
       return "Scan cancelled";
     case "failed":
-      return state.error.code === "scan_already_running" ? "Scan not started" : "Scan failed";
+      return state.error.code === "scan_already_running" ||
+        state.error.code === "settings_unreadable"
+        ? "Scan not started"
+        : "Scan failed";
   }
 }
 
 function Failure({ error }: { error: UiError }) {
   return (
     <Notice role="alert" className="mt-6">
-      {error.code === "scan_already_running"
-        ? "A scan of the same volume is still running. Wait for it to end, then scan again."
-        : `The system reported: ${error.message}`}
+      {explanation(error)}
     </Notice>
   );
+}
+
+function explanation({ code, message }: UiError) {
+  switch (code) {
+    case "scan_already_running":
+      return "A scan of the same volume is still running. Wait for it to end, then scan again.";
+    case "settings_unreadable":
+      return (
+        <>
+          <p>
+            Nothing was scanned, because the settings could not be read and the scan could have
+            included what you left out.
+          </p>
+          <p className="mt-1 text-muted-foreground">The system reported: {message}</p>
+        </>
+      );
+    default:
+      return `The system reported: ${message}`;
+  }
 }

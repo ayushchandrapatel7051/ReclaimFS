@@ -42,6 +42,14 @@
   --used: light-dark(#064f61, #5fd0de);
   --available: light-dark(#bfd894, #426a49);
   --reserved: light-dark(#868f8c, #8f9996);
+  /* The part of a bar that can be freed. It differs from --used in lightness and in hue. */
+  --freeable: light-dark(#c4811c, #b06f1d);
+
+  /* The parts of a project, in the order of their bar. Neighbours differ in lightness. */
+  --part-source: light-dark(#064f61, #5fd0de);
+  --part-history: light-dark(#7d8b89, #56707a);
+  --part-packages: light-dark(#bfd894, #bcd98e);
+  --part-build: light-dark(#a86a14, #a87a2e);
 
   /*
    * The map. One hue: folders step towards the background with their depth, files are calm and the
@@ -87,6 +95,12 @@
   --color-used: var(--used);
   --color-available: var(--available);
   --color-reserved: var(--reserved);
+  --color-freeable: var(--freeable);
+
+  --color-part-source: var(--part-source);
+  --color-part-history: var(--part-history);
+  --color-part-packages: var(--part-packages);
+  --color-part-build: var(--part-build);
 
   /* A segment that crosses a progress bar whose share is unknown. */
   --animate-sweep: sweep 1.4s ease-in-out infinite;

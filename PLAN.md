@@ -9,7 +9,7 @@ This file says what is built in which order and how to tell that a step is finis
 - [docs/SAFETY.md](docs/SAFETY.md): the rules for removing data
 - [docs/DECISIONS.md](docs/DECISIONS.md): what was decided, and why
 
-**Status:** pre-alpha. ReclaimFS lists volumes, measures a folder of your choice and shows what fills it: as a list, as a treemap and by its largest files. Phases 1 and 2 are finished except for one measurement with a cold cache. Nothing is ever deleted.
+**Status:** pre-alpha. ReclaimFS lists volumes, measures a folder of your choice and shows what fills it: as a list, as a treemap and by its largest files. It recognises projects and says what in them can be built or downloaded again. Phases 1 to 3 are finished except for one measurement with a cold cache. Nothing is ever deleted.
 
 ## What v0.1 does
 
@@ -174,14 +174,14 @@ This walker stays in the test suite as the yardstick for the fast one.
 
 2 weeks, v0.1.
 
-- [ ] `Detector`, `Finding`, `Reclaimable`, and totals over the union of findings ([design](docs/ARCHITECTURE.md#detectors)).
-- [ ] Projects: manifests, Git roots, monorepos.
-- [ ] Git state, without writing to the index.
-- [ ] Detectors in this order, most common first: Node.js and pnpm, Python, Rust, React and Next.js output, Java, Go, Conda, CMake, Flutter, Android, Git.
-- [ ] Health checks: broken environments, incomplete installs, missing manifests, local-only packages, several versions of one toolchain, possibly abandoned projects.
-- [ ] Categories, and bars that compare volumes and categories.
-- [ ] Exclusions in `config.toml`, editable in the UI. One function saves the file and is exempt from the lint ([decision 1](docs/DECISIONS.md#1-read-only-until-phase-6)).
-- [ ] `reclaimfs projects <path>` and the projects view.
+- [x] `Detector`, `Finding`, `Reclaimable`, and totals over the union of findings ([design](docs/ARCHITECTURE.md#detectors)).
+- [x] Projects: manifests, Git roots, monorepos.
+- [x] Git state, without writing to the index.
+- [x] Detectors in this order, most common first: Node.js and pnpm, Python, Rust, React and Next.js output, Java, Go, Conda, CMake, Flutter, Android, Git.
+- [x] Health checks: broken environments, incomplete installs, missing manifests, local-only packages, several versions of one toolchain, possibly abandoned projects.
+- [x] Categories, and bars that compare volumes and categories.
+- [x] Exclusions in `config.toml`, editable in the UI. One function saves the file and is exempt from the lint ([decision 1](docs/DECISIONS.md#1-read-only-until-phase-6)).
+- [x] `reclaimfs projects <path>` and the projects view.
 
 | Exit criterion | Settled by |
 |---|---|
@@ -189,7 +189,7 @@ This walker stays in the test suite as the yardstick for the fast one.
 | Everything inside a repository with uncommitted changes is `Protected` | Same |
 | Predicted reclaimable space equals the drop in `du` after the test deletes the sample, including for pnpm hard links | Same |
 | Reading the Git state leaves `.git/index` unchanged | Same, by hash |
-| Categories always add up to the scanned total | Property test |
+| Categories always add up to the scanned total | Same, and a property test over 2,000 random trees |
 
 ---
 
@@ -255,6 +255,7 @@ Nothing that moves or removes a file is merged before all of this holds:
 
 - [ ] Protection rules and cleanup plans as data in `reclaimfs-core`.
 - [ ] `reclaimfs-cleanup`, the only crate exempt from the lint, starting with the checks before acting.
+- [ ] Find links that lead into an item before it can be chosen. With uv's `link-mode = "symlink"` and Conda's `always_softlink`, environments link into the package cache and break without it. Today only the cache of PDM is marked for this.
 - [ ] Trash for each mount, without ever copying to another filesystem.
 - [ ] Journal as migration 3, and recovery after a crash.
 - [ ] Preview with evidence, restoration cost and both "freed" numbers.

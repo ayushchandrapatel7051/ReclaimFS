@@ -71,6 +71,8 @@ struct Node {
     /// Position of the name in [`ScanTree::names`].
     name_start: u32,
     parent: u32,
+    /// The first entry in a directory. For a file with several names, its position in
+    /// [`ScanTree::linked`]. Nothing for everything else.
     first_child: u32,
     next_sibling: u32,
     /// Files below a directory.
@@ -92,6 +94,12 @@ const COUNTED_ELSEWHERE: u8 = 1 << 3;
 const UNREADABLE: u8 = 1 << 4;
 /// This directory or one below it is unreadable, so its totals are lower limits.
 const INCOMPLETE: u8 = 1 << 5;
+/// This entry or one below it belongs to another user.
+const FOREIGN: u8 = 1 << 6;
+/// This file has several names, or one below this directory has.
+const HOLDS_LINKED: u8 = 1 << 7;
+/// What a directory takes over from everything in it.
+const INHERITED: u8 = INCOMPLETE | FOREIGN | HOLDS_LINKED;
 
 impl Node {
     fn boundary(self) -> Option<Boundary> {
@@ -113,6 +121,26 @@ fn boundary_bits(boundary: Option<Boundary>) -> u8 {
     }
 }
 
+/// A file that has several names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkedFile {
+    /// Tells this file from every other one with several names in the same scan.
+    pub number: u32,
+    /// Disk space in use. It is free only when all names are removed.
+    pub allocated_bytes: u64,
+    /// How many names the filesystem says it has. Some can be outside the scanned directory.
+    pub names: u64,
+}
+
+/// What the scan has found so far of a file that has several names.
+#[derive(Debug, Default)]
+struct Linked {
+    /// The names that were found.
+    found: Vec<NodeId>,
+    /// How many there are.
+    names: u64,
+}
+
 /// The tree has more entries, or more bytes of names, than its 32-bit indexes can address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TreeFull;
@@ -122,8 +150,8 @@ pub(crate) struct TreeBuilder {
     root: PathBuf,
     nodes: Vec<Node>,
     names: Vec<u8>,
-    /// The names found so far of every file that has several hard links, by device and inode.
-    links: HashMap<(u64, u64), Vec<NodeId>>,
+    /// Every file that has several names, by device and inode.
+    linked: HashMap<(u64, u64), Linked>,
     allocated_so_far: u64,
 }
 
@@ -143,10 +171,10 @@ impl TreeBuilder {
                 file_count: 0,
                 name_len: 0,
                 kind: entry.kind,
-                flags: 0,
+                flags: if entry.owned { 0 } else { FOREIGN },
             }],
             names: Vec::new(),
-            links: HashMap::new(),
+            linked: HashMap::new(),
             allocated_so_far: entry.allocated_bytes,
         }
     }
@@ -170,16 +198,21 @@ impl TreeBuilder {
         self.names.extend_from_slice(name.as_bytes());
 
         let mut flags = boundary_bits(boundary);
+        if !entry.owned {
+            flags |= FOREIGN;
+        }
         let (mut allocated, mut apparent) = (entry.allocated_bytes, entry.apparent_bytes);
         if boundary.is_some() {
             (allocated, apparent) = (0, 0);
         } else if entry.kind != Kind::Directory && entry.links > 1 {
-            flags |= HARD_LINKED;
-            let names = self.links.entry((entry.device, entry.inode)).or_default();
-            if names.is_empty() {
+            flags |= HARD_LINKED | HOLDS_LINKED;
+            let file = self.linked.entry((entry.device, entry.inode)).or_default();
+            if file.found.is_empty() {
                 self.allocated_so_far = self.allocated_so_far.saturating_add(allocated);
             }
-            names.push(id);
+            file.found.push(id);
+            // The number can change while the scan runs. Too many names never promise too much.
+            file.names = file.names.max(entry.links);
         } else {
             self.allocated_so_far = self.allocated_so_far.saturating_add(allocated);
         }
@@ -250,7 +283,7 @@ impl TreeBuilder {
 
     /// Adds up the totals.
     pub(crate) fn finish(mut self) -> ScanTree {
-        self.count_hard_links_once();
+        let linked = self.count_hard_links_once();
 
         let mut directory_count = 1;
         for index in (1..self.nodes.len()).rev() {
@@ -268,7 +301,7 @@ impl TreeBuilder {
             } else {
                 u32::from(is_counted)
             };
-            parent.flags |= node.flags & INCOMPLETE;
+            parent.flags |= node.flags & INHERITED;
         }
 
         self.nodes.shrink_to_fit();
@@ -277,6 +310,7 @@ impl TreeBuilder {
             root: self.root,
             nodes: self.nodes,
             names: self.names,
+            linked,
             directory_count,
         }
     }
@@ -284,24 +318,32 @@ impl TreeBuilder {
     /// Leaves the size of a hard-linked file on the first of its names, sorted by path. The order in
     /// which the names were found depends on thread timing. If that decided, two scans of an unchanged
     /// disk would differ.
-    fn count_hard_links_once(&mut self) {
-        for names in std::mem::take(&mut self.links).into_values() {
-            if names.len() < 2 {
-                continue;
-            }
-            let first = names
+    ///
+    /// Returns the files, and every name knows the position of its file.
+    fn count_hard_links_once(&mut self) -> Vec<LinkedFile> {
+        let mut files = Vec::with_capacity(self.linked.len());
+        for (number, file) in (0..).zip(std::mem::take(&mut self.linked).into_values()) {
+            let Linked { found, names } = file;
+            let first = found
                 .iter()
                 .copied()
                 .min_by(|&a, &b| self.compare_paths(a, b));
-            for id in names {
+            files.push(LinkedFile {
+                number,
+                allocated_bytes: first.map_or(0, |id| self.nodes[id.index()].allocated),
+                names,
+            });
+            for id in found {
+                let node = &mut self.nodes[id.index()];
+                node.first_child = number;
                 if Some(id) != first {
-                    let node = &mut self.nodes[id.index()];
                     node.allocated = 0;
                     node.apparent = 0;
                     node.flags |= COUNTED_ELSEWHERE;
                 }
             }
         }
+        files
     }
 
     /// Orders two entries the way their paths compare. A pnpm store has hundreds of thousands of
@@ -364,6 +406,7 @@ pub struct ScanTree {
     root: PathBuf,
     nodes: Vec<Node>,
     names: Vec<u8>,
+    linked: Vec<LinkedFile>,
     directory_count: u32,
 }
 
@@ -400,6 +443,18 @@ impl ScanTree {
                 tree: self,
                 id: NodeId(index),
             })
+    }
+
+    /// The entry at an absolute path. `None` if the scan did not come across it.
+    ///
+    /// This is for paths that the system or the settings name. A path that was shown to the user can
+    /// have lost bytes and must not come back here.
+    #[must_use]
+    pub fn find(&self, path: &Path) -> Option<NodeRef<'_>> {
+        path.strip_prefix(&self.root)
+            .ok()?
+            .iter()
+            .try_fold(self.root(), NodeRef::child)
     }
 
     /// Directories that were counted, including the scanned one.
@@ -503,6 +558,26 @@ impl<'a> NodeRef<'a> {
         self.data().flags & COUNTED_ELSEWHERE != 0
     }
 
+    /// The file behind this name, if it has more than one.
+    #[must_use]
+    pub fn linked_file(self) -> Option<LinkedFile> {
+        let node = self.data();
+        self.is_hard_linked()
+            .then(|| self.tree.linked[node.first_child as usize])
+    }
+
+    /// Whether this file has more than one hard link, or any file below this directory has.
+    #[must_use]
+    pub fn holds_hard_links(self) -> bool {
+        self.data().flags & HOLDS_LINKED != 0
+    }
+
+    /// Whether this entry and everything below it belongs to the user who ran the scan.
+    #[must_use]
+    pub fn is_owned(self) -> bool {
+        self.data().flags & FOREIGN == 0
+    }
+
     /// Whether the contents of this directory could not be read completely.
     #[must_use]
     pub fn is_unreadable(self) -> bool {
@@ -524,19 +599,46 @@ impl<'a> NodeRef<'a> {
         })
     }
 
+    /// The directories around this entry, from the one that holds it to the scanned one.
+    pub fn ancestors(self) -> impl Iterator<Item = NodeRef<'a>> {
+        std::iter::successors(self.parent(), |node| node.parent())
+    }
+
+    /// Everything below this directory. See [`Descendants`].
+    #[must_use]
+    pub fn descendants(self) -> Descendants<'a> {
+        Descendants {
+            top: self,
+            last: Some(self),
+            skip: false,
+        }
+    }
+
+    /// The entry with this name directly in this directory.
+    #[must_use]
+    pub fn child(self, name: &OsStr) -> Option<NodeRef<'a>> {
+        self.children().find(|child| child.name() == name)
+    }
+
     /// The entries of a directory, in no particular order.
     pub fn children(self) -> impl Iterator<Item = NodeRef<'a>> {
-        let mut next = self.data().first_child;
-        std::iter::from_fn(move || {
-            if next == NONE {
-                return None;
-            }
-            let child = NodeRef {
-                tree: self.tree,
-                id: NodeId(next),
-            };
-            next = child.data().next_sibling;
-            Some(child)
+        // For a file with several names, this field has another meaning.
+        let first = match self.kind() {
+            Kind::Directory => self.link(self.data().first_child),
+            Kind::File | Kind::Symlink | Kind::Other => None,
+        };
+        std::iter::successors(first, |child| child.next_sibling())
+    }
+
+    fn next_sibling(self) -> Option<Self> {
+        self.link(self.data().next_sibling)
+    }
+
+    /// The entry that a link between nodes leads to.
+    fn link(self, index: u32) -> Option<Self> {
+        (index != NONE).then_some(Self {
+            tree: self.tree,
+            id: NodeId(index),
         })
     }
 
@@ -555,6 +657,42 @@ impl<'a> NodeRef<'a> {
     }
 }
 
+/// Goes through everything below a directory. A directory comes before its contents.
+#[derive(Debug, Clone)]
+pub struct Descendants<'a> {
+    top: NodeRef<'a>,
+    /// What was returned last. At the start the directory itself, at the end nothing.
+    last: Option<NodeRef<'a>>,
+    /// Whether to leave out the contents of `last`.
+    skip: bool,
+}
+
+impl Descendants<'_> {
+    /// Leaves out the contents of the entry that was returned last.
+    pub fn skip_contents(&mut self) {
+        self.skip = true;
+    }
+}
+
+impl<'a> Iterator for Descendants<'a> {
+    type Item = NodeRef<'a>;
+
+    fn next(&mut self) -> Option<NodeRef<'a>> {
+        let mut at = self.last?;
+        let skip = std::mem::take(&mut self.skip);
+        let mut next = if skip { None } else { at.children().next() };
+        // Without contents it goes on next to the entry, or next to a directory around it.
+        while next.is_none() && at.id != self.top.id {
+            next = at.next_sibling();
+            if next.is_none() {
+                at = at.parent()?;
+            }
+        }
+        self.last = next;
+        next
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -568,6 +706,7 @@ mod tests {
             device: 1,
             inode: 0,
             links: 1,
+            owned: true,
         }
     }
 
@@ -611,6 +750,117 @@ mod tests {
             node.apparent_bytes(),
             node.file_count(),
         )
+    }
+
+    #[test]
+    fn everything_below_a_directory_comes_after_the_directory_that_holds_it() {
+        let mut builder = builder();
+        let web = directory(&mut builder, NodeId::ROOT, "web-app");
+        let packages = directory(&mut builder, web, "packages");
+        file(&mut builder, packages, "a", 1);
+        file(&mut builder, packages, "b", 1);
+        directory(&mut builder, web, "empty");
+        file(&mut builder, web, "notes", 1);
+        directory(&mut builder, NodeId::ROOT, "ml-lab");
+        let tree = builder.finish();
+
+        let below = |id| names(tree.node(id).descendants());
+        assert_eq!(below(web), ["notes", "empty", "packages", "b", "a"]);
+        assert_eq!(below(packages), ["b", "a"]);
+        assert_eq!(below(NodeId::ROOT).len(), 7);
+        let empty = tree.find(Path::new("/data/web-app/empty")).unwrap();
+        assert_eq!(empty.descendants().count(), 0);
+
+        // Without the contents of one directory.
+        let mut walk = tree.root().descendants();
+        let mut seen = Vec::new();
+        while let Some(node) = walk.next() {
+            seen.push(node.name().to_str().unwrap());
+            if node.id() == packages {
+                walk.skip_contents();
+            }
+        }
+        assert_eq!(seen, ["ml-lab", "web-app", "notes", "empty", "packages"]);
+        assert!(walk.next().is_none(), "it started again");
+    }
+
+    #[test]
+    fn an_entry_is_found_by_its_path_and_knows_what_is_around_it() {
+        let mut builder = builder();
+        let web = directory(&mut builder, NodeId::ROOT, "web-app");
+        let notes = file(&mut builder, web, "notes", 1);
+        let tree = builder.finish();
+
+        let find = |path: &str| tree.find(Path::new(path)).map(NodeRef::id);
+        assert_eq!(find("/data"), Some(NodeId::ROOT));
+        assert_eq!(find("/data/web-app/notes"), Some(notes));
+        for missing in [
+            "/data/notes",
+            "/data/web-app/notes/deeper",
+            "/",
+            "/other",
+            "/database",
+        ] {
+            assert_eq!(find(missing), None, "{missing}");
+        }
+        let around: Vec<_> = tree.node(notes).ancestors().map(NodeRef::id).collect();
+        assert_eq!(around, [web, NodeId::ROOT]);
+        assert_eq!(tree.root().ancestors().count(), 0);
+        let child = tree.root().child(OsStr::new("web-app")).map(NodeRef::id);
+        assert_eq!(child, Some(web));
+    }
+
+    #[test]
+    fn a_file_with_several_names_is_the_same_file_behind_each() {
+        let mut builder = builder();
+        let web = directory(&mut builder, NodeId::ROOT, "web-app");
+        let ml = directory(&mut builder, NodeId::ROOT, "ml-lab");
+        let first = add(&mut builder, web, "a", &link(7));
+        let second = add(&mut builder, ml, "b", &link(7));
+        let other = add(&mut builder, ml, "c", &link(8));
+        let plain = file(&mut builder, ml, "d", 1);
+        let tree = builder.finish();
+
+        let file = |id| tree.node(id).linked_file();
+        assert_eq!(file(first), file(second));
+        let found = file(first).unwrap();
+        assert_eq!((found.allocated_bytes, found.names), (8192, 3));
+        assert_ne!(file(other).unwrap().number, found.number);
+        assert_eq!(file(other).unwrap().allocated_bytes, 8192);
+        assert_eq!(file(plain), None);
+        assert_eq!(tree.node(first).children().count(), 0);
+        assert_eq!(tree.node(first).descendants().count(), 0);
+
+        assert!(tree.node(web).holds_hard_links() && tree.root().holds_hard_links());
+        assert!(!tree.node(plain).holds_hard_links());
+    }
+
+    #[test]
+    fn something_of_another_user_counts_for_every_directory_around_it() {
+        let mut builder = builder();
+        let web = directory(&mut builder, NodeId::ROOT, "web-app");
+        let ml = directory(&mut builder, NodeId::ROOT, "ml-lab");
+        let foreign = Entry {
+            owned: false,
+            ..entry(Kind::File, 1, 1)
+        };
+        let theirs = add(&mut builder, ml, "root-file", &foreign);
+        let own = file(&mut builder, ml, "own-file", 1);
+        let tree = builder.finish();
+        let owned = |id| tree.node(id).is_owned();
+        assert!(owned(web) && owned(own));
+        assert!(!owned(theirs) && !owned(ml) && !owned(NodeId::ROOT));
+
+        let root = Entry {
+            owned: false,
+            ..entry(Kind::Directory, 0, 0)
+        };
+        assert!(
+            !TreeBuilder::new("/data".into(), &root)
+                .finish()
+                .root()
+                .is_owned()
+        );
     }
 
     #[test]

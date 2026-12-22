@@ -5,11 +5,12 @@ use std::process::ExitCode;
 
 use clap::Args;
 use reclaimfs_core::explore::{LargeFiles, large_files};
-use reclaimfs_core::scan::ScanReport;
+use reclaimfs_core::scan::{CancelToken, Scan, ScanReport};
+use reclaimfs_core::settings::Settings;
 use serde_json::json;
 
 use crate::format::{iec, printable};
-use crate::scan::{self, Target};
+use crate::scan::{self, Stdout, Target};
 use crate::summary::counted;
 use crate::{CliError, EXIT_CODES, size};
 
@@ -40,14 +41,16 @@ pub(crate) struct LargeArgs {
 }
 
 pub(crate) fn run(args: &LargeArgs) -> Result<ExitCode, CliError> {
-    scan::run_and_print(&args.target, 0, |out, scan, report| {
+    let nothing_more = |_: &Scan, _: &Settings, _: &CancelToken| Some(());
+    let print = |out: &mut Stdout, scan: &Scan, report: &ScanReport, ()| {
         let found = large_files(scan, args.min_size, args.top);
         if args.json {
             write_json(out, report, args.min_size, &found)
         } else {
             write_table(out, report, args.min_size, args.top, &found)
         }
-    })
+    };
+    scan::run_and_print(&args.target, 0, args.json, nothing_more, print)
 }
 
 /// The identifiers of the core are left out: they mean nothing outside this process.
@@ -75,6 +78,7 @@ fn write_json(
         "minBytes": min_bytes,
         "complete": report.complete,
         "unreadableCount": report.unreadable_count,
+        "excludedCount": report.excluded_count,
         "count": found.count,
         "allocatedBytes": found.allocated_bytes,
         "files": files,
@@ -182,6 +186,7 @@ mod tests {
             complete,
             unreadable_count: usize::from(!complete),
             unreadable: Vec::new(),
+            excluded_count: 0,
             volume: None,
             vanished_count: 0,
             largest: Vec::new(),

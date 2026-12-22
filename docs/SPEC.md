@@ -83,7 +83,7 @@ All detectors ship in P3 except Docker, which is P8. The plan lists the order.
 | Node.js | `node_modules`, npm cache | |
 | pnpm | Shared package store | Project files are hard links or reflinks into the store. Removing one `node_modules` can free very little until the store is pruned |
 | React, Next.js | Build output, `.next` | |
-| Python | `venv`, `.venv`, pip cache | `pyvenv.cfg` identifies an environment. It is broken when the interpreter it names is gone |
+| Python | `venv`, `.venv`, caches of pip, mypy, pytest and Ruff | `pyvenv.cfg` identifies an environment. It is broken when the interpreter it names is gone |
 | Conda | Environments, package cache | Environments hard-link files from the package cache |
 | Rust | `target`, Cargo registry and Git caches | |
 | Java | Maven repository, Gradle caches | The Maven repository can hold artifacts installed locally that exist nowhere else, so it is `Review` |

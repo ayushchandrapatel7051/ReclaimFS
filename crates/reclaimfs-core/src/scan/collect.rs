@@ -150,6 +150,7 @@ impl<'a> Collector<'a> {
             tree: self.builder.finish(),
             unreadable: self.unreadable,
             mounted: self.mounted,
+            file_system: None,
             volume_used_bytes: None,
             vanished_count: self.vanished_count,
             elapsed: started.elapsed(),
@@ -172,6 +173,7 @@ mod tests {
             device: 1,
             inode: 1,
             links: 1,
+            owned: true,
         }
     }
 
@@ -199,7 +201,7 @@ mod tests {
     }
 
     fn collect(items: Vec<Found>) -> Result<Scan, ScanError> {
-        let boundaries = Arc::new(Boundaries::new(Path::new("/data"), 1, [], []));
+        let boundaries = Arc::new(Boundaries::new(Path::new("/data"), 1, [], [], Vec::new()));
         let mut collector = Collector::new(
             "/data".into(),
             Path::new("/data"),
@@ -296,7 +298,13 @@ mod tests {
             file_system: "ext4".into(),
         };
         let mounts = [(PathBuf::from("/data/web-app/disk"), mounted.clone())];
-        let boundaries = Arc::new(Boundaries::new(Path::new("/data"), 1, mounts, []));
+        let boundaries = Arc::new(Boundaries::new(
+            Path::new("/data"),
+            1,
+            mounts,
+            [],
+            Vec::new(),
+        ));
         let mut collector = Collector::new(
             "/data".into(),
             Path::new("/data"),

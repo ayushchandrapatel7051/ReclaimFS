@@ -4,6 +4,7 @@ use std::fs::{self, Metadata};
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use crate::tree::Kind;
 
@@ -27,6 +28,15 @@ pub struct Entry {
     pub inode: u64,
     /// Number of hard links.
     pub links: u64,
+    /// Whether it belongs to the user who runs this process.
+    pub owned: bool,
+}
+
+/// The user who runs this process. It never changes, and asking for every file would take longer than
+/// everything else that is done with one.
+fn current_user() -> u32 {
+    static USER: OnceLock<u32> = OnceLock::new();
+    *USER.get_or_init(|| rustix::process::geteuid().as_raw())
 }
 
 impl Entry {
@@ -64,6 +74,7 @@ impl From<&Metadata> for Entry {
             device: metadata.dev(),
             inode: metadata.ino(),
             links: metadata.nlink(),
+            owned: metadata.uid() == current_user(),
         }
     }
 }

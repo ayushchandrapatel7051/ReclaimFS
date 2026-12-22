@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, list, openResultOf, row, tab, test } from "./fixtures";
+import { button, expect, list, openResultOf, row, tab, test } from "./fixtures";
 
 /**
  * WebKitGTK lays its scroll bars over the content, 21 pixels wide, and they take the clicks there.
@@ -46,6 +46,11 @@ for (const width of [1000, 400]) {
 
     await tab(page, "Large files").click();
     await expect(page.getByRole("table", { name: "Large files" })).toBeVisible();
+    await expectButtonsFree(page);
+
+    await tab(page, "Projects").click();
+    await button(page, "web-app").click();
+    await expect(page.getByRole("list", { name: "Found in web-app" })).toBeVisible();
     await expectButtonsFree(page);
   });
 }

@@ -4,6 +4,10 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
 
+use reclaimfs_core::detect::{
+    Analysis, Category, CategoryTotal, Confidence, Ecosystem, Finding, GitState, Group,
+    InstalledVersion, Issue, IssueKind, Project, Reclaimable, Restoration, Risk, ToolVersions,
+};
 use reclaimfs_core::explore::{
     Crumb, DirectoryPage, Item, LargeFile, LargeFiles, Sort, SortKey, Tile, TileContent,
 };
@@ -15,7 +19,8 @@ use reclaimfs_core::volumes::{Capacity, Volume};
 use ts_rs::{Config, TS};
 
 use crate::error::{CommandError, ErrorCode};
-use crate::scans::{ScanEvent, ScanRoot};
+use crate::scans::{AnalysisReport, ScanEvent, ScanRoot};
+use crate::settings::SettingsReport;
 
 const HEADER: &str =
     "// Generated from the Rust types by `cargo test -p reclaimfs-desktop`. Do not edit.\n";
@@ -59,6 +64,24 @@ fn declarations() -> String {
         TileContent,
         LargeFiles,
         LargeFile,
+        AnalysisReport,
+        Analysis,
+        Project,
+        GitState,
+        Finding,
+        Group,
+        Ecosystem,
+        Confidence,
+        Risk,
+        Reclaimable,
+        Restoration,
+        Issue,
+        IssueKind,
+        CategoryTotal,
+        Category,
+        ToolVersions,
+        InstalledVersion,
+        SettingsReport,
     ];
     // ts-rs ends some lines with a space.
     let lines: Vec<_> = text.lines().map(str::trim_end).collect();

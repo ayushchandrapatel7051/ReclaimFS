@@ -1,0 +1,182 @@
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import type { AnalysisReport, NodeId, ToolVersions, Finding } from "@/bindings";
+import { Failure } from "@/components/failure";
+import { PathLine } from "@/components/path-line";
+import type { Location } from "@/features/explore/location";
+import { formatQuantity } from "@/lib/format";
+import { useAnswer } from "@/lib/use-answer";
+import { getAnalysis } from "./analysis";
+import { FindingItem } from "./finding-item";
+import { ProjectTable } from "./project-table";
+import { summarize } from "./summary";
+
+export interface ProjectsViewProps {
+  scanId: number;
+  /** Shows a folder with its contents. */
+  onShow: (location: Location) => void;
+}
+
+/** What developer tools have put into the scanned folder, by project. */
+export function ProjectsView({ scanId, onShow }: ProjectsViewProps) {
+  const ask = useCallback(() => getAnalysis(scanId), [scanId]);
+  const { value, error, loading, retry } = useAnswer(ask);
+  const [open, setOpen] = useState<ReadonlySet<NodeId>>(new Set());
+  const refocus = useRef<HTMLElement | null>(null);
+
+  // A new analysis can move the row that was worked on. The focus goes with it, into view.
+  useLayoutEffect(() => {
+    const button = refocus.current;
+    if (loading || !button) return;
+    refocus.current = null;
+    const focused = document.activeElement;
+    if (!button.isConnected || (focused !== button && focused !== document.body)) return;
+    button.blur();
+    button.focus();
+  }, [loading]);
+
+  if (error) {
+    return (
+      <Failure
+        error={error}
+        what="The projects could not be listed."
+        onRetry={retry}
+        className=""
+      />
+    );
+  }
+  if (!value) {
+    return (
+      <p role="status" className="max-w-prose text-muted-foreground">
+        Looking for projects… This can take a few seconds, because Git is asked about every
+        repository.
+      </p>
+    );
+  }
+  return (
+    // WebKitGTK lays the scroll bar over the content, where it would take the clicks on the buttons.
+    // So it goes into the margin of the page.
+    <div
+      aria-busy={loading}
+      className="-mr-4 min-h-0 flex-1 overflow-y-auto pr-5.5 sm:-mr-6 sm:pr-6"
+    >
+      <Report
+        report={value}
+        scanId={scanId}
+        loading={loading}
+        onShow={onShow}
+        open={open}
+        onToggle={(id) => {
+          setOpen((previous) => {
+            const next = new Set(previous);
+            if (!next.delete(id)) next.add(id);
+            return next;
+          });
+        }}
+        onChanged={(button) => {
+          refocus.current = button;
+          retry();
+        }}
+      />
+    </div>
+  );
+}
+
+interface ReportProps extends ProjectsViewProps {
+  report: AnalysisReport;
+  loading: boolean;
+  open: ReadonlySet<NodeId>;
+  onToggle: (id: NodeId) => void;
+  onChanged: (button: HTMLElement) => void;
+}
+
+function Report({ report, ...props }: ReportProps) {
+  const { analysis, projectCount, findingCount } = report;
+  const { projects, findings, versions } = analysis;
+  const projectsId = useId();
+  const sharedId = useId();
+  const shared = findings.filter(({ project, group }) => project === null && group !== "history");
+  const missingProjects = projectCount - projects.length;
+  const missingFindings = findingCount - findings.length;
+
+  return (
+    <>
+      <p role="status" className="max-w-prose text-pretty">
+        {summarize(analysis)}
+      </p>
+      <p className="max-w-prose text-sm text-pretty text-muted-foreground">
+        ReclaimFS does not remove anything yet.
+      </p>
+      {missingFindings > 0 && (
+        <p className="mt-1 max-w-prose text-sm text-pretty text-muted-foreground">
+          {missing(missingFindings, "finding")} Those that free the most are listed.
+        </p>
+      )}
+
+      <h2 id={projectsId} className="mt-4 font-semibold">
+        Projects
+      </h2>
+      {projects.length > 0 ? (
+        <ProjectTable projects={projects} findings={findings} labelledBy={projectsId} {...props} />
+      ) : (
+        <p className="text-sm text-muted-foreground">No folder with source code was found here.</p>
+      )}
+      {missingProjects > 0 && (
+        <p className="mt-1 text-sm text-muted-foreground">
+          {missing(missingProjects, "project")} Those that free the most are listed.
+        </p>
+      )}
+
+      {shared.length > 0 && (
+        <section aria-labelledby={sharedId} className="mt-6 text-sm">
+          <h2 id={sharedId} className="text-base font-semibold">
+            Caches and tools
+          </h2>
+          <p className="max-w-prose text-muted-foreground">These belong to no single project.</p>
+          <ul aria-labelledby={sharedId} className="mt-1">
+            {shared.map((finding) => (
+              <FindingItem key={finding.id} finding={finding} onShow={props.onShow} />
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {versions.length > 0 && <Versions versions={versions} findings={findings} />}
+    </>
+  );
+}
+
+function missing(count: number, noun: string): string {
+  return `${formatQuantity(count, `more ${noun}`)} ${count === 1 ? "is" : "are"} not listed.`;
+}
+
+function Versions({ versions, findings }: { versions: ToolVersions[]; findings: Finding[] }) {
+  const headingId = useId();
+  const paths = new Map(findings.map(({ id, path }) => [id, path]));
+  return (
+    <section aria-labelledby={headingId} className="mt-6 text-sm">
+      <h2 id={headingId} className="text-base font-semibold">
+        Installed more than once
+      </h2>
+      {versions.map(({ name, installed }) => (
+        <div key={name} className="mt-2">
+          <h3 className="font-semibold wrap-anywhere">{name}</h3>
+          <ul aria-label={`Versions of ${name}`}>
+            {installed.map(({ version, finding }) => {
+              const path = paths.get(finding);
+              return (
+                <li key={`${version} ${String(finding)}`} className="flex gap-3">
+                  <span className="w-24 shrink-0 wrap-anywhere tabular-nums">{version}</span>
+                  {path === undefined ? (
+                    <span className="text-muted-foreground">Its place is not listed.</span>
+                  ) : (
+                    <PathLine path={path} className="min-w-0 flex-1 text-muted-foreground" />
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </section>
+  );
+}

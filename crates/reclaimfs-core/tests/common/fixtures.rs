@@ -86,6 +86,20 @@ impl Tree {
         write_file(&self.root.join(path), length);
     }
 
+    /// Creates a file with this text, and the directories around it. A path that ends in a slash stands
+    /// for an empty directory.
+    pub(crate) fn text(&self, path: &str, text: &str) {
+        let full = self.root.join(path);
+        if path.ends_with('/') {
+            fs::create_dir_all(full).unwrap();
+            return;
+        }
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        let mut file = File::create_new(full).unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+        file.sync_all().unwrap();
+    }
+
     /// Gives a file another name. Both paths are below the root.
     pub(crate) fn hard_link(&self, file: impl AsRef<Path>, name: impl AsRef<Path>) {
         fs::hard_link(self.root.join(file), self.root.join(name)).unwrap();

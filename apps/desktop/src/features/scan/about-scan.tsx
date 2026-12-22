@@ -40,6 +40,16 @@ export function AboutScan({ scan }: { scan: FinishedScan }) {
         </p>
       </Section>
 
+      {report.excludedCount > 0 && (
+        <Section title="Left out by your settings">
+          <p className="text-pretty">
+            {report.excludedCount === 1
+              ? "1 file or folder was left out because of the settings. Its size is not known."
+              : `${formatCount(report.excludedCount)} files and folders were left out because of the settings. Their size is not known.`}
+          </p>
+        </Section>
+      )}
+
       {report.volume && <Volume report={report} volume={report.volume} />}
 
       {report.unreadableCount > 0 && <Unreadable report={report} />}
@@ -102,8 +112,15 @@ function Volume({ report, volume }: { report: ScanReport; volume: VolumeUsage })
           <p className="text-pretty">
             {report.unreadableCount > 0
               ? `${formatQuantity(report.unreadableCount, "folder")} could not be read. ${report.unreadableCount === 1 ? "Its" : "Their"} contents are part of the space that was not found.`
-              : "Every folder could be read."}
+              : report.excludedCount > 0
+                ? "Every folder that was scanned could be read."
+                : "Every folder could be read."}
           </p>
+          {report.excludedCount > 0 && (
+            <p className="text-pretty">
+              What your settings left out is not counted, so it can be part of this space.
+            </p>
+          )}
           <h3 className="mt-4 font-semibold">Other possible reasons</h3>
           <p className="text-muted-foreground">ReclaimFS has not checked these.</p>
           <ul className="mt-1 list-disc space-y-1 pl-5">

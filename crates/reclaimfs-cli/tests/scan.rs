@@ -19,16 +19,12 @@ use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{Fixture, stderr};
+use common::{Fixture, reclaimfs, stderr};
 use serde_json::Value;
 
 const SIGINT: i32 = 2;
 /// No step of the Ctrl-C tests takes anywhere near this long, unless something is wrong.
 const PATIENCE: Duration = Duration::from_secs(30);
-
-fn reclaimfs() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_reclaimfs"))
-}
 
 fn scan(path: &Path, arguments: &[&str]) -> Output {
     reclaimfs()
@@ -164,6 +160,7 @@ fn json_has_the_documented_fields_and_exact_byte_counts() {
         "complete",
         "unreadableCount",
         "unreadable",
+        "excludedCount",
         "volume",
         "vanishedCount",
         "largest",
@@ -397,7 +394,7 @@ fn large_tree(name: &str) -> Fixture {
 #[test]
 fn ctrl_c_during_the_scan_exits_with_130() {
     let tree = large_tree("cancel");
-    for command in ["scan", "large"] {
+    for command in ["scan", "large", "projects"] {
         // The process is stopped and looked at, and only interrupted if it is provably still walking.
         // Its signal handler is set up before the walk starts, so from then on the outcome is certain.
         let mut caught = None;

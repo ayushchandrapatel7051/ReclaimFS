@@ -3,13 +3,16 @@
 //! A tree can have millions of entries, so the lock is held only to look something up or to store it.
 //! Sorting, searching and dropping happen outside it.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use reclaimfs_core::detect::{Analysis, Cancelled};
 use reclaimfs_core::explore::{self, DirectoryPage, LargeFiles, Listing, Sort, Tile};
-use reclaimfs_core::scan::Scan;
-use reclaimfs_core::tree::NodeId;
+use reclaimfs_core::scan::{CancelToken, Scan};
+use reclaimfs_core::tree::{Kind, NodeId, NodeRef};
 
 use crate::error::{CommandError, ErrorCode};
+use crate::scans::analysis::{AnalysisReport, Computation};
 
 /// The most entries in one page, whatever the UI asks for.
 const MAX_PAGE_ENTRIES: usize = 1000;
@@ -30,6 +33,10 @@ struct Kept {
     scan: Arc<Scan>,
     /// The most recently used last. They are part of this, so that they go when the scan goes.
     listings: Vec<(ListingKey, Arc<Listing>)>,
+    /// The latest analysis, finished or running.
+    analysis: Option<Arc<Computation>>,
+    /// Stops every analysis of this result.
+    cancel: CancelToken,
 }
 
 type ListingKey = (NodeId, Sort);
@@ -46,8 +53,14 @@ impl Results {
             scan_id,
             scan: Arc::new(scan),
             listings: Vec::new(),
+            analysis: None,
+            cancel: CancelToken::default(),
         };
         let replaced = self.lock().replace(kept);
+        if let Some(replaced) = &replaced {
+            // Nobody can use what its analysis would find.
+            replaced.cancel.cancel();
+        }
         // A statement of its own, so that the lock is released before the old tree is dropped.
         drop(replaced);
     }
@@ -100,6 +113,62 @@ impl Results {
         Ok(explore::large_files(&scan, min_bytes, limit))
     }
 
+    /// The analysis of the result. It is computed once, also for callers that ask while it is being
+    /// computed, and again when `keep` is not what the stored one was made with.
+    pub(super) fn analysis(
+        &self,
+        scan_id: u64,
+        keep: Vec<PathBuf>,
+        compute: impl FnOnce(&Scan, &[PathBuf], &CancelToken) -> Result<Analysis, Cancelled>,
+    ) -> Result<AnalysisReport, CommandError> {
+        let (scan, computation) = self.computation(scan_id, keep)?;
+        let outcome = computation.answer(|keep, cancel| compute(&scan, keep, cancel));
+        if computation.is_cancelled() {
+            return Err(unknown_scan());
+        }
+        if outcome.is_err() {
+            self.forget(&computation);
+        }
+        outcome
+    }
+
+    /// The stored analysis if it was made with these folders, else a new one that takes its place.
+    pub(super) fn computation(
+        &self,
+        scan_id: u64,
+        keep: Vec<PathBuf>,
+    ) -> Result<(Arc<Scan>, Arc<Computation>), CommandError> {
+        let mut guard = self.lock();
+        let Some(kept) = guard.as_mut().filter(|kept| kept.scan_id == scan_id) else {
+            return Err(unknown_scan());
+        };
+        let scan = Arc::clone(&kept.scan);
+        if let Some(stored) = kept.analysis.as_ref().filter(|it| it.was_made_with(&keep)) {
+            return Ok((scan, Arc::clone(stored)));
+        }
+        let computation = Arc::new(Computation::new(keep, kept.cancel.clone()));
+        let outdated = kept.analysis.replace(Arc::clone(&computation));
+        drop(guard);
+        drop(outdated);
+        Ok((scan, computation))
+    }
+
+    /// Lets the next call compute anew after this computation failed.
+    fn forget(&self, failed: &Arc<Computation>) {
+        if let Some(kept) = self.lock().as_mut() {
+            kept.analysis.take_if(|stored| Arc::ptr_eq(stored, failed));
+        }
+    }
+
+    /// The path of a directory in the scan, as it is on the disk.
+    pub(crate) fn path(&self, scan_id: u64, directory: NodeId) -> Result<PathBuf, CommandError> {
+        let scan = self.scan(scan_id)?;
+        let node = scan.tree.get(directory);
+        node.filter(|node| node.kind() == Kind::Directory)
+            .map(NodeRef::path)
+            .ok_or_else(unknown_directory)
+    }
+
     fn scan(&self, scan_id: u64) -> Result<Arc<Scan>, CommandError> {
         match &*self.lock() {
             Some(kept) if kept.scan_id == scan_id => Ok(Arc::clone(&kept.scan)),
@@ -145,7 +214,7 @@ impl Results {
     }
 }
 
-fn unknown_scan() -> CommandError {
+pub(super) fn unknown_scan() -> CommandError {
     CommandError::new(
         ErrorCode::UnknownScan,
         "the result of this scan is no longer kept, scan the folder again",

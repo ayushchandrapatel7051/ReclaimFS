@@ -16,8 +16,9 @@ Results for the [performance targets](ARCHITECTURE.md#performance-targets). They
 | Application start | under 2 s | 0.36 s with a warm cache, at most 1.6 s | yes |
 | Opening a directory | under 100 ms | 0.014 ms in the core (95th percentile), at most 28 ms until the window changes | yes |
 | Treemap of 1 million entries | under 500 ms, at most 2,000 tiles | 1.3 ms in the core, 2,000 tiles | yes |
+| Looking for projects in 1 million entries | under 1 s, without the time that Git needs | [0.12 s](#projects) | yes |
 | Idle memory | under 100 MB of its own | [75 MB](#idle-memory) | yes |
-| Idle CPU | under 1% | 0.04% of one core over 50 seconds | yes |
+| Idle CPU | under 1% | 0.02% of one core over 50 seconds | yes |
 
 ## Scanner
 
@@ -80,6 +81,20 @@ cargo run --release -p reclaimfs-core --example bench_explore -- target/tree-1m
 
 In the window, with the same tree, the picture changed 11 to 28 ms after a key was pressed that highlights a row, opens a folder or goes back up. The zoom that follows was over after at most 286 ms. These are 18 key presses, recorded from a virtual screen at 60 pictures per second.
 
+## Projects
+
+How long the analysis takes after a scan, as the median of five runs. The slowest run took at most 7% longer.
+
+| Tree | Entries | Time |
+|---|---:|---:|
+| The tree above, which has no projects | 1,000,001 | 123 ms |
+| 40 repositories, each with 2,500 tracked files and 300 npm packages | 328,161 | 240 ms |
+| The same with every `.git` renamed, so that Git is not asked | 328,161 | 82 ms |
+
+Asking Git takes most of the time where there are repositories. Eight are asked at once, and a repository that needs more than 20 seconds counts as unknown.
+
+`bench_explore` measures this too. The 40 repositories were made for this measurement and are not in the repository.
+
 ## Cold cache
 
 Not measured yet, because emptying the cache needs root. It is the case that matters most to users: the first scan after a start reads everything from the disk. To measure it, run this once per thread count:
@@ -93,16 +108,16 @@ cargo run --release -p reclaimfs-cli -- scan target/tree-1m --top 0 --threads 8
 
 Measured on a virtual X server without a graphics card.
 
-**Start** is the time until the first volume bar is on screen. The median of 22 starts after Phase 1 was 0.36 s, and it is the same after Phase 2. The first start after other work took 1.6 s. About one start in four took half a second longer than the rest, always by the same amount. The reason is not known.
+**Start** is the time until the first volume bar is on screen. The median of 22 starts after Phase 1 was 0.36 s, and it is the same after Phases 2 and 3. The first start after other work took 1.6 s. About one start in four took half a second longer than the rest, always by the same amount. The reason is not known.
 
 ### Idle memory
 
 | Process | ReclaimFS | Empty window |
 |---|---:|---:|
 | Application | 28 MiB | not comparable |
-| WebKit, page | 36 MiB | 22 MiB |
+| WebKit, page | 37 MiB | 22 MiB |
 | WebKit, network | 7 MiB | 7 MiB |
-| Together | 71 MiB (75 MB) | |
+| Together | 72 MiB (75 MB) | |
 
 This is the memory that nothing but the app uses, 60 seconds after the start, with no scan loaded. The empty window shows a blank page in WebKitGTK.
 

@@ -51,7 +51,7 @@ Age never lowers a risk. It only affects the order in which items are listed.
 
 | What | How it is recognised |
 |---|---|
-| Repositories with uncommitted changes, including the dependencies and build output inside them | `git status`. If Git is missing or fails, or the repository [cannot be inspected safely](ARCHITECTURE.md#detectors), the state is unknown, which counts as uncommitted |
+| Repositories with uncommitted changes, including the dependencies and build output inside them | `git status`. If Git is missing or fails, or the repository [cannot be inspected safely](ARCHITECTURE.md#detectors), the state is unknown, which counts as uncommitted. A repository that starts at the home directory or around it, as some people use for their settings, protects only the files that it tracks |
 | `.git` directories | Name and structure, in every repository |
 | Databases, and Docker volumes that contain one | Structure: `PG_VERSION`, `ibdata1`, `WiredTiger`, Redis dump files, the SQLite file header |
 | Model checkpoints of unknown origin | No link to a known download source |
@@ -60,7 +60,7 @@ Age never lowers a risk. It only affects the order in which items are listed.
 | Backups, disk images, virtual machines | Known repository formats and image types |
 | Files of other users and of the system | Owner is not the current user, or the path is under a system directory such as `/usr`, `/etc`, `/boot` or `/var/lib` |
 | Mount points, the home directory itself, trash directories, ReclaimFS's own data | Path |
-| Everything on the user's exclusion list | Configuration |
+| What the user chose to keep, and everything that is left out of scans | Settings |
 
 Protection also looks inside an item. A repository with uncommitted changes makes everything around it `Protected`: pip, for example, puts editable checkouts into `src` inside a virtual environment. Any other entry from this list found inside an item, such as a database or an `.env` file, rules out `Low` unless the detector knows that the tool itself put it there.
 

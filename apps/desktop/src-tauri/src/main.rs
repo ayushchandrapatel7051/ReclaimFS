@@ -8,6 +8,7 @@ mod error;
 #[cfg(test)]
 mod permissions;
 mod scans;
+mod settings;
 
 use std::io;
 
@@ -19,7 +20,8 @@ use tauri::{State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::error::{CommandError, ErrorCode};
-use crate::scans::{ScanEvent, ScanRoot, Scans};
+use crate::scans::{AnalysisReport, ScanEvent, ScanRoot, Scans};
+use crate::settings::{SettingsReport, UserSettings};
 
 fn main() -> tauri::Result<()> {
     tracing_subscriber::fmt()
@@ -30,7 +32,7 @@ fn main() -> tauri::Result<()> {
     tauri::Builder::default()
         // Used from Rust only. No capability lets the web page call the plugin.
         .plugin(tauri_plugin_dialog::init())
-        .manage(Scans::default())
+        .manage(Scans::new(UserSettings::of_current_user()))
         .invoke_handler(tauri::generate_handler![
             list_volumes,
             pick_root,
@@ -39,7 +41,14 @@ fn main() -> tauri::Result<()> {
             get_children,
             find_child,
             get_treemap,
-            list_large_files
+            list_large_files,
+            get_analysis,
+            get_settings,
+            exclude_folder,
+            exclude_name,
+            stop_excluding,
+            keep_folder,
+            stop_keeping
         ])
         .run(tauri::generate_context!())
 }
@@ -163,4 +172,107 @@ fn list_large_files(
     scans: State<'_, Scans>,
 ) -> Result<LargeFiles, CommandError> {
     scans.results().large_files(scan_id, min_bytes, limit)
+}
+
+/// Runs on a thread for blocking work: it reads files, waits for Git and, if the analysis is already
+/// running, for that. The threads that answer the other commands stay free.
+#[tauri::command]
+async fn get_analysis(
+    scan_id: u64,
+    scans: State<'_, Scans>,
+) -> Result<AnalysisReport, CommandError> {
+    let scans = scans.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || scans.analysis(scan_id))
+        .await
+        .map_err(|error| {
+            let message = format!("the analysis did not finish: {error}");
+            CommandError::new(ErrorCode::ScanFailed, message)
+        })?
+}
+
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn get_settings(scans: State<'_, Scans>) -> Result<SettingsReport, CommandError> {
+    Ok(scans.settings().report()?)
+}
+
+/// Lets the user choose a folder that scans leave out from now on. Returns `None` if the dialog was
+/// closed.
+///
+/// Runs off the main thread, which the dialog needs while this call waits for it.
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn exclude_folder(
+    window: WebviewWindow,
+    scans: State<'_, Scans>,
+) -> Result<Option<SettingsReport>, CommandError> {
+    let picked = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Choose a folder to leave out of scans")
+        .blocking_pick_folder();
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|error| {
+        let message = format!("this folder cannot be left out: {error}");
+        CommandError::new(ErrorCode::InvalidEntry, message)
+    })?;
+    let report = scans.settings().change(|file| file.exclude_path(&path))?;
+    Ok(Some(report))
+}
+
+/// Leaves everything with a certain name out of scans.
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn exclude_name(pattern: String, scans: State<'_, Scans>) -> Result<SettingsReport, CommandError> {
+    Ok(scans
+        .settings()
+        .change(|file| file.exclude_name(&pattern))?)
+}
+
+/// Removes an entry from the list of what scans leave out. `entry` is its text, not a path.
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn stop_excluding(entry: String, scans: State<'_, Scans>) -> Result<SettingsReport, CommandError> {
+    Ok(scans
+        .settings()
+        .change(|file| file.stop_excluding(&entry))?)
+}
+
+/// Never suggests anything in a folder of the scan for removal.
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn keep_folder(
+    scan_id: u64,
+    directory: NodeId,
+    scans: State<'_, Scans>,
+) -> Result<SettingsReport, CommandError> {
+    scans.keep_folder(scan_id, directory)
+}
+
+/// Removes an entry from the list of folders to keep. `entry` is its text, not a path.
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn stop_keeping(entry: String, scans: State<'_, Scans>) -> Result<SettingsReport, CommandError> {
+    Ok(scans.settings().change(|file| file.stop_keeping(&entry))?)
 }

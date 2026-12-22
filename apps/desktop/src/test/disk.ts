@@ -26,8 +26,8 @@ export interface Entry {
   unreadable: string | null;
 }
 
-const NOW = Date.UTC(2026, 11, 22) / 1000;
-const DAY = 86_400;
+export const NOW = Date.UTC(2026, 11, 22) / 1000;
+export const DAY = 86_400;
 
 function draft(name: string, kind: Kind, over: Partial<OwnInfo> = {}): Draft {
   return {
@@ -106,6 +106,18 @@ export function inventedDisk(cached = 500): Draft {
       ),
     );
 
+  const history = (megabytes: number) =>
+    folder(".git", [
+      file("HEAD", 23),
+      folder("objects", [file("pack-1.pack", megabytes * MIB)]),
+      folder("refs"),
+    ]);
+  const toolchain = (name: string, gigabytes: number) =>
+    folder(name, [
+      folder("bin", [file("rustc", 1.1 * MIB)]),
+      folder("lib", [file("librustc_driver.so", gigabytes * GIB)]),
+    ]);
+
   return folder("/data", [
     folder("ml-lab", [
       folder("models", [
@@ -125,6 +137,7 @@ export function inventedDisk(cached = 500): Draft {
         ),
       ]),
       folder(".venv", [folder("lib", packages(90, 40))]),
+      history(38),
       file("train.py", 18 * KIB),
       file("notes.md", 2 * KIB),
     ]),
@@ -132,8 +145,43 @@ export function inventedDisk(cached = 500): Draft {
       folder("node_modules", packages(320, 6)),
       folder(".next", packages(24, 30)),
       folder("src", packages(12, 0.1)),
+      history(64),
       file("package-lock.json", 910 * KIB),
       file("package.json", 1.4 * KIB),
+    ]),
+    folder("old-shop", [
+      folder("node_modules", packages(60, 9)),
+      folder("dist", packages(3, 12)),
+      folder("src", packages(6, 0.1)),
+      history(210),
+      file("package.json", 2.1 * KIB),
+      file("yarn.lock", 380 * KIB),
+    ]),
+    folder("cli-tool", [
+      folder("target", [
+        file(".rustc_info.json", 1.8 * KIB),
+        folder("debug", [folder("deps", packages(20, 60))]),
+      ]),
+      folder("src", [file("main.rs", 7 * KIB)]),
+      history(3),
+      file("Cargo.lock", 41 * KIB),
+      file("Cargo.toml", 1.2 * KIB),
+    ]),
+    folder("game-engine", [
+      folder("build", [
+        file("CMakeCache.txt", 24 * KIB),
+        folder("CMakeFiles", packages(4, 25)),
+        file("libengine.a", 640 * MIB),
+      ]),
+      folder("assets", [file("terrain.bin", 410 * MIB)]),
+      file("CMakeLists.txt", 3 * KIB),
+    ]),
+    folder("tools", [
+      folder("cargo", [folder("registry", packages(15, 20))]),
+      folder("pnpm-store", [folder("v10", [folder("files", packages(30, 15))])]),
+      folder("rustup", [
+        folder("toolchains", [toolchain("stable-x86_64", 1.4), toolchain("1.85.0-x86_64", 1.2)]),
+      ]),
     ]),
     folder("photos", [2021, 2022, 2023, 2024, 2025].map(photos)),
     folder("cache", [

@@ -48,14 +48,19 @@ The UI also runs in a normal browser, with an invented disk in place of the Rust
 
 ## Add a detector
 
-Detectors recognise what a directory is, such as a package cache or a virtual environment. Their code arrives in Phase 3. Until then, a filled-in [detector form](https://github.com/ayushchandrapatel7051/ReclaimFS/issues/new?template=detector.yml) is the most useful contribution. It asks what a detector has to know:
+Detectors recognise what a directory is, such as a package cache or a virtual environment. They are in [`crates/reclaimfs-core/src/detect/`](crates/reclaimfs-core/src/detect), and [ARCHITECTURE.md](docs/ARCHITECTURE.md#detectors) explains how they work together. You can also help without writing code: a filled-in [detector form](https://github.com/ayushchandrapatel7051/ReclaimFS/issues/new?template=detector.yml) is just as useful. Either way, these are the questions:
 
 1. The evidence that the directory belongs to the tool. A name alone is not enough, and neither is age.
 2. How to get the data back after removal, and what that costs.
 3. What is shared with other projects, because that decides how much space comes back.
 4. What must never be suggested for removal.
 
-Each detector needs tests for a match, a near miss and a protected case.
+A new detector needs:
+
+- Unit tests next to it for a match, for a near miss such as a directory that only has the right name, and for anything in it that must not be lost.
+- An entry in [`tests/detectors/samples.rs`](crates/reclaimfs-core/tests/detectors/samples.rs). One test puts all samples on one disk and expects every detector to find its own and nothing else. Another one fails if a detector has no sample.
+
+Check how the tool behaves by running it or reading its source. If you could check something only in its documentation, say so in the pull request.
 
 ## Commits
 

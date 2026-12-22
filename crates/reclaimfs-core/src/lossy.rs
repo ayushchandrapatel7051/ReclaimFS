@@ -13,3 +13,16 @@ where
 {
     serializer.serialize_str(&value.as_ref().to_string_lossy())
 }
+
+/// The same for a path that may be missing.
+#[expect(clippy::ref_option, reason = "serde passes a field by reference")]
+pub(crate) fn serialize_optional<T, S>(value: &Option<T>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    T: AsRef<OsStr>,
+    S: Serializer,
+{
+    match value {
+        Some(value) => serialize(value, serializer),
+        None => serializer.serialize_none(),
+    }
+}

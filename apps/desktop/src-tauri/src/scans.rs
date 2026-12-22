@@ -2,6 +2,7 @@
 //!
 //! Nothing here knows about Tauri: events go to a closure, so tests need no window.
 
+mod analysis;
 mod results;
 
 use std::collections::HashMap;
@@ -12,12 +13,18 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use reclaimfs_core::scan::{self, CancelToken, Progress, ScanError, ScanOptions, ScanReport};
+use reclaimfs_core::detect::{self, AnalysisOptions, Places};
+use reclaimfs_core::scan::{self, CancelToken, Progress, Scan, ScanError, ScanReport};
+use reclaimfs_core::tree::NodeId;
 use serde::Serialize;
 
 use crate::error::{CommandError, ErrorCode};
 use crate::scans::results::Results;
+use crate::settings::{SettingsReport, UserSettings};
+
+pub(crate) use crate::scans::analysis::AnalysisReport;
 
 /// How many of the largest entries a report lists.
 const LARGEST_ENTRIES: usize = 10;
@@ -58,6 +65,7 @@ pub(crate) struct Scans {
     registry: Arc<Mutex<Registry>>,
     /// Apart from the registry, so that questions about a result never wait for it.
     results: Arc<Results>,
+    settings: UserSettings,
 }
 
 #[derive(Debug, Default)]
@@ -88,6 +96,17 @@ impl Drop for Reservation {
 }
 
 impl Scans {
+    pub(crate) fn new(settings: UserSettings) -> Self {
+        Self {
+            settings,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn settings(&self) -> &UserSettings {
+        &self.settings
+    }
+
     fn lock(&self) -> MutexGuard<'_, Registry> {
         // Every change is a single insert or remove, so a panic cannot leave the data half done.
         self.registry.lock().unwrap_or_else(PoisonError::into_inner)
@@ -96,6 +115,35 @@ impl Scans {
     /// What can be asked about the last finished scan.
     pub(crate) fn results(&self) -> &Results {
         &self.results
+    }
+
+    /// What developer tools have put into the scanned folder, and what all of it is for. It is
+    /// computed once for each result, and again when the folders to keep have changed. This blocks.
+    pub(crate) fn analysis(&self, scan_id: u64) -> Result<AnalysisReport, CommandError> {
+        let keep = self.settings.load()?.kept_folders();
+        self.results.analysis(scan_id, keep, |scan, keep, cancel| {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |since| {
+                    i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+                });
+            let options = AnalysisOptions {
+                places: Places::current(),
+                keep: keep.to_vec(),
+                now,
+            };
+            detect::analyse(scan, &options, cancel)
+        })
+    }
+
+    /// Never suggests anything in a folder of the scan for removal.
+    pub(crate) fn keep_folder(
+        &self,
+        scan_id: u64,
+        directory: NodeId,
+    ) -> Result<SettingsReport, CommandError> {
+        let path = self.results.path(scan_id, directory)?;
+        Ok(self.settings.change(|file| file.keep(&path))?)
     }
 
     /// Remembers a folder that the user picked.
@@ -126,9 +174,13 @@ impl Scans {
         let reservation = self.reserve(device.as_ref().ok().copied(), cancel.clone())?;
         let id = reservation.id;
 
+        let settings = self.settings.clone();
         thread::Builder::new()
             .name("scan".into())
-            .spawn(move || run(&root, device.map(drop), &cancel, reservation, emit))
+            .spawn(move || {
+                let root_readable = device.map(drop);
+                run(&root, root_readable, &settings, &cancel, reservation, emit);
+            })
             .map_err(|error| {
                 let message = format!("could not start the scan: {error}");
                 CommandError::new(ErrorCode::ScanFailed, message)
@@ -165,10 +217,52 @@ impl Scans {
     }
 }
 
+/// Why a scan has no result.
+enum Stopped {
+    Cancelled,
+    Failed(CommandError),
+}
+
+impl From<ScanError> for Stopped {
+    fn from(error: ScanError) -> Self {
+        match error {
+            ScanError::Cancelled => Self::Cancelled,
+            error => Self::Failed(error.into()),
+        }
+    }
+}
+
+/// Scans the folder, leaving out what the settings exclude.
+fn scan_root(
+    root: &Path,
+    root_readable: io::Result<()>,
+    settings: &UserSettings,
+    cancel: &CancelToken,
+    emit: &mut impl FnMut(ScanEvent) -> bool,
+) -> Result<(Scan, ScanReport), Stopped> {
+    root_readable.map_err(|source| ScanError::Root {
+        path: root.to_path_buf(),
+        source,
+    })?;
+    // Without them, what the user wants left out would be scanned.
+    let options = settings
+        .load()
+        .map_err(|error| Stopped::Failed(error.into()))?
+        .scan_options();
+    let scan = scan::scan(root, &options, cancel, |progress| {
+        if !emit(ScanEvent::Progress(progress)) {
+            cancel.cancel();
+        }
+    })?;
+    let report = scan.report(LARGEST_ENTRIES);
+    Ok((scan, report))
+}
+
 /// The body of the scan thread. `root_readable` is what reading the root reported before the start.
 fn run(
     root: &Path,
     root_readable: io::Result<()>,
+    settings: &UserSettings,
     cancel: &CancelToken,
     reservation: Reservation,
     mut emit: impl FnMut(ScanEvent) -> bool,
@@ -176,17 +270,7 @@ fn run(
     // A panic must reach the UI as a failure. The closure shares nothing that is used afterwards in a
     // half-changed state: `emit` only sends messages.
     let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
-        root_readable.map_err(|source| ScanError::Root {
-            path: root.to_path_buf(),
-            source,
-        })?;
-        let scan = scan::scan(root, &ScanOptions::default(), cancel, |progress| {
-            if !emit(ScanEvent::Progress(progress)) {
-                cancel.cancel();
-            }
-        })?;
-        let report = scan.report(LARGEST_ENTRIES);
-        Ok((scan, report))
+        scan_root(root, root_readable, settings, cancel, &mut emit)
     }));
     let last = match outcome {
         Ok(Ok((scan, report))) => {
@@ -194,10 +278,8 @@ fn run(
             reservation.scans.results.keep(reservation.id, scan);
             finished(reservation.id, report)
         }
-        Ok(Err(ScanError::Cancelled)) => ScanEvent::Cancelled,
-        Ok(Err(error)) => ScanEvent::Failed {
-            error: error.into(),
-        },
+        Ok(Err(Stopped::Cancelled)) => ScanEvent::Cancelled,
+        Ok(Err(Stopped::Failed(error))) => ScanEvent::Failed { error },
         Err(_) => ScanEvent::Failed {
             error: CommandError::new(ErrorCode::ScanFailed, "the scan stopped unexpectedly"),
         },
@@ -217,11 +299,13 @@ fn finished(scan_id: u64, mut report: ScanReport) -> ScanEvent {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::io::Write;
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::time::Duration;
 
     use reclaimfs_core::scan::{EntryInfo, UnreadableDirectory};
+    use reclaimfs_core::settings::SettingsFile;
     use reclaimfs_core::tree::Kind;
     use serde_json::json;
 
@@ -230,10 +314,10 @@ mod tests {
     pub(super) const TIMEOUT: Duration = Duration::from_secs(10);
 
     /// A directory with a file and a subdirectory, removed again when dropped.
-    pub(super) struct Fixture(pub(super) PathBuf);
+    pub(crate) struct Fixture(pub(crate) PathBuf);
 
     impl Fixture {
-        pub(super) fn new(name: &str) -> Self {
+        pub(crate) fn new(name: &str) -> Self {
             let name = format!("reclaimfs-desktop-{}-{name}", std::process::id());
             let path = std::env::temp_dir().join(name);
             fs::create_dir(&path).unwrap();
@@ -332,6 +416,54 @@ mod tests {
             [.., ScanEvent::Failed { error }] => error.code,
             other => panic!("expected a failure, got {other:?}"),
         }
+    }
+
+    /// Scans with settings in the returned directory.
+    pub(super) fn with_settings(name: &str) -> (Scans, Fixture) {
+        let directory = Fixture::new(name);
+        let file = SettingsFile::new(&directory.0, None);
+        (Scans::new(UserSettings::new(file)), directory)
+    }
+
+    #[test]
+    fn a_scan_leaves_out_what_the_settings_exclude() {
+        let fixture = Fixture::new("excluded");
+        fs::File::create_new(fixture.0.join("disk.iso")).unwrap();
+        fs::File::create_new(fixture.0.join("web-app/bundle")).unwrap();
+        let (scans, _settings) = with_settings("excluded-settings");
+        let settings = scans.settings();
+        settings.change(|file| file.exclude_name("*.iso")).unwrap();
+        settings
+            .change(|file| file.exclude_path(&fixture.0.join("web-app")))
+            .unwrap();
+        let root = scans.add_root(fixture.0.clone()).id;
+
+        let events = scan_all(&scans, root);
+
+        let Some(ScanEvent::Finished { report, .. }) = events.last() else {
+            panic!("expected a report, got {events:?}");
+        };
+        assert_eq!((report.file_count, report.excluded_count), (1, 2));
+    }
+
+    #[test]
+    fn settings_that_are_not_valid_end_the_scan_before_it_starts() {
+        let fixture = Fixture::new("unreadable-settings-root");
+        let (scans, settings) = with_settings("unreadable-settings");
+        fs::create_dir(settings.0.join("reclaimfs")).unwrap();
+        let path = settings.0.join("reclaimfs/config.toml");
+        fs::File::create_new(&path)
+            .unwrap()
+            .write_all(b"exclud = []\n")
+            .unwrap();
+        let root = scans.add_root(fixture.0.clone()).id;
+
+        let events = scan_all(&scans, root);
+
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(failure(&events), ErrorCode::SettingsUnreadable);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "exclud = []\n");
+        assert!(scans.lock().running.is_empty());
     }
 
     #[test]
@@ -495,6 +627,7 @@ mod tests {
                     reason: "permission denied".into(),
                 })
                 .collect(),
+            excluded_count: 0,
             volume: None,
             vanished_count: 3,
             largest: vec![EntryInfo {
@@ -550,6 +683,7 @@ mod tests {
                     "complete": false,
                     "unreadableCount": 1,
                     "unreadable": [{ "path": "/data/0", "reason": "permission denied" }],
+                    "excludedCount": 0,
                     "volume": null,
                     "vanishedCount": 3,
                     "largest": [{

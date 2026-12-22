@@ -33,6 +33,9 @@ pub struct ScanReport {
     pub unreadable_count: usize,
     /// Those directories and the reasons, sorted by path.
     pub unreadable: Vec<UnreadableDirectory>,
+    /// How many files and directories were left out because the user excluded them. Their sizes are not
+    /// known.
+    pub excluded_count: usize,
     /// What the volume says is in use. Known only if the scanned directory is a whole volume.
     pub volume: Option<VolumeUsage>,
     /// Entries that disappeared while the scan ran. That is normal on a system in use.
@@ -140,6 +143,11 @@ impl Scan {
             complete: root.is_complete(),
             unreadable_count: unreadable.len(),
             unreadable,
+            excluded_count: self
+                .tree
+                .nodes()
+                .filter(|node| node.boundary() == Some(Boundary::Excluded))
+                .count(),
             volume: self.volume_used_bytes.map(|used_bytes| VolumeUsage {
                 used_bytes,
                 missing_bytes: used_bytes.checked_sub(root.allocated_bytes()),
@@ -176,6 +184,7 @@ mod tests {
             device: 1,
             inode: 0,
             links: 1,
+            owned: true,
         }
     }
 
@@ -220,6 +229,7 @@ mod tests {
                     file_system: "ext4".into(),
                 },
             )]),
+            file_system: Some("ext4".into()),
             volume_used_bytes: Some(30_000),
             vanished_count: 3,
             elapsed: Duration::from_micros(1_234_999),
@@ -237,6 +247,7 @@ mod tests {
                 { "path": "/data/\u{fffd}/caf\u{fffd}/a", "reason": "permission denied" },
                 { "path": "/data/\u{fffd}/caf\u{fffd}/z", "reason": "permission denied" },
             ],
+            "excludedCount": 0,
             "volume": { "usedBytes": 30000, "missingBytes": 5424 },
             "vanishedCount": 3,
             "largest": [

@@ -87,6 +87,22 @@ fn excluded_entries_stay_in_the_tree_without_size_or_contents() {
         .collect();
     assert_eq!(excluded.len(), 2);
     assert!(excluded.iter().all(|node| node.children().count() == 0));
+    assert_eq!(scan.report(0).excluded_count, 2);
+}
+
+#[test]
+fn an_excluded_name_is_left_out_wherever_it_is_but_not_the_scanned_directory_itself() {
+    let fixture = Fixture::new();
+    fixture.fill(3, 3);
+    let options = ScanOptions {
+        excluded_names: vec!["2".parse().unwrap()],
+        ..ScanOptions::default()
+    };
+    let report = run(&fixture.0, &options).unwrap().report(0);
+    // The directory 2, and the file 2 in each of the others.
+    assert_eq!((report.excluded_count, report.file_count), (3, 4));
+    let report = run(&fixture.0.join("2"), &options).unwrap().report(0);
+    assert_eq!((report.excluded_count, report.file_count), (1, 2));
 }
 
 #[test]

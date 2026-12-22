@@ -25,6 +25,7 @@ function report(over: Partial<ScanReport> = {}): ScanReport {
     unreadableCount: 0,
     unreadable: [],
     volume: null,
+    excludedCount: 0,
     vanishedCount: 0,
     largest: [],
     elapsedMs: 4200,
@@ -64,6 +65,8 @@ function backend({
         return start(100 + scans.length);
       }
       // The overview asks for these after a scan. Its own tests check what it shows.
+      case "get_analysis":
+        return new Promise(() => undefined);
       case "list_large_files":
         return { count: 0, allocatedBytes: 0, files: [] };
       case "cancel_scan":
@@ -394,5 +397,18 @@ describe("failure", () => {
     expect(title()).toHaveFocus();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
     expect(button("Back to overview")).toBeInTheDocument();
+  });
+
+  it("says that nothing was scanned when the settings cannot be read", async () => {
+    const message = "config.toml, line 3: expected a string";
+    await scan({
+      start: () =>
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Tauri rejects with a plain object
+        Promise.reject({ code: "settings_unreadable", message }),
+    });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Nothing was scanned, because");
+    expect(alert).toHaveTextContent(message);
+    expect(title()).toHaveTextContent("Scan not started");
   });
 });

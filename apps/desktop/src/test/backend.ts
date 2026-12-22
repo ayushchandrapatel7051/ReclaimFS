@@ -6,10 +6,12 @@ import type {
   NodeId,
   ScanEvent,
   ScanReport,
+  SettingsReport,
   Sort,
   Tile,
   Volume,
 } from "@/bindings";
+import { analysisOf } from "./analysis";
 import { GIB, inventedDisk, pathOf, scanned, type Draft, type Entry } from "./disk";
 
 /**
@@ -24,6 +26,10 @@ export interface BackendOptions {
   scanMs?: number;
   /** How long every other answer takes, in milliseconds. */
   latencyMs?: number;
+  /** What the user left out of scans and wants to keep. The scans of the invented disk ignore it. */
+  settings?: Pick<SettingsReport, "exclude" | "keep">;
+  /** The folder that is chosen to be left out. `null` closes the dialog. */
+  excludedFolder?: string | null;
   /** Commands that reject every call, each with its error. */
   failing?: Partial<Record<string, CommandError>>;
 }
@@ -81,6 +87,8 @@ export function installBackend({
   volumes = VOLUMES,
   scanMs = 0,
   latencyMs = 0,
+  settings: { exclude, keep } = { exclude: ["/data/backups/old", "*.iso"], keep: [] },
+  excludedFolder = "/data/photos",
   failing = {},
 }: BackendOptions = {}): void {
   const entries = scanned(disk);
@@ -89,6 +97,13 @@ export function installBackend({
   const running = new Map<number, () => void>();
   let lastScanId = 0;
   let finishedId: number | null = null;
+
+  const settings = (): SettingsReport => ({
+    file: "/home/user/.config/reclaimfs/config.toml",
+    exclude: [...exclude],
+    keep: [...keep],
+  });
+  const enter = (list: string[], entry: string) => (list.includes(entry) ? list : [...list, entry]);
 
   /** The folder with this id, or the error that Rust would return. */
   function directory(scanId: unknown, id: unknown): Entry {
@@ -170,6 +185,34 @@ export function installBackend({
       case "list_large_files":
         directory(args.scanId, 0);
         return largeFiles(entries, args.minBytes as number, args.limit as number);
+      case "get_analysis":
+        directory(args.scanId, 0);
+        return analysisOf(entries, keep);
+      case "get_settings":
+        return settings();
+      case "exclude_folder":
+        if (excludedFolder === null) return null;
+        exclude = enter(exclude, excludedFolder);
+        return settings();
+      case "exclude_name": {
+        const pattern = args.pattern as string;
+        const reason = patternError(pattern);
+        if (reason !== null) {
+          const message = `this name cannot be left out of scans: ${reason}`;
+          throw new Rejection({ code: "invalid_entry", message });
+        }
+        exclude = enter(exclude, pattern);
+        return settings();
+      }
+      case "stop_excluding":
+        exclude = exclude.filter((entry) => entry !== args.entry);
+        return settings();
+      case "keep_folder":
+        keep = enter(keep, pathOf(directory(args.scanId, args.directory)));
+        return settings();
+      case "stop_keeping":
+        keep = keep.filter((entry) => entry !== args.entry);
+        return settings();
       default:
         throw new Error(`unexpected command ${command}`);
     }
@@ -179,6 +222,13 @@ export function installBackend({
     if (latencyMs > 0) await new Promise((resolve) => setTimeout(resolve, latencyMs));
     return answer(command, payload as Record<string, unknown>);
   });
+}
+
+/** Why a name cannot be left out of scans. */
+function patternError(pattern: string): string | null {
+  if (pattern === "") return "the name is empty";
+  if (pattern.includes("/")) return "a name cannot contain a slash";
+  return pattern.includes("*") && /^[*?]+$/.test(pattern) ? "it matches every name" : null;
 }
 
 /** Largest first, then by name. */
@@ -298,6 +348,7 @@ function report(entries: Entry[], elapsedMs: number): ScanReport {
     complete: root.item.complete,
     unreadableCount: unreadable.length,
     unreadable,
+    excludedCount: 0,
     volume: { usedBytes: root.item.allocatedBytes + missingBytes, missingBytes },
     vanishedCount: 2,
     largest: root.children

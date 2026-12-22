@@ -1,16 +1,15 @@
-import { useCallback, useId, type ReactNode } from "react";
-import type { Kind, ScanReport, ScanRoot } from "@/bindings";
+import { useCallback } from "react";
+import type { ScanReport, ScanRoot } from "@/bindings";
 import { Failure } from "@/components/failure";
 import { Notice } from "@/components/notice";
 import { PathLine } from "@/components/path-line";
 import { Button } from "@/components/ui/button";
-import { EntryIcon, reasonWithoutSize } from "@/features/explore/entry";
-import { listLargeFiles } from "@/features/large-files/large-files";
+import { getAnalysis } from "@/features/projects/analysis";
 import type { FinishedScan } from "@/features/scan/scan";
-import { formatBytes, formatDateTime, formatQuantity, formatSize, lastPart } from "@/lib/format";
+import { formatBytes, formatCount, formatDateTime, formatQuantity } from "@/lib/format";
 import { useAnswer } from "@/lib/use-answer";
-
-const SHOWN = 5;
+import { Categories } from "./categories";
+import { Suggestions } from "./suggestions";
 
 /** Too little to matter is what a filesystem needs for itself, or what changed during the scan. */
 function worthMentioning(report: ScanReport): number | null {
@@ -23,13 +22,15 @@ function worthMentioning(report: ScanReport): number | null {
 interface LastScanProps {
   scan: FinishedScan;
   onOpen: () => void;
+  onShowProjects: () => void;
   onScan: (root: ScanRoot) => void;
 }
 
-export function LastScan({ scan, onOpen, onScan }: LastScanProps) {
+/** Where the space of the last scan went, and what of it can be freed. */
+export function LastScan({ scan, onOpen, onShowProjects, onScan }: LastScanProps) {
   const { scanId, root, report, finishedAt } = scan;
-  const ask = useCallback(() => listLargeFiles(scanId, 0, SHOWN), [scanId]);
-  const { value: large, error, retry } = useAnswer(ask);
+  const ask = useCallback(() => getAnalysis(scanId), [scanId]);
+  const { value, error, loading, retry } = useAnswer(ask);
   const missing = worthMentioning(report);
   const forgotten = error?.code === "unknown_scan";
 
@@ -49,6 +50,15 @@ export function LastScan({ scan, onOpen, onScan }: LastScanProps) {
           ? "Everything could be read."
           : `Incomplete: ${formatQuantity(report.unreadableCount, "folder")} could not be read.`}
       </p>
+      {report.excludedCount > 0 && (
+        <p className="text-sm text-muted-foreground">
+          Your settings left out{" "}
+          {report.excludedCount === 1
+            ? "1 file or folder"
+            : `${formatCount(report.excludedCount)} files and folders`}
+          .
+        </p>
+      )}
       {missing !== null && (
         <p className="text-sm text-muted-foreground">
           The scan did not find {formatBytes(missing)} that is in use on the volume.
@@ -71,86 +81,34 @@ export function LastScan({ scan, onOpen, onScan }: LastScanProps) {
         </Notice>
       ) : (
         <>
-          <div className="mt-4 space-y-4">
-            <LargestList
-              title="Largest items in the folder"
-              items={report.largest
-                .filter((entry) => reasonWithoutSize(entry) === null)
-                .slice(0, SHOWN)}
-            >
-              The folder is empty, or nothing in it was measured.
-            </LargestList>
-            {error ? (
-              <Failure
-                error={error}
-                what="The largest files could not be listed."
-                onRetry={retry}
-                className=""
-              />
-            ) : large ? (
-              <LargestList
-                title="Largest files, also in folders below"
-                items={large.files.map(({ path, allocatedBytes }) => ({
-                  name: lastPart(path),
-                  kind: "file",
-                  allocatedBytes,
-                  complete: true,
-                }))}
-              >
-                No files were found.
-              </LargestList>
-            ) : (
-              <p className="text-sm text-muted-foreground">Looking for the largest files…</p>
-            )}
-          </div>
-          <Button variant="outline" className="mt-4" onClick={onOpen}>
+          <Button variant="outline" className="mt-3" onClick={onOpen}>
             Open result
           </Button>
+          {/* Stays in place, so that the start of the wait is announced. */}
+          <div role="status" className="mt-6 empty:hidden">
+            {loading && (
+              // Holds roughly the room of the answer, so that less moves when it arrives.
+              <p className="min-h-72 text-muted-foreground">
+                Working out what the space is used for and what can be freed…
+              </p>
+            )}
+          </div>
+          {error && (
+            <Failure
+              error={error}
+              what="What the space is used for could not be worked out."
+              onRetry={retry}
+              className="mt-6"
+            />
+          )}
+          {!loading && value && (
+            <div className="mt-6 space-y-8">
+              <Categories categories={value.analysis.categories} />
+              <Suggestions report={value} onShowProjects={onShowProjects} />
+            </div>
+          )}
         </>
       )}
     </>
-  );
-}
-
-interface Largest {
-  name: string;
-  kind: Kind;
-  allocatedBytes: number;
-  complete: boolean;
-}
-
-interface LargestListProps {
-  title: string;
-  items: Largest[];
-  /** Said when there are none. */
-  children: ReactNode;
-}
-
-function LargestList({ title, items, children }: LargestListProps) {
-  const id = useId();
-  return (
-    <div>
-      <h3 id={id} className="text-sm font-semibold text-muted-foreground">
-        {title}
-      </h3>
-      {items.length === 0 ? (
-        <p className="text-sm">{children}</p>
-      ) : (
-        <ul role="list" aria-labelledby={id}>
-          {items.map((item, index) => (
-            // Names can repeat.
-            <li key={index} className="flex items-center gap-2 py-0.5">
-              <EntryIcon kind={item.kind} />
-              <span title={item.name} className="min-w-0 flex-1 truncate">
-                {item.name}
-              </span>
-              <span className="whitespace-nowrap tabular-nums">
-                {formatSize(item.allocatedBytes, item.complete)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
   );
 }

@@ -8,26 +8,29 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ExploreView } from "@/features/explore/explore-view";
 import { SCANNED_FOLDER, type Location } from "@/features/explore/location";
 import { LargeFilesView } from "@/features/large-files/large-files-view";
+import { ProjectsView } from "@/features/projects/projects-view";
 import { formatBytes, formatQuantity } from "@/lib/format";
 import { AboutScan } from "./about-scan";
 import { PickError } from "./pick-error";
 import type { FinishedScan } from "./scan";
 import { usePickRoot } from "./use-pick-root";
 
-type Tab = "folders" | "large" | "about";
+export type ResultTab = "folders" | "projects" | "large" | "about";
 
 interface ResultPageProps {
   scan: FinishedScan;
+  /** The tab to start with. */
+  initialTab?: ResultTab;
   onScan: (root: ScanRoot) => void;
   onClose: () => void;
 }
 
-export function ResultPage({ scan, onScan, onClose }: ResultPageProps) {
+export function ResultPage({ scan, initialTab = "folders", onScan, onClose }: ResultPageProps) {
   const { scanId, root, report } = scan;
   const { pick, error: pickError } = usePickRoot(onScan);
-  const [tab, setTab] = useState<Tab>("folders");
-  // The large files stay once they were opened, with their choice of size and their place.
-  const [largeOpened, setLargeOpened] = useState(false);
+  const [tab, setTab] = useState(initialTab);
+  // These stay once they were opened, with what was chosen in them and their place.
+  const [opened, setOpened] = useState<ReadonlySet<ResultTab>>(new Set([initialTab]));
   const [location, setLocation] = useState<Location>({
     directory: SCANNED_FOLDER,
     selected: null,
@@ -41,9 +44,9 @@ export function ResultPage({ scan, onScan, onClose }: ResultPageProps) {
     heading.current?.focus();
   }, []);
 
-  function show(next: Tab) {
+  function show(next: ResultTab) {
     setTab(next);
-    if (next === "large") setLargeOpened(true);
+    setOpened((previous) => new Set([...previous, next]));
   }
 
   /** For buttons that lead to a tab: what had the focus may be hidden afterwards. */
@@ -115,13 +118,14 @@ export function ResultPage({ scan, onScan, onClose }: ResultPageProps) {
       <Tabs
         value={tab}
         onValueChange={(value) => {
-          show(value as Tab);
+          show(value as ResultTab);
         }}
         // The height of a small window is not enough for the lists. The page then scrolls.
         className="mt-2 min-h-80 flex-1"
       >
         <TabsList aria-label="Result">
           <TabsTrigger value="folders">Folders</TabsTrigger>
+          <TabsTrigger value="projects">Projects</TabsTrigger>
           <TabsTrigger value="large">Large files</TabsTrigger>
           <TabsTrigger value="about">About this scan</TabsTrigger>
         </TabsList>
@@ -133,12 +137,27 @@ export function ResultPage({ scan, onScan, onClose }: ResultPageProps) {
           <ExploreView scanId={scanId} location={location} onNavigate={setLocation} />
         </TabsContent>
         <TabsContent
+          value="projects"
+          forceMount
+          hidden={tab !== "projects"}
+          className="flex min-h-0 flex-1 flex-col pt-3 data-[state=inactive]:hidden"
+        >
+          {opened.has("projects") && (
+            <ProjectsView
+              scanId={scanId}
+              onShow={(to) => {
+                goTo("folders", to);
+              }}
+            />
+          )}
+        </TabsContent>
+        <TabsContent
           value="large"
           forceMount
           hidden={tab !== "large"}
           className="flex min-h-0 flex-1 flex-col pt-3 data-[state=inactive]:hidden"
         >
-          {largeOpened && (
+          {opened.has("large") && (
             <>
               {!report.complete && (
                 <p className="mb-2 text-sm text-pretty text-muted-foreground">

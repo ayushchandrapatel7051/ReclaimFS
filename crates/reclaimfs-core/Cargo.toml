@@ -12,16 +12,15 @@ publish.workspace = true
 dua-core.workspace = true
 rustix.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+toml_edit.workspace = true
 
 ts-rs = { workspace = true, optional = true }
 
 [features]
 # Declares the types for TypeScript. Only the tests of the desktop app use it.
 typescript = ["dep:ts-rs"]
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [lints]
 workspace = true

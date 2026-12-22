@@ -10,7 +10,9 @@ async function expectNothingCutOff(page: Page) {
       const width = document.documentElement.clientWidth;
       const found: string[] = [];
       if (document.documentElement.scrollWidth > width) found.push("the page scrolls sideways");
-      const parts = "h1, h2, p, button, [role=tab], [role=radio], [role=combobox], [role=meter], ";
+      const parts =
+        "h1, h2, h3, p, li, code, button, input, " +
+        "[role=tab], [role=radio], [role=combobox], [role=meter], ";
       const boxes = "[role=grid], [role=listbox], table";
       for (const element of document.querySelectorAll<HTMLElement>(parts + boxes)) {
         const { left, right, width: own } = element.getBoundingClientRect();
@@ -48,7 +50,16 @@ test("a window of 400 by 600 shows everything", async ({ page }) => {
     await expectNothingCutOff(page);
   }
 
+  await tab(page, "Projects").click();
+  for (const name of ["web-app", "game-engine"]) await button(page, name).click();
+  await expect(page.getByRole("list", { name: "Found in game-engine" })).toBeVisible();
+  await expectNothingCutOff(page);
+
   await button(page, "Back to overview").click();
-  await expect(page.getByRole("region", { name: "Last scan" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "What can be freed" })).toBeVisible();
+  await expectNothingCutOff(page);
+
+  await button(page, "Settings").click();
+  await expect(page.getByRole("list", { name: "Left out of scans" })).toBeVisible();
   await expectNothingCutOff(page);
 });

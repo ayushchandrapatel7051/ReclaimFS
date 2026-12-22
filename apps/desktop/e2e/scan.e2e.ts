@@ -9,7 +9,7 @@ test("the last result opens again from the overview without a second scan", asyn
   await expect(list(page, "/data")).toBeVisible();
 
   await button(page, "Back to overview").click();
-  const last = page.getByRole("region", { name: "Last scan" });
+  const last = page.getByRole("region", { name: "Last scan", exact: true });
   await expect(last).toContainText("/data");
 
   await last.getByRole("button", { name: "Open result" }).click();

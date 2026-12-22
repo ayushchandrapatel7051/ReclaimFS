@@ -12,6 +12,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "find_child",
         "get_treemap",
         "list_large_files",
+        "get_analysis",
+        "get_settings",
+        "exclude_folder",
+        "exclude_name",
+        "stop_excluding",
+        "keep_folder",
+        "stop_keeping",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))?;
     Ok(())

@@ -12,7 +12,7 @@ message: string, };
 /**
  * What went wrong. The UI reacts to these and never to the message.
  */
-export type ErrorCode = "volumes_unreadable" | "unknown_root" | "root_unavailable" | "scan_already_running" | "scan_failed" | "unknown_scan" | "unknown_directory";
+export type ErrorCode = "volumes_unreadable" | "unknown_root" | "root_unavailable" | "scan_already_running" | "scan_failed" | "unknown_scan" | "unknown_directory" | "settings_unreadable" | "settings_not_saved" | "invalid_entry";
 
 /**
  * A mounted, device-backed filesystem.
@@ -144,6 +144,11 @@ unreadableCount: number,
  * Those directories and the reasons, sorted by path.
  */
 unreadable: Array<UnreadableDirectory>,
+/**
+ * How many files and directories were left out because the user excluded them. Their sizes are not
+ * known.
+ */
+excludedCount: number,
 /**
  * What the volume says is in use. Known only if the scanned directory is a whole volume.
  */
@@ -492,3 +497,341 @@ modified: number,
  * Whether the file has more than one hard link. Its space is free only when all are removed.
  */
 hardLinked: boolean, };
+
+/**
+ * What was recognised in a scan.
+ */
+export type AnalysisReport = {
+/**
+ * Its lists have at most 1,000 projects and 2,000 findings, those that free the most.
+ */
+analysis: Analysis,
+/**
+ * How many projects there are.
+ */
+projectCount: number,
+/**
+ * How many findings there are.
+ */
+findingCount: number, };
+
+/**
+ * What developer tools have put into the scanned directory, and what all of it is for.
+ */
+export type Analysis = {
+/**
+ * The projects, those that free the most first.
+ */
+projects: Array<Project>,
+/**
+ * Everything that was recognised, in projects and outside of them. What frees the most comes
+ * first.
+ */
+findings: Array<Finding>,
+/**
+ * The scanned directory by what it is used for. Every byte is in one category, so together they
+ * have the size of the scanned directory. The largest comes first, and what is left comes last.
+ */
+categories: Array<CategoryTotal>,
+/**
+ * Tools and frameworks that are installed in more than one version.
+ */
+versions: Array<ToolVersions>,
+/**
+ * What the filesystem gets back if all findings of low risk are removed together.
+ */
+lowRisk: Reclaimable,
+/**
+ * What it gets back if those that need a look first are removed as well.
+ */
+reclaimable: Reclaimable, };
+
+/**
+ * A directory with source code. A repository with several packages is one project.
+ */
+export type Project = {
+/**
+ * Identifies its directory in the scan.
+ */
+id: NodeId,
+/**
+ * The name of its directory, for display only.
+ */
+name: string,
+/**
+ * The whole path of its directory, for display only.
+ */
+path: string,
+/**
+ * The languages and tools whose files describe it, sorted.
+ */
+ecosystems: Array<Ecosystem>,
+/**
+ * What Git says about it. `None` if it is not in a repository.
+ */
+git: GitState | null,
+/**
+ * Disk space that the project uses by itself. A file with several names counts once, and a
+ * project inside this one does not count. It is the sum of the next four.
+ */
+allocatedBytes: number,
+/**
+ * What is none of the following.
+ */
+sourceBytes: number,
+/**
+ * The `.git` directory.
+ */
+historyBytes: number,
+/**
+ * Installed packages.
+ */
+dependencyBytes: number,
+/**
+ * What builds left behind, with their caches.
+ */
+buildBytes: number,
+/**
+ * Whether everything in it could be read. If not, the sizes are lower limits.
+ */
+complete: boolean,
+/**
+ * What the filesystem gets back if every finding in it that is not protected is removed.
+ */
+reclaimable: Reclaimable,
+/**
+ * When a file of the source last changed, in Unix seconds. `None` if there is no such file.
+ */
+lastChange: number | null,
+/**
+ * When the last commit was made, in Unix seconds, if it is a repository with commits.
+ */
+lastCommit: number | null,
+/**
+ * What does not look right with the project as a whole. The findings in it have their own.
+ */
+issues: Array<Issue>,
+/**
+ * The folder in the settings because of which nothing in it is suggested for removal: its own, or
+ * one around it. For display only.
+ */
+keptBy: string | null, };
+
+/**
+ * What Git says about uncommitted changes.
+ */
+export type GitState = { "type": "clean" } | { "type": "changed",
+/**
+ * How many files differ from the last commit or are new. A new directory counts as one.
+ */
+count: number, } | { "type": "unknown",
+/**
+ * Why not, as a sentence without a full stop.
+ */
+reason: string, };
+
+/**
+ * A directory that a developer tool created and that can probably be removed.
+ */
+export type Finding = {
+/**
+ * Identifies the directory in its scan.
+ */
+id: NodeId,
+/**
+ * The whole path, for display only.
+ */
+path: string,
+/**
+ * The detector that recognised it, for example `node-modules`. Stays the same between versions.
+ */
+detector: string,
+/**
+ * What it is, for example `npm packages`.
+ */
+title: string,
+/**
+ * What it is for.
+ */
+group: Group,
+/**
+ * The language or tool that it belongs to.
+ */
+ecosystem: Ecosystem,
+/**
+ * The project that holds it. `None` for what all projects share, such as a package cache.
+ */
+project: NodeId | null,
+/**
+ * Disk space that this directory uses by itself. A file with several names counts once.
+ */
+allocatedBytes: number,
+/**
+ * Whether everything in it could be read. If not, the size is a lower limit.
+ */
+complete: boolean,
+/**
+ * When something in it last changed, in Unix seconds. This never makes it safe to remove.
+ */
+modified: number,
+/**
+ * What the filesystem gets back if only this is removed.
+ */
+reclaimable: Reclaimable,
+/**
+ * How sure it is that the directory is what the title says.
+ */
+confidence: Confidence,
+/**
+ * What removing it could cost.
+ */
+risk: Risk,
+/**
+ * Why the risk is not low, as sentences. Empty if it is low.
+ */
+reasons: Array<string>,
+/**
+ * The facts that it was recognised by, as sentences.
+ */
+evidence: Array<string>,
+/**
+ * What does not look right.
+ */
+issues: Array<Issue>,
+/**
+ * What brings it back.
+ */
+restoration: Restoration,
+/**
+ * The command with which its own tool removes it, if there is one. `ReclaimFS` only shows it.
+ */
+cleanup: string | null, };
+
+/**
+ * What a finding is for.
+ */
+export type Group = "dependencies" | "buildOutput" | "cache" | "toolchain" | "deviceData" | "history";
+
+/**
+ * The language or tool that something belongs to.
+ */
+export type Ecosystem = "node" | "python" | "rust" | "java" | "go" | "cpp" | "flutter" | "android" | "git" | "other";
+
+/**
+ * How sure it is that a directory is what it looks like.
+ */
+export type Confidence = "confirmed" | "inferred";
+
+/**
+ * What removing something could cost.
+ */
+export type Risk = "low" | "review" | "protected";
+
+/**
+ * What the filesystem gets back if something is removed.
+ *
+ * An unknown amount is a value of its own, so that it cannot be added up as zero by accident.
+ */
+export type Reclaimable = { "type": "exact", "bytes": number } | { "type": "atLeast", "bytes": number } | { "type": "unknown" };
+
+/**
+ * What brings a removed directory back.
+ */
+export type Restoration = {
+/**
+ * The command to run in the project, for example `npm ci`. `None` if its tool fills it again by
+ * itself, or if nothing brings it back.
+ */
+command: string | null,
+/**
+ * Whether that downloads something.
+ */
+downloads: boolean, };
+
+/**
+ * Something about a finding or a project that does not look right.
+ */
+export type Issue = {
+/**
+ * What kind of problem it is.
+ */
+kind: IssueKind,
+/**
+ * What exactly was found, as a sentence.
+ */
+detail: string, };
+
+/**
+ * The kinds of problems that are looked for.
+ */
+export type IssueKind = "broken" | "incomplete" | "noManifest" | "noLockfile" | "localPackages" | "abandoned";
+
+/**
+ * The space of one [`Category`].
+ */
+export type CategoryTotal = {
+/**
+ * What it is for.
+ */
+category: Category,
+/**
+ * Disk space in use.
+ */
+allocatedBytes: number,
+/**
+ * Whether everything in it could be read. If not, the size is a lower limit.
+ */
+complete: boolean,
+/**
+ * What the filesystem gets back if every finding in it that is not protected is removed. Unknown
+ * for a category that no detector knows anything about.
+ */
+reclaimable: Reclaimable, };
+
+/**
+ * What something is for.
+ */
+export type Category = "applications" | "development" | "aiModels" | "containers" | "downloads" | "caches" | "documents" | "media" | "trash" | "other";
+
+/**
+ * A tool or framework that is installed in more than one version.
+ */
+export type ToolVersions = {
+/**
+ * For example `Node.js` or `PyTorch`.
+ */
+name: string,
+/**
+ * Every place where it is installed, by version, the newest first.
+ */
+installed: Array<InstalledVersion>, };
+
+/**
+ * One place where a tool or framework is installed.
+ */
+export type InstalledVersion = {
+/**
+ * The version as the tool writes it, for example `22.4.1`.
+ */
+version: string,
+/**
+ * The finding that it is a part of.
+ */
+finding: NodeId, };
+
+/**
+ * What the user chose.
+ */
+export type SettingsReport = {
+/**
+ * The file they are in, for display only. Empty if there is none, for lack of a home directory.
+ */
+file: string,
+/**
+ * What scans leave out: an absolute path, or a name in which `*` and `?` stand for other characters.
+ */
+exclude: Array<string>,
+/**
+ * Folders in which nothing is suggested for removal. Scans still measure them.
+ */
+keep: Array<string>, };

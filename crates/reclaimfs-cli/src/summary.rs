@@ -2,6 +2,7 @@
 
 use std::ffi::OsStr;
 use std::io::{self, Write};
+use std::path::Path;
 
 use reclaimfs_core::scan::{EntryInfo, ScanReport, VolumeUsage};
 use reclaimfs_core::tree::{Boundary, Kind};
@@ -89,6 +90,23 @@ fn volume_line(volume: VolumeUsage) -> String {
             iec(missing)
         ),
     }
+}
+
+/// Says that the settings left something out, and where they are. Writes nothing if they did not.
+pub(crate) fn write_left_out(
+    out: &mut impl Write,
+    count: usize,
+    settings: &Path,
+) -> io::Result<()> {
+    if count == 0 {
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "{} left out, as set in {}.",
+        counted(count as u64, "file or folder was", "files and folders were"),
+        printable(settings.as_os_str()),
+    )
 }
 
 /// Says why the sizes of an incomplete scan are lower limits. Writes nothing for a complete one.
@@ -231,6 +249,7 @@ mod tests {
             complete: true,
             unreadable_count: 0,
             unreadable: Vec::new(),
+            excluded_count: 0,
             volume: None,
             vanished_count: 0,
             largest,
@@ -419,6 +438,24 @@ At least 4.0 KiB in 48,211 files and 6,040 directories, scanned in 0.8 s
         ] {
             assert_eq!(grouped(number), expected);
         }
+    }
+
+    #[test]
+    fn what_was_left_out_is_said_in_one_line() {
+        let line = |count| {
+            let mut out = Vec::new();
+            write_left_out(&mut out, count, Path::new("/home/user/a\nb.toml")).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(line(0), "");
+        assert_eq!(
+            line(1),
+            "1 file or folder was left out, as set in /home/user/a\\nb.toml.\n"
+        );
+        assert_eq!(
+            line(2),
+            "2 files and folders were left out, as set in /home/user/a\\nb.toml.\n"
+        );
     }
 
     #[test]

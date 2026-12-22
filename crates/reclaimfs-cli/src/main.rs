@@ -2,6 +2,7 @@
 
 mod format;
 mod large;
+mod projects;
 mod scan;
 mod size;
 mod summary;
@@ -13,6 +14,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use reclaimfs_core::scan::ScanError;
+use reclaimfs_core::settings::SettingsError;
 use reclaimfs_core::volumes::{self, VolumeError};
 use thiserror::Error;
 use tracing::Level;
@@ -45,6 +47,12 @@ enum Command {
     Scan(scan::ScanArgs),
     /// List the largest files below a directory, wherever they are
     Large(large::LargeArgs),
+    /// Find projects, their packages and build output, caches and tools. Nothing is changed
+    ///
+    /// Looks below a directory for projects, the packages installed for them and what building them
+    /// left behind, for the caches of developer tools and for installed compilers and SDKs. Says how
+    /// much removing each would free and what speaks against it. Nothing is changed.
+    Projects(projects::ProjectsArgs),
 }
 
 #[derive(Debug, Error)]
@@ -53,6 +61,8 @@ enum CliError {
     Volumes(#[from] VolumeError),
     #[error(transparent)]
     Scan(#[from] ScanError),
+    #[error(transparent)]
+    Settings(#[from] SettingsError),
     #[error("could not listen for Ctrl-C")]
     Signal(#[source] io::Error),
     #[error("could not write the output")]
@@ -86,6 +96,7 @@ fn run(command: &Command) -> Result<ExitCode, CliError> {
         Command::Volumes { json } => list_volumes(*json).map(|()| ExitCode::SUCCESS),
         Command::Scan(args) => scan::run(args),
         Command::Large(args) => large::run(args),
+        Command::Projects(args) => projects::run(args),
     }
 }
 

@@ -3,6 +3,7 @@
 use std::error::Error;
 
 use reclaimfs_core::scan::ScanError;
+use reclaimfs_core::settings::SettingsError;
 use reclaimfs_core::volumes::VolumeError;
 use serde::Serialize;
 
@@ -19,6 +20,13 @@ pub(crate) enum ErrorCode {
     /// The result was replaced by that of a newer scan.
     UnknownScan,
     UnknownDirectory,
+    /// The settings cannot be read or are not valid. Nothing is scanned or analysed then, because the
+    /// user relies on what is in them.
+    SettingsUnreadable,
+    /// The settings are as they were before.
+    SettingsNotSaved,
+    /// The path or name cannot be entered in the settings.
+    InvalidEntry,
 }
 
 /// An error as the UI receives it.
@@ -55,6 +63,18 @@ impl From<ScanError> for CommandError {
     }
 }
 
+impl From<SettingsError> for CommandError {
+    fn from(error: SettingsError) -> Self {
+        let code = match error {
+            // Without a home directory only a change fails.
+            SettingsError::Save { .. } | SettingsError::NoHome => ErrorCode::SettingsNotSaved,
+            SettingsError::NotUnicode | SettingsError::Pattern(_) => ErrorCode::InvalidEntry,
+            _ => ErrorCode::SettingsUnreadable,
+        };
+        Self::new(code, describe(&error))
+    }
+}
+
 /// Joins an error and everything that caused it, for display.
 fn describe(error: &dyn Error) -> String {
     let mut message = error.to_string();
@@ -70,7 +90,9 @@ fn describe(error: &dyn Error) -> String {
 #[cfg(test)]
 mod tests {
     use std::io;
+    use std::path::PathBuf;
 
+    use reclaimfs_core::scan::PatternError;
     use serde_json::json;
 
     use super::*;
@@ -97,6 +119,9 @@ mod tests {
             ErrorCode::ScanFailed,
             ErrorCode::UnknownScan,
             ErrorCode::UnknownDirectory,
+            ErrorCode::SettingsUnreadable,
+            ErrorCode::SettingsNotSaved,
+            ErrorCode::InvalidEntry,
         ];
         assert_eq!(
             serde_json::to_value(codes).unwrap(),
@@ -108,8 +133,50 @@ mod tests {
                 "scan_failed",
                 "unknown_scan",
                 "unknown_directory",
+                "settings_unreadable",
+                "settings_not_saved",
+                "invalid_entry",
             ]),
         );
+    }
+
+    #[test]
+    fn every_error_of_the_settings_has_a_code() {
+        let path = || PathBuf::from("/data/config.toml");
+        let source = || io::Error::other("gone");
+        let errors = [
+            (SettingsError::NoHome, ErrorCode::SettingsNotSaved),
+            (
+                SettingsError::Read {
+                    path: path(),
+                    source: source(),
+                },
+                ErrorCode::SettingsUnreadable,
+            ),
+            (
+                SettingsError::Invalid {
+                    path: path(),
+                    reason: "line 1".into(),
+                },
+                ErrorCode::SettingsUnreadable,
+            ),
+            (
+                SettingsError::Save {
+                    path: path(),
+                    source: source(),
+                },
+                ErrorCode::SettingsNotSaved,
+            ),
+            (SettingsError::NotUnicode, ErrorCode::InvalidEntry),
+            (
+                SettingsError::Pattern(PatternError::Slash),
+                ErrorCode::InvalidEntry,
+            ),
+        ];
+        for (error, code) in errors {
+            let shown = error.to_string();
+            assert_eq!(CommandError::from(error).code, code, "{shown}");
+        }
     }
 
     #[test]

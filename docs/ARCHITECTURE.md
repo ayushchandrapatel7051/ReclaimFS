@@ -43,7 +43,8 @@ Core is one crate with modules because module boundaries are cheap to move while
 | `scan` | Walk, boundaries, progress, cancellation | exists |
 | `tree` | Entries in memory and their totals | exists |
 | `explore` | Questions about a finished scan: pages of a directory, tiles of a map, large files | exists |
-| `detect` | Detectors, projects, Git state, categories | 3 |
+| `detect` | Detectors, projects, Git state, categories | exists |
+| `settings` | Reads and changes `config.toml` | exists |
 | `duplicates` | Exact duplicate pipeline | 4 |
 | `store` | SQLite, migrations, retention | 4, 5 |
 | `compare` | Differences between snapshots | 5 |
@@ -119,36 +120,58 @@ That is 48 bytes per entry. With an average name of about 20 bytes, one million 
 
 ## Detectors
 
-Phase 3. Detectors run on the finished tree, not during the walk. That keeps scanning fast and lets tests use small hand-built trees. A detector looks at names first and opens a file only when the names match.
+Detectors run on the finished tree, not during the walk. That keeps scanning fast and lets tests use small directories. A detector says what a directory is, and nothing else. What removing it would free, and what speaks against that, is worked out in one place for all of them.
 
 ```rust
-pub trait Detector: Sync {
+trait Detector: Sync {
     fn id(&self) -> &'static str;
-    fn inspect(&self, dir: DirView<'_>) -> Option<Finding>;
+    fn clues(&self) -> &'static [Clue]; // names that make a directory worth a look
+    fn inspect(&self, directory: DirView<'_>) -> Option<Recognised>;
 }
 
 pub enum Reclaimable {
-    Exact(u64),
-    AtLeast(u64), // some extents are shared, or part of it was unreadable
+    Exact { bytes: u64 },
+    AtLeast { bytes: u64 }, // files may share blocks, or part of it was unreadable
     Unknown,
-}
-
-pub struct Finding {
-    pub detector: &'static str,
-    pub node: NodeId,
-    pub reclaimable: Reclaimable,
-    pub confidence: Confidence,
-    pub risk: Risk,
-    pub evidence: Vec<Evidence>,
-    pub restoration: Restoration,
 }
 ```
 
+`analyse` takes a scan through these steps:
+
+1. **Survey.** One pass over the tree finds the directories with a clue in their name or contents, the repositories, the manifests, the trash directories, and everything that was not measured. System directories such as `/usr` and the contents of `.git` are left out.
+2. **Git** says for every repository what changed and which files it tracks.
+3. **Detectors** look at the candidates, outer directories first. What lies in something that was recognised belongs to it. A directory in which Git tracks a file never gets to a detector, and neither does anything inside `node_modules` or `site-packages`. Packages and build output below a hidden folder usually belong to a program, such as the extension of an editor, so they count only inside a repository. A detector that goes by a mark which anyone can set comes last.
+4. **Surroundings.** For every finding: who owns it, uncommitted changes around or in it, programs that use it, mounts and excluded folders in it, databases, keys and `.env` files in it, and whether the user chose to keep it.
+5. **Projects, categories and versions** are put together from the findings.
+
+- **`DirView`** is the only way for a detector to read a file. It does not follow symlinks, does not change access times, does not block on a FIFO and reads at most 4 MiB.
 - `Reclaimable` is an enum so that an unknown amount cannot be added up as zero by accident.
 - **Totals over several findings** are calculated on the union of their files: nested selections are dropped, then the union is walked once and a hard-linked file counts only when all of its links are inside. This is what makes a pnpm project show a small number instead of its full `node_modules` size.
-- **Risk** starts at `Review`. It becomes `Low` only through the conditions in [SAFETY.md](SAFETY.md#risk-classes), and any protection rule wins over everything else.
-- **`CACHEDIR.TAG`** is strong evidence that a directory can be regenerated. Cargo and many Python tools write one.
-- **Git state** comes from the installed `git` with `--no-optional-locks --no-lazy-fetch -c core.fsmonitor=false`. The first option keeps `git status` from rewriting the index, which would break the read-only promise. The second keeps a partial clone from contacting its remote. The third keeps a file system monitor named by the repository from being started. That still leaves `filter.*.clean` and `filter.*.process`, which `git status` runs. A repository or submodule that sets one in its own configuration is not inspected and counts as unknown. `git config --show-scope --includes` reports such settings as `local` or `worktree`, unlike the user's own. Repositories owned by another user are not inspected either.
+- **Shared blocks.** pnpm and others copy files as reflinks where the filesystem can. Nothing in a directory listing shows that, so on Btrfs, XFS and similar filesystems the amount for such packages is a lower limit.
+- **Risk** becomes `Low` only through the conditions in [SAFETY.md](SAFETY.md#risk-classes), and any protection rule wins over everything else. Each condition that does not hold adds a sentence, and the interfaces show all of them.
+- **`CACHEDIR.TAG`** marks a cache, and many tools write one. People add it too, to keep a folder out of their backups. So the tag alone never leads to a low risk. It gives way to anything in the directory that is known better, and it does not count for a place where the user keeps things, such as Downloads.
+- **Projects.** Every place where a Git working tree starts is a project. Outside of repositories it is the outermost directory with a manifest, but never the home directory. A project inside another one is counted on its own, so the sizes of all projects can be added up.
+- **A repository that starts at the home directory** or around it usually holds settings. It is no project, and its uncommitted changes say nothing about what else is below it. Only the files that it tracks are left alone, unless Git cannot be asked: then everything below it stays protected.
+- **Categories.** Every byte belongs to exactly one category, taken from the totals in the tree, so together they are the size of the scanned directory.
+
+### Asking Git
+
+Git state comes from the installed `git` ([decision 26](DECISIONS.md#26-the-installed-git-is-asked)), called so that it only reads:
+
+| Option | Without it |
+|---|---|
+| `--no-optional-locks` | `git status` rewrites the index, which would break the read-only promise |
+| `--no-lazy-fetch`, and no protocol in `GIT_ALLOW_PROTOCOL` | A partial clone downloads missing objects from its remote |
+| Empty `core.fsmonitor` | Git starts the file system monitor that the repository names |
+| Empty `filter.<name>.clean` and `.process` | Git starts the content filters that the repository names, for example those of Git LFS |
+| `core.hooksPath=/dev/null` | Git could start a hook of the repository |
+| `core.untrackedCache=false` | Git trusts a list of new files that can be out of date |
+
+Content filters are switched off through `GIT_CONFIG_COUNT`, which Git knows since version 2.31. A filtered file may then look changed when it is not. That errs on the safe side: the repository counts as changed and everything in it is protected.
+
+The state is unknown, which counts as changed, if Git is missing, fails or needs more than 20 seconds, if the repository belongs to another user, or if the installed Git is too old for one of these options and the repository needs it. It is also unknown if Git was told to ignore changes in a file that is there, with `assume-unchanged` or `skip-worktree`.
+
+One thing cannot be switched off. In a repository with a split index, Git sets the modification time of `sharedindex.*` whenever it reads the index. The contents stay the same.
 
 ## Duplicates
 
@@ -313,8 +336,8 @@ Commands return plain data types. Errors have the form `{ "code": "scan_already_
 
 | Command | Phase |
 |---|---|
-| `list_volumes`, `pick_root`, `start_scan`, `cancel_scan`, `get_children`, `find_child`, `get_treemap`, `list_large_files` | exists |
-| `list_findings`, `list_projects` | 3 |
+| `list_volumes`, `pick_root`, `start_scan`, `cancel_scan`, `get_children`, `find_child`, `get_treemap`, `list_large_files`, `get_analysis` | exists |
+| `get_settings`, `exclude_folder`, `exclude_name`, `stop_excluding`, `keep_folder`, `stop_keeping` | exists |
 | `find_duplicates`, `list_duplicate_groups` | 4 |
 | `list_snapshots`, `compare_snapshots` | 5 |
 | `preview_cleanup`, `run_cleanup`, `list_history`, `preview_restore`, `preview_purge` | 6 |
@@ -349,6 +372,7 @@ These are goals, not measurements. The results are in [BENCHMARKS.md](BENCHMARKS
 | Scan of 1 million files on NVMe | under 30 s | Generated tree, median of 5. Page cache, dentries and inodes are dropped before each run with `echo 3 > /proc/sys/vm/drop_caches` as root. The warm figure is reported next to it |
 | Opening a directory | under 100 ms | 95th percentile over 1,000 random directories of the same tree |
 | Treemap | under 500 ms, at most 2,000 tiles | Map of the whole tree, median of 5 |
+| Looking for projects | under 1 s, without the time that Git needs | Analysis of the same tree, median of 5 |
 | UI updates while scanning | 5 to 10 per second | Progress messages counted in the web view |
 | Reaction to cancel | under 200 ms | Cancel call to scan thread ended, on the same tree |
 | Idle CPU | under 1% | CPU time of all processes over 5 minutes |

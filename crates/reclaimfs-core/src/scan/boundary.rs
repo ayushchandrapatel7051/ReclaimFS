@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use super::{Entry, Mounted};
+use super::{Entry, Mounted, NamePattern};
 use crate::tree::{Boundary, Kind};
 
 /// Everything inside the scanned directory that must not be counted or entered.
@@ -13,6 +13,7 @@ pub(super) struct Boundaries {
     device: u64,
     mount_points: HashMap<PathBuf, Mounted>,
     excluded: HashSet<PathBuf>,
+    excluded_names: Vec<NamePattern>,
     /// Directories that hold a mount point or an excluded entry. A file in any other directory
     /// needs no path, which would be too expensive to build for every one.
     parents: HashSet<PathBuf>,
@@ -27,6 +28,7 @@ impl Boundaries {
         device: u64,
         mounts: impl IntoIterator<Item = (PathBuf, Mounted)>,
         excluded: impl IntoIterator<Item = PathBuf>,
+        excluded_names: Vec<NamePattern>,
     ) -> Self {
         let is_inside = |path: &PathBuf| path != root && path.starts_with(root);
         let mount_points: HashMap<_, _> = mounts
@@ -43,6 +45,7 @@ impl Boundaries {
             device,
             mount_points,
             excluded,
+            excluded_names,
             parents,
         }
     }
@@ -57,7 +60,12 @@ impl Boundaries {
             Some(Boundary::MountPoint)
         } else if is_directory && entry.device != self.device {
             Some(Boundary::OtherFileSystem)
-        } else if path.is_some_and(|path| self.excluded.contains(path)) {
+        } else if path.is_some_and(|path| self.excluded.contains(path))
+            || self
+                .excluded_names
+                .iter()
+                .any(|pattern| pattern.matches(name))
+        {
             Some(Boundary::Excluded)
         } else {
             None
@@ -83,6 +91,7 @@ mod tests {
             device,
             inode: 1,
             links: 1,
+            owned: true,
         }
     }
 
@@ -101,6 +110,7 @@ mod tests {
                 .iter()
                 .map(|path| (PathBuf::from(path), mounted("ext4"))),
             excluded.iter().map(PathBuf::from),
+            Vec::new(),
         )
     }
 
@@ -129,9 +139,22 @@ mod tests {
     }
 
     #[test]
+    fn a_name_is_left_out_everywhere_but_a_mount_point_stays_one() {
+        let mut boundaries = boundaries(&["/data/old.iso"], &[]);
+        boundaries.excluded_names = vec!["*.iso".parse().unwrap()];
+        let found = |parent, name, kind| of(&boundaries, parent, name, entry(kind, 1));
+        for parent in ["/data", "/data/web-app"] {
+            assert_eq!(found(parent, "a.iso", Kind::File), Some(Boundary::Excluded));
+            assert_eq!(found(parent, "a.txt", Kind::File), None);
+        }
+        let mounted = found("/data", "old.iso", Kind::Directory);
+        assert_eq!(mounted, Some(Boundary::MountPoint));
+    }
+
+    #[test]
     fn the_last_mount_on_a_path_is_the_one_that_is_there() {
         let mounts = ["ext4", "tmpfs"].map(|name| (PathBuf::from("/data/a"), mounted(name)));
-        let boundaries = Boundaries::new(Path::new("/data"), 1, mounts, []);
+        let boundaries = Boundaries::new(Path::new("/data"), 1, mounts, [], Vec::new());
         let found = boundaries.mounted(Path::new("/data/a"));
         assert_eq!(found, Some(&mounted("tmpfs")));
         assert_eq!(boundaries.mounted(Path::new("/data/b")), None);
