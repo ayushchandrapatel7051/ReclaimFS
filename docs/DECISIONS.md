@@ -1,0 +1,153 @@
+# Decisions
+
+Each entry says what was decided, why, and what would change it. To change a decision, edit its entry in the same commit as the code and say what was learned. Numbers are never reused.
+
+## Product
+
+### 1. Read-only until Phase 6
+
+No code may delete, move, truncate or change permissions of a user's file before then. A lint enforces it (`disallowed-methods` in `clippy.toml`). From Phase 6 on, only the crate `reclaimfs-cleanup` is exempt.
+
+ReclaimFS's own settings file is not a user's file. From Phase 3 on, one function in core may replace it. That function builds the path itself and takes none from its caller.
+
+**Why:** the analysis has to be proven right before anything acts on it.
+**Changes if:** it does not. The exemption for user files may move to another crate, but never to core or an interface.
+
+### 2. Offline
+
+No HTTP client, telemetry, updater, remote font or CDN. Docker support in Phase 8 talks to the local socket only.
+
+**Why:** the program sees every file name on the machine. Not being able to send them is easier to trust than a promise not to.
+**Changes if:** users ask for update checks. Those would be off by default and send nothing but a version request.
+
+### 3. Hard links count once
+
+A file counts once per device and inode in a scan. It is reclaimable only when all of its links are in the removed set.
+
+**Why:** pnpm and Conda hard-link thousands of files. Counting each name would promise space that never comes back.
+**Changes if:** nothing foreseeable.
+
+### 4. Paths are bytes
+
+`PathBuf` and `OsString` in Rust, BLOB in SQLite, and a lossy display string plus an opaque id in the UI.
+
+**Why:** Linux file names need not be valid UTF-8. A display string turned back into a path could point at a different file.
+**Changes if:** nothing foreseeable.
+
+### 5. Scan boundaries come from the mount table
+
+A scan stays on its filesystem and reads `/proc/self/mountinfo` to find mounts below its root. Network and FUSE mounts are opt-in.
+
+**Why:** a bind mount has the same device number as its source, so comparing device numbers alone counts it twice, as GNU `du -x` does. Network mounts can hang.
+**Changes if:** nothing foreseeable on Linux.
+
+### 6. Snapshots store summaries
+
+Directory totals and files above a size threshold, not one row per file.
+
+**Why:** a million rows per scan would make a storage tool a storage problem. The cost is that small new files show up only as growth of their directory.
+**Changes if:** the thresholds turn out to hide what users look for. They are settings.
+
+### 7. Evidence over age
+
+Age alone never makes something low risk. Uncommitted changes, databases, checkpoints of unknown origin and personal documents are `Protected`.
+
+**Why:** an old project can be the only place its environment still works.
+**Changes if:** nothing foreseeable.
+
+### 8. Trash frees nothing until it is emptied
+
+Previews show "freed now" and "freed after emptying trash" as separate numbers.
+
+**Why:** moving to the trash is a rename on the same filesystem. Showing one number would make the program look wrong, or push users towards permanent deletion.
+**Changes if:** nothing foreseeable.
+
+## Engineering
+
+### 9. IPC carries plain data
+
+Commands return data types, progress streams over a Tauri `Channel` at no more than ten updates per second, and every long operation can be cancelled.
+
+**Why:** sending a tree of a million entries would freeze the web view. Tauri's event system is not designed for high throughput, channels are.
+**Changes if:** a measurement shows the limit is too low or too high.
+
+### 10. Traversal library
+
+`dua-core` is the starting choice, hidden behind one internal function. A Phase 1 benchmark compares it with `ignore` and a small walker built on `rayon` and `statx`, and the numbers decide.
+
+**Why:** the original choice, `jwalk`, was declared unmaintained in its 0.9.0 release of August 2026, which recommends `dua-core` instead. `dua-core` is MIT-licensed, can be cancelled, and delivers a directory before its contents, which the scan tree needs.
+**Changes if:** the benchmark says so. The criteria are time on a cold and a warm cache, memory, behaviour on paths longer than 4,096 bytes, and dependencies added.
+
+### 11. Volume sizes from `mountinfo` and `statvfs`
+
+Not from `sysinfo`. `used = total - free` and `reserved = free - available`, so `total = used + reserved + available`.
+
+**Why:** `sysinfo` reports total and available space only. On ext4 with its default 5% reserve, "total minus available" overstates usage by gigabytes and disagrees with `df`.
+**Changes if:** `sysinfo` exposes free blocks and mount roots.
+
+### 12. Rust toolchain pinned
+
+Rust 1.100.1 in `rust-toolchain.toml`, edition 2024.
+
+**Why:** new Clippy versions bring new warnings, and CI treats warnings as errors. Pinning makes an upgrade a deliberate commit.
+**Changes if:** a newer stable release is worth having. Upgrade in a commit of its own.
+
+### 13. npm
+
+**Why:** it comes with Node, and the repository has a single JavaScript package, so workspace features would go unused.
+**Changes if:** a second JavaScript package appears.
+
+### 14. TypeScript 6.0
+
+**Why:** `typescript-eslint` 8.77 supports versions below 6.1. TypeScript 7 would mean giving up type-aware linting.
+**Changes if:** `typescript-eslint` supports 7.
+
+### 15. License: MIT OR Apache-2.0
+
+**Why:** the usual choice for Rust projects. Apache-2.0 adds a patent grant, and MIT keeps the code usable in GPLv2 projects.
+**Changes if:** the owner prefers copyleft. That is easy before the first outside contribution and hard afterwards.
+
+### 16. Linux only until v0.1
+
+**Why:** allocated size, mounts, trash and file identity all work differently on Windows and macOS. One platform done correctly comes first.
+**Changes if:** v0.1 has shipped.
+
+### 17. Application identifier
+
+`io.github.ayushchandrapatel7051.reclaimfs`
+
+**Why:** it follows the convention for projects hosted on GitHub without a domain. It determines where the web view keeps its data, so it should not change after a release.
+**Changes if:** the project gets its own domain before v0.1.
+
+### 18. Dependencies arrive when they are used
+
+**Why:** an unused dependency still has to be audited, updated and compiled.
+**Changes if:** nothing foreseeable.
+
+### 19. Own implementation of the trash
+
+A small implementation of the FreeDesktop.org specification inside `reclaimfs-cleanup`, instead of the `trash` crate.
+
+**Why:** when a volume's own trash cannot be used, `trash` 5.4 copies the item to the home partition and deletes the original. For a program used on full disks that is the worst moment to copy gigabytes. It also works on paths, while [SAFETY.md](SAFETY.md#checks-immediately-before-acting) requires directory handles.
+**Changes if:** the crate can refuse to copy and accepts handles.
+
+### 20. SQLite is compiled in
+
+`rusqlite` with the `bundled` feature.
+
+**Why:** the schema uses `STRICT` tables, and distributions ship different SQLite versions.
+**Changes if:** a distribution's packaging rules require the system library.
+
+### 21. Drawing the treemap
+
+`d3-hierarchy` calculates the layout and a canvas draws it, from Phase 2. Apache ECharts comes in Phase 5 for timelines and comparisons.
+
+**Why:** the treemap needs its own zoom, hit testing and keyboard control. The other charts are standard.
+**Changes if:** a prototype in Phase 2 shows ECharts handles 2,000 tiles with keyboard control.
+
+### 22. Two tools for UI tests
+
+Playwright tests the UI in a browser with mocked IPC. WebdriverIO tests the packaged app.
+
+**Why:** Playwright cannot attach to the WebKitGTK view that Tauri uses on Linux.
+**Changes if:** that changes.

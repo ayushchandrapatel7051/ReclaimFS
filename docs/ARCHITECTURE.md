@@ -1,0 +1,373 @@
+# Architecture
+
+Only the volume list exists today. Every other part is marked with the phase of the [plan](../PLAN.md) that builds it. For what the product does see [SPEC.md](SPEC.md), for the rules about removing data [SAFETY.md](SAFETY.md), and for the reasons behind choices [DECISIONS.md](DECISIONS.md).
+
+- [Crates](#crates)
+- [Scanner](#scanner)
+- [Scan tree](#scan-tree)
+- [Detectors](#detectors)
+- [Duplicates](#duplicates)
+- [Database](#database)
+- [Snapshots and comparison](#snapshots-and-comparison)
+- [IPC](#ipc)
+- [Concurrency and cancellation](#concurrency-and-cancellation)
+- [Performance targets](#performance-targets)
+- [Testing](#testing)
+- [Platforms](#platforms)
+
+## Crates
+
+```mermaid
+flowchart TD
+    UI["React UI"] -->|IPC| Desktop["reclaimfs-desktop"]
+    CLI["reclaimfs-cli"] --> Core["reclaimfs-core"]
+    Desktop --> Core
+    CLI --> Cleanup["reclaimfs-cleanup (Phase 6)"]
+    Desktop --> Cleanup
+    Cleanup --> Core
+```
+
+| Part | Does | Must not |
+|---|---|---|
+| `reclaimfs-core` | Reads volumes and files, analyses them, stores snapshots, proposes plans | Change user files, print, parse arguments, know about Tauri, open network connections |
+| `reclaimfs-cleanup` | Repeats every check, then carries out an approved plan | Decide what is safe. Core classifies, cleanup can only refuse |
+| `reclaimfs-cli` | Arguments, output, exit codes | Contain analysis |
+| `reclaimfs-desktop` | IPC commands and application state | Contain analysis |
+| React UI | Displays and asks | Calculate sizes or decide risk |
+
+Core is one crate with modules because module boundaries are cheap to move while the design is young. Cleanup is its own crate because a crate boundary is something the compiler and the lint can enforce.
+
+| Core module | Responsibility | Phase |
+|---|---|---|
+| `volumes` | Mount table and capacities | exists |
+| `scan` | Walk, boundaries, progress, cancellation | 1 |
+| `tree` | Entries in memory, totals, queries | 1, 2 |
+| `detect` | Detectors, projects, Git state, categories | 3 |
+| `duplicates` | Exact duplicate pipeline | 4 |
+| `store` | SQLite, migrations, retention | 4, 5 |
+| `compare` | Differences between snapshots | 5 |
+| `plan` | Cleanup plans as data, protection rules | 6 |
+| `forecast` | Trends and estimates | 9 |
+
+Data moves one way. A scan produces a tree that never changes afterwards. Detectors and the duplicate search read the tree and produce findings. A summary goes to SQLite. Selected findings become a plan, and an approved plan goes to `reclaimfs-cleanup`.
+
+## Scanner
+
+Phase 1.
+
+### What is counted
+
+- **Allocated size** includes every entry, directories too, because directories also occupy blocks. This matches `du`.
+- **Apparent size** includes regular files and symlinks only, as GNU `du --apparent-size` has done since coreutils 9.2.
+- **Hard links** count once per device and inode. Which name carries the size must not depend on thread timing, or two scans of an unchanged disk would show growth. So after the walk, the names of one inode are sorted by path and the first one carries it.
+- **Files that vanish** between listing and `stat` are normal on a live system. They are counted, not reported as errors.
+- **Unreadable directories** are recorded with the reason, and every total above them is shown as "at least".
+
+### Boundaries
+
+The root is canonicalised first, because the mount table contains no symlinks and a path that leads through one would never match. After that, the walk does not enter a directory when it
+
+- is a mount point according to `/proc/self/mountinfo`. This also catches bind mounts, which have the same device number as their source. GNU `du -x` checks only that number and counts them twice, so here ReclaimFS deliberately differs,
+- has another device number than the root, which is how Btrfs subvolumes appear (following them would count every snapshot again), or
+- is excluded by the user.
+
+The directory stays in the tree with a mark that says why it was not entered. The blocks of a mount point belong to the mounted filesystem and are not counted. Pseudo filesystems and container overlays are separate mounts, so this rule already leaves them out.
+
+### Walking
+
+`scan::walk` is the only function that knows which traversal library is in use ([decision 10](DECISIONS.md#10-traversal-library)). The rest of the scanner needs one guarantee from it: a directory arrives before its contents.
+
+A slow, single-threaded walker written with `std::fs` stays in the test suite. It is short enough to check by reading, it is compared with `du`, and the parallel scanner is compared with it.
+
+For a whole volume, progress can be shown as a fraction, because `statvfs` reports the number of used inodes. Btrfs reports zero there, so it gets a counter instead.
+
+### Access times
+
+The access times of files are the evidence for "last used", so ReclaimFS must not disturb them. `stat` leaves them alone. Reading file contents, for hashes or model headers, uses `O_NOATIME`, which Linux allows for files the user owns. Listing a directory does update the directory's own access time, so that one is never used as evidence.
+
+### Incremental scans
+
+Not planned for v0.1. A directory's mtime changes when a name is added or removed, but not when a file inside grows. An "unchanged" directory therefore still needs a `stat` for every file in it, and only the listing is saved. Phase 5 measures whether that is worth the complexity.
+
+## Scan tree
+
+Phase 1. Entries live in one `Vec` and refer to each other by index. In Rust this avoids the lifetime problems of a tree with parent references, and an index takes half the space of a pointer.
+
+```rust
+pub struct Node {
+    allocated: u64,    // own blocks; for directories the whole subtree after the final pass
+    apparent: u64,
+    modified: i64,     // Unix seconds
+    name_start: u32,   // position in one shared byte buffer
+    parent: u32,
+    first_child: u32,
+    next_sibling: u32,
+    file_count: u32,
+    name_len: u16,     // some filesystems allow names longer than 255 bytes
+    flags: u16,        // kind, hard link, not entered, unreadable, name is not UTF-8
+}
+```
+
+That is 48 bytes per entry. With an average name of about 20 bytes, one million entries take about 70 MB.
+
+- **Building.** The walker's threads send batches over a bounded channel to a single builder thread that owns the `Vec`. No locks are needed.
+- **Totals.** Parents are stored before their contents, so one loop from the last entry to the first adds every total to its parent. There is no recursion, so deep trees cannot overflow the stack.
+- **After the scan** the tree is wrapped in an `Arc` and never changes. The UI can read it while anything else runs.
+- **Very large scans.** From two million entries on, files under 64 KiB are folded into counters on their directory. In `/usr/share` and `/usr/lib` of an Ubuntu system, directories and files of at least 64 KiB were 11% of all entries, so the tree shrinks by almost nine tenths. Opening such a directory in the UI reads that one directory again to list its small files.
+
+## Detectors
+
+Phase 3. Detectors run on the finished tree, not during the walk. That keeps scanning fast and lets tests use small hand-built trees. A detector looks at names first and opens a file only when the names match.
+
+```rust
+pub trait Detector: Sync {
+    fn id(&self) -> &'static str;
+    fn inspect(&self, dir: DirView<'_>) -> Option<Finding>;
+}
+
+pub enum Reclaimable {
+    Exact(u64),
+    AtLeast(u64), // some extents are shared, or part of it was unreadable
+    Unknown,
+}
+
+pub struct Finding {
+    pub detector: &'static str,
+    pub node: NodeId,
+    pub reclaimable: Reclaimable,
+    pub confidence: Confidence,
+    pub risk: Risk,
+    pub evidence: Vec<Evidence>,
+    pub restoration: Restoration,
+}
+```
+
+- `Reclaimable` is an enum so that an unknown amount cannot be added up as zero by accident.
+- **Totals over several findings** are calculated on the union of their files: nested selections are dropped, then the union is walked once and a hard-linked file counts only when all of its links are inside. This is what makes a pnpm project show a small number instead of its full `node_modules` size.
+- **Risk** starts at `Review`. It becomes `Low` only through the conditions in [SAFETY.md](SAFETY.md#risk-classes), and any protection rule wins over everything else.
+- **`CACHEDIR.TAG`** is strong evidence that a directory can be regenerated. Cargo and many Python tools write one.
+- **Git state** comes from the installed `git` with `--no-optional-locks --no-lazy-fetch -c core.fsmonitor=false`. The first option keeps `git status` from rewriting the index, which would break the read-only promise. The second keeps a partial clone from contacting its remote. The third keeps a file system monitor named by the repository from being started. That still leaves `filter.*.clean` and `filter.*.process`, which `git status` runs. A repository or submodule that sets one in its own configuration is not inspected and counts as unknown. `git config --show-scope --includes` reports such settings as `local` or `worktree`, unlike the user's own. Repositories owned by another user are not inspected either.
+
+## Duplicates
+
+Phase 4. The stages are in [SPEC.md](SPEC.md#6-duplicate-detection).
+
+- Files below 1 MiB are ignored by default, and the limit cannot go below 64 KiB, so folded files never matter here.
+- The comparison before the full hash reads the first and last 16 KiB. It removes most candidates for the price of two reads.
+- Hashing streams through fixed buffers, so memory depends on the number of threads and not on file sizes.
+- Hashes are cached with size, mtime and ctime. Ctime matters because tools can set mtime back. A reused inode number has a newer ctime, so it never matches an old row.
+- `FIEMAP` reports whether an extent is shared, but not with what. Groups with shared extents therefore show `AtLeast`.
+
+## Database
+
+`rusqlite` with the `bundled` feature, so every build uses the same SQLite version. The file is `$XDG_DATA_HOME/reclaimfs/reclaimfs.db`. The directory has mode `0700` and the file `0600`, because it contains the names of the user's files. The command line and the desktop app share it, which is why it does not live in Tauri's per-application directory. Settings and exclusions are in `$XDG_CONFIG_HOME/reclaimfs/config.toml`, where they can be read and edited without the app. One function in core saves that file ([decision 1](DECISIONS.md#1-read-only-until-phase-6)).
+
+```sql
+-- On creation. auto_vacuum must come first: once anything is written, including
+-- application_id, SQLite ignores the setting without an error.
+PRAGMA auto_vacuum = INCREMENTAL;
+PRAGMA application_id = 1380340529;  -- "RFS1"
+
+-- On every connection
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+PRAGMA busy_timeout = 5000;
+```
+
+**Migration 1, Phase 4: hash cache**
+
+```sql
+CREATE TABLE file_hash (
+    volume_key TEXT    NOT NULL,
+    inode      INTEGER NOT NULL,   -- unsigned 64-bit value stored bit for bit
+    size       INTEGER NOT NULL,
+    mtime_ns   INTEGER NOT NULL,
+    ctime_ns   INTEGER NOT NULL,
+    blake3     BLOB    NOT NULL CHECK (length(blake3) = 32),
+    checked_at INTEGER NOT NULL,
+    PRIMARY KEY (volume_key, inode)
+) STRICT, WITHOUT ROWID;
+```
+
+**Migration 2, Phase 5: snapshots**
+
+```sql
+CREATE TABLE volume (
+    id         INTEGER PRIMARY KEY,
+    volume_key TEXT NOT NULL UNIQUE,  -- filesystem UUID, plus the subvolume id on Btrfs
+    device     TEXT NOT NULL,         -- can change between boots, for display only
+    fs_type    TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE snapshot (
+    id               INTEGER PRIMARY KEY,
+    volume_id        INTEGER NOT NULL REFERENCES volume (id),
+    root             BLOB    NOT NULL,
+    options          TEXT    NOT NULL,  -- scan options as canonical JSON
+    taken_at         INTEGER NOT NULL,  -- Unix seconds
+    duration_ms      INTEGER NOT NULL,
+    allocated_bytes  INTEGER NOT NULL,
+    apparent_bytes   INTEGER NOT NULL,
+    file_count       INTEGER NOT NULL,
+    dir_count        INTEGER NOT NULL,
+    unreadable_count INTEGER NOT NULL,
+    volume_total     INTEGER NOT NULL,
+    volume_used      INTEGER NOT NULL,
+    volume_available INTEGER NOT NULL,
+    pinned           INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1))
+) STRICT;
+CREATE INDEX snapshot_series ON snapshot (volume_id, root, options, taken_at);
+
+-- Paths repeat in every snapshot, so each one is stored once.
+CREATE TABLE path (
+    id        INTEGER PRIMARY KEY,
+    parent_id INTEGER REFERENCES path (id),  -- NULL for a scan root
+    name      BLOB NOT NULL                  -- a scan root holds its absolute path
+) STRICT;
+-- Two indexes, because SQLite treats NULLs as different from each other.
+CREATE UNIQUE INDEX path_child ON path (parent_id, name) WHERE parent_id IS NOT NULL;
+CREATE UNIQUE INDEX path_root  ON path (name)            WHERE parent_id IS NULL;
+
+CREATE TABLE snapshot_dir (
+    snapshot_id     INTEGER NOT NULL REFERENCES snapshot (id) ON DELETE CASCADE,
+    path_id         INTEGER NOT NULL REFERENCES path (id),
+    allocated_bytes INTEGER NOT NULL,        -- including everything below
+    file_count      INTEGER NOT NULL,
+    PRIMARY KEY (snapshot_id, path_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX snapshot_dir_path ON snapshot_dir (path_id);
+
+CREATE TABLE snapshot_file (
+    snapshot_id     INTEGER NOT NULL REFERENCES snapshot (id) ON DELETE CASCADE,
+    path_id         INTEGER NOT NULL REFERENCES path (id),
+    allocated_bytes INTEGER NOT NULL,
+    mtime_ns        INTEGER NOT NULL,
+    inode           INTEGER NOT NULL,
+    PRIMARY KEY (snapshot_id, path_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX snapshot_file_path ON snapshot_file (path_id);
+
+CREATE TABLE snapshot_category (
+    snapshot_id       INTEGER NOT NULL REFERENCES snapshot (id) ON DELETE CASCADE,
+    category          TEXT    NOT NULL,
+    allocated_bytes   INTEGER NOT NULL,
+    reclaimable_bytes INTEGER,               -- NULL means unknown
+    PRIMARY KEY (snapshot_id, category)
+) STRICT, WITHOUT ROWID;
+```
+
+**Migration 3, Phase 6: cleanup journal**
+
+```sql
+CREATE TABLE cleanup_run (
+    id             INTEGER PRIMARY KEY,
+    plan_digest    BLOB    NOT NULL CHECK (length(plan_digest) = 32),
+    approved_at    INTEGER NOT NULL,
+    finished_at    INTEGER,
+    expected_bytes INTEGER,                  -- NULL means unknown
+    measured_bytes INTEGER                   -- change in free space, once finished
+) STRICT;
+
+CREATE TABLE cleanup_item (
+    id              INTEGER PRIMARY KEY,
+    run_id          INTEGER NOT NULL REFERENCES cleanup_run (id),
+    origin_id       INTEGER REFERENCES cleanup_item (id),  -- purge and restore: the row that moved it
+    action          TEXT    NOT NULL CHECK (action IN ('trash', 'purge', 'restore')),
+    state           TEXT    NOT NULL CHECK (state IN
+                        ('approved', 'started', 'done', 'skipped', 'failed', 'lost')),
+    path            BLOB    NOT NULL,
+    trash_path      BLOB,
+    volume_key      TEXT    NOT NULL,
+    inode           INTEGER NOT NULL,
+    fingerprint     BLOB    NOT NULL CHECK (length(fingerprint) = 32),
+    allocated_bytes INTEGER NOT NULL,
+    detail          TEXT,                    -- why it was skipped or failed
+    changed_at      INTEGER NOT NULL
+) STRICT;
+CREATE INDEX cleanup_item_open ON cleanup_item (id) WHERE state = 'started';
+```
+
+**Migrations** are SQL files embedded in the binary. Each runs in one transaction that also raises `PRAGMA user_version`. A database with a newer version than the program knows is not opened. Before migrating, the file is copied with `VACUUM INTO`, because restoring items depends on the journal.
+
+**Durability.** A snapshot is written in one transaction after its scan has completed, so there are no half-written or cancelled snapshots. The connection that writes the journal uses `synchronous = FULL`. With WAL and `NORMAL`, a committed row can be lost in a power failure.
+
+## Snapshots and comparison
+
+Phase 5.
+
+**What is stored.** Directories of at least 1 MiB and files of at least 16 MiB. Everything smaller is contained in its directory's total. A directory missing from one side of a comparison is shown as "new or below 1 MiB before", since the data cannot tell the two apart.
+
+**Retention.** Everything from the last 48 hours, then the newest snapshot per day for 14 days, per week for 12 weeks and per month for 12 months. That is about 40 per root. With this schema and generated data of 20,000 directories and 3,000 large files, 40 snapshots took 33 MB. Pinned snapshots stay. Afterwards, unused `path` rows are removed and `PRAGMA incremental_vacuum` returns the space. The journal is never pruned.
+
+**Only like is compared with like.** Two snapshots need the same volume, root and options.
+
+**Explaining a change.** If a cache grew by 28 GB, so did every directory above it, and listing them all explains nothing. Starting at the root, the comparison follows any child that accounts for at least 80% of its parent's change. The directory where no single child does is the one reported. This repeats for the rest until 90% of the change is explained or ten rows are listed.
+
+**Moved files.** Same volume, inode, size and mtime under another path.
+
+## IPC
+
+Commands return plain data types. From Phase 1 on, errors have the form `{ "code": "scan_already_running", "message": "..." }`, and the UI reacts to `code` only. Today `list_volumes` returns its error as text.
+
+| Command | Phase |
+|---|---|
+| `list_volumes` | exists |
+| `pick_root`, `start_scan`, `cancel_scan` | 1 |
+| `get_children`, `get_treemap`, `list_large_files` | 2 |
+| `list_findings`, `list_projects` | 3 |
+| `find_duplicates`, `list_duplicate_groups` | 4 |
+| `list_snapshots`, `compare_snapshots` | 5 |
+| `preview_cleanup`, `run_cleanup`, `list_history`, `preview_restore`, `preview_purge` | 6 |
+
+- **The tree stays in Rust.** `get_children` returns one page of one directory. `get_treemap` returns at most 2,000 tiles and combines the rest into "smaller items".
+- **Progress** uses a Tauri `Channel`, which delivers in order and is meant for streaming, instead of the event system. The first message is sent as soon as the scan starts, then at most ten per second.
+- **Paths.** The UI receives a display string and an id made of scan and node. `pick_root` opens the folder dialog on the Rust side and also returns an id, so no path ever has to survive a round trip through JavaScript.
+- **Numbers.** Sizes are JSON numbers, exact up to 2^53 bytes, about 9 PB. Inode numbers can be larger and are not sent.
+- **Types.** TypeScript types are written by hand while there are few. From Phase 2 they are generated from the Rust types, so the two cannot drift apart.
+
+## Concurrency and cancellation
+
+- Core uses threads, not async. File I/O on Linux blocks a thread either way, and plain threads are easier to debug. Tauri commands start the work on its own thread and return.
+- Starting values are up to 8 walker threads on SSDs and 2 on rotating disks, read from `queue/rotational` in sysfs. The Phase 1 benchmark sets the final values. More threads do not help once the device is the limit.
+- One scan per volume at a time. A second request gets `scan_already_running`.
+- Cancellation is a shared `AtomicBool`, checked for every directory and every 1 MiB of hashed data.
+- Channels are bounded, so a slow consumer slows the producer instead of filling memory.
+- One thread owns the writing database connection. Queries use separate read-only connections.
+
+## Performance targets
+
+These are goals, not measurements. Results go into `docs/BENCHMARKS.md`, together with the hardware, once Phase 1 has produced them.
+
+| Target | Goal | How it is measured |
+|---|---|---|
+| Application start | under 2 s | Process start to the first volume list on screen, median of 10, cold and warm reported separately |
+| Idle memory | under 150 MB | Sum of `Pss` in `/proc/<pid>/smaps_rollup` over the app and its WebKit processes, 60 s after start, no scan loaded |
+| Scan tree | under 100 bytes per entry | Heap growth over a generated tree of one million entries |
+| First scan feedback | under 500 ms | `start_scan` call to first progress shown |
+| Scan of 1 million files on NVMe | under 30 s | Generated tree, median of 5. Page cache, dentries and inodes are dropped before each run with `echo 3 > /proc/sys/vm/drop_caches` as root. The warm figure is reported next to it |
+| UI updates while scanning | 5 to 10 per second | Progress messages counted in the web view |
+| Reaction to cancel | under 200 ms | Cancel call to scan thread ended, on the same tree |
+| Idle CPU | under 1% | CPU time of all processes over 5 minutes |
+| Network | none | Full UI test run inside a network namespace without interfaces |
+
+Idle memory is the target most at risk, because WebKitGTK runs several processes of its own. It is measured at the end of Phase 1, while changing course is still cheap.
+
+## Testing
+
+| Layer | Tool | Covers | From |
+|---|---|---|---|
+| Unit | `cargo test` | Parsers, size rules, risk rules | now |
+| Fixture trees | `cargo test`, GNU `du` as reference | Scan accuracy | Phase 1 |
+| Mount fixtures | The same, inside `bwrap` without root | Bind mounts, nested filesystems | Phase 1 |
+| Disk images | The same, on images mounted as root and tested as a normal user | XFS, Btrfs, shared extents | Phase 4 |
+| Components | Vitest with mocked IPC | UI logic | now |
+| UI flows | Playwright in a browser with mocked IPC | Navigation, keyboard, accessibility | Phase 2 |
+| Packaged app | WebdriverIO with `@wdio/tauri-service` | The real app end to end | Phase 7 |
+
+Playwright cannot attach to the WebKitGTK view that Tauri uses on Linux, so it tests the UI in a browser and WebdriverIO tests the packaged app.
+
+Some distributions, Ubuntu 26.04 among them, install the Rust reimplementation of `du` under that name and GNU's as `gnudu`. The tests look for `gnudu` first and print the version they used.
+
+## Platforms
+
+Linux only until v0.1 has shipped. The parts that would need a second implementation are the mount table, allocated size, the trash and file identity. They stay in small modules of their own, without traits for platforms that do not exist yet.
