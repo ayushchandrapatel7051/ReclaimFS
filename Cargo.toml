@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/desktop/src-tauri"]
+# The desktop crate needs WebKitGTK headers, so plain `cargo build` and `cargo test` leave it out.
+default-members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/ayushchandrapatel7051/ReclaimFS"
+publish = false
+
+[workspace.dependencies]
+reclaimfs-core = { path = "crates/reclaimfs-core" }
+
+clap = { version = "4.6", features = ["derive"] }
+rustix = { version = "1.1", features = ["fs"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# The read-only guard. The list of blocked calls is in clippy.toml.
+disallowed_methods = "deny"
+# A failed scan has to reach the user as an error, not as a crash.
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
+# print! and println! panic when the reader closes the pipe. Write to a locked handle instead.
+print_stdout = "warn"
+print_stderr = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+# A wrapped byte count would show the user a wrong size, so overflow stops the operation instead.
+overflow-checks = true

@@ -1,0 +1,85 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+
+# ReclaimFS only reads. Phase 6 adds `reclaimfs-cleanup`, the one crate that may opt out of this list.
+#
+# The list catches accidents. It is not a sandbox: a subprocess, for example, is not covered. When a
+# new dependency can modify files, add its functions here.
+#
+# Two other places may opt out, with `expect(clippy::disallowed_methods, reason = "...")`: a test that
+# builds fixtures in a temporary directory, and from Phase 3 on the one function that saves
+# ReclaimFS's own settings.
+disallowed-methods = [
+    # Delete
+    { path = "std::fs::remove_file", reason = "deletes data, see docs/SAFETY.md" },
+    { path = "std::fs::remove_dir", reason = "deletes data, see docs/SAFETY.md" },
+    { path = "std::fs::remove_dir_all", reason = "deletes data, see docs/SAFETY.md" },
+    { path = "std::fs::Dir::remove_file", reason = "deletes data, see docs/SAFETY.md" },
+    { path = "std::fs::Dir::remove_dir", reason = "deletes data, see docs/SAFETY.md" },
+    { path = "rustix::fs::unlink", reason = "deletes data, see docs/SAFETY.md" },
+    { path = "rustix::fs::unlinkat", reason = "deletes data, see docs/SAFETY.md" },
+    { path = "rustix::fs::rmdir", reason = "deletes data, see docs/SAFETY.md" },
+    { path = "tokio::fs::remove_file", reason = "deletes data, see docs/SAFETY.md", allow-invalid = true },
+    { path = "tokio::fs::remove_dir", reason = "deletes data, see docs/SAFETY.md", allow-invalid = true },
+    { path = "tokio::fs::remove_dir_all", reason = "deletes data, see docs/SAFETY.md", allow-invalid = true },
+    # Move
+    { path = "std::fs::rename", reason = "moves a file and can replace another one, see docs/SAFETY.md" },
+    { path = "std::fs::Dir::rename", reason = "moves a file and can replace another one, see docs/SAFETY.md" },
+    { path = "rustix::fs::rename", reason = "moves a file and can replace another one, see docs/SAFETY.md" },
+    { path = "rustix::fs::renameat", reason = "moves a file and can replace another one, see docs/SAFETY.md" },
+    { path = "rustix::fs::renameat_with", reason = "moves a file and can replace another one, see docs/SAFETY.md" },
+    { path = "tokio::fs::rename", reason = "moves a file and can replace another one, see docs/SAFETY.md", allow-invalid = true },
+    # Truncate or overwrite
+    { path = "std::fs::write", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md" },
+    { path = "std::fs::copy", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md" },
+    { path = "std::fs::File::create", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md" },
+    { path = "std::fs::File::create_buffered", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md" },
+    { path = "std::fs::File::set_len", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md" },
+    { path = "std::fs::OpenOptions::write", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md" },
+    { path = "std::fs::OpenOptions::append", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md" },
+    { path = "std::fs::OpenOptions::truncate", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md" },
+    { path = "rustix::fs::ftruncate", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md" },
+    { path = "rustix::fs::fallocate", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md" },
+    { path = "rustix::fs::ioctl_ficlone", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md" },
+    { path = "tauri::utils::write_if_changed", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md" },
+    { path = "tokio::fs::write", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md", allow-invalid = true },
+    { path = "tokio::fs::copy", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md", allow-invalid = true },
+    { path = "tokio::fs::File::create", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md", allow-invalid = true },
+    { path = "tokio::fs::File::set_len", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md", allow-invalid = true },
+    { path = "tokio::fs::OpenOptions::write", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md", allow-invalid = true },
+    { path = "tokio::fs::OpenOptions::append", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md", allow-invalid = true },
+    { path = "tokio::fs::OpenOptions::truncate", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md", allow-invalid = true },
+    # Open with raw flags
+    { path = "rustix::fs::open", reason = "can truncate a file depending on its flags, use std::fs::File::open to read, see docs/SAFETY.md" },
+    { path = "rustix::fs::openat", reason = "can truncate a file depending on its flags, use std::fs::File::open to read, see docs/SAFETY.md" },
+    { path = "rustix::fs::openat2", reason = "can truncate a file depending on its flags, use std::fs::File::open to read, see docs/SAFETY.md" },
+    # Change permissions, ownership or attributes
+    { path = "std::fs::set_permissions", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "std::fs::File::set_permissions", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "std::os::unix::fs::chown", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "std::os::unix::fs::lchown", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "std::os::unix::fs::fchown", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "rustix::fs::chmod", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "rustix::fs::chmodat", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "rustix::fs::fchmod", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "rustix::fs::chown", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "rustix::fs::chownat", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "rustix::fs::fchown", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "rustix::fs::ioctl_setflags", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "rustix::fs::setxattr", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "rustix::fs::lsetxattr", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "rustix::fs::fsetxattr", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "rustix::fs::removexattr", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "rustix::fs::lremovexattr", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "rustix::fs::fremovexattr", reason = "changes who can use a file or how, see docs/SAFETY.md" },
+    { path = "tokio::fs::set_permissions", reason = "changes who can use a file or how, see docs/SAFETY.md", allow-invalid = true },
+    { path = "tokio::fs::File::set_permissions", reason = "changes who can use a file or how, see docs/SAFETY.md", allow-invalid = true },
+    # Change timestamps
+    { path = "std::fs::set_times", reason = "changes a timestamp that findings use as evidence, see docs/SAFETY.md" },
+    { path = "std::fs::set_times_nofollow", reason = "changes a timestamp that findings use as evidence, see docs/SAFETY.md" },
+    { path = "std::fs::File::set_times", reason = "changes a timestamp that findings use as evidence, see docs/SAFETY.md" },
+    { path = "std::fs::File::set_modified", reason = "changes a timestamp that findings use as evidence, see docs/SAFETY.md" },
+    { path = "rustix::fs::utimensat", reason = "changes a timestamp that findings use as evidence, see docs/SAFETY.md" },
+    { path = "rustix::fs::futimens", reason = "changes a timestamp that findings use as evidence, see docs/SAFETY.md" },
+]

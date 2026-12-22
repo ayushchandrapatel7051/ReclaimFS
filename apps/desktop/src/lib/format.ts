@@ -1,0 +1,25 @@
+const UNITS = ["KiB", "MiB", "GiB", "TiB", "PiB"] as const;
+
+/** Formats a byte count the way `reclaimfs volumes` prints it, for example `1.5 GiB`. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${String(bytes)} B`;
+
+  let value = bytes / 1024;
+  let unit: string = UNITS[0];
+  for (const larger of UNITS.slice(1)) {
+    // Compare after rounding, so that the output never says 1024.0 KiB.
+    if (Number(value.toFixed(1)) < 1024) break;
+    value /= 1024;
+    unit = larger;
+  }
+  return `${value.toFixed(1)} ${unit}`;
+}
+
+/** Formats a share of a whole. Only nothing reads as 0%, and only everything reads as 100%. */
+export function formatShare(part: number, whole: number): string {
+  if (part === 0) return "0%";
+  const percent = (part / whole) * 100;
+  if (percent < 1) return "<1%";
+  if (percent > 99 && percent < 100) return ">99%";
+  return `${percent.toFixed(0)}%`;
+}

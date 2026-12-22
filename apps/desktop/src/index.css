@@ -1,0 +1,92 @@
+@import "tailwindcss";
+@import "@fontsource-variable/atkinson-hyperlegible-next";
+
+/*
+ * Water, land and dike. The three meter colours differ in lightness as well as hue, so every pair
+ * stays distinct without colour vision, including used next to reserved on a full volume.
+ */
+:root {
+  color-scheme: light dark;
+
+  --background: #eff5f4;
+  --foreground: #0f2a30;
+  --popover: #ffffff;
+  --popover-foreground: #0f2a30;
+  --primary: #064f61;
+  --primary-foreground: #ffffff;
+  --secondary: #dfe9e7;
+  --secondary-foreground: #0f2a30;
+  --muted: #e3ecea;
+  --muted-foreground: #4a6267;
+  --accent: #dfe9e7;
+  --accent-foreground: #0f2a30;
+  --destructive: #a8322a;
+  --border: #c5d3d1;
+  --input: #a9bbb9;
+  --ring: #064f61;
+
+  --used: #064f61;
+  --available: #bfd894;
+  --reserved: #868f8c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0b2127;
+    --foreground: #e3efee;
+    --popover: #143139;
+    --popover-foreground: #e3efee;
+    --primary: #5fd0de;
+    --primary-foreground: #0b2127;
+    --secondary: #17363e;
+    --secondary-foreground: #e3efee;
+    --muted: #143139;
+    --muted-foreground: #9db4b6;
+    --accent: #17363e;
+    --accent-foreground: #e3efee;
+    --destructive: #f29488;
+    --border: #25454c;
+    --input: #41656d;
+    --ring: #5fd0de;
+
+    --used: #5fd0de;
+    --available: #426a49;
+    --reserved: #8f9996;
+  }
+}
+
+@theme inline {
+  /* Paths and device names are full of l, 1, I, 0 and O. This typeface keeps them apart. */
+  --font-sans: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-used: var(--used);
+  --color-available: var(--available);
+  --color-reserved: var(--reserved);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+}

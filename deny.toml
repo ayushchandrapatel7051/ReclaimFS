@@ -1,0 +1,56 @@
+# Configuration for `cargo deny check`.
+# Reference: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+# With one target, only that platform's crates are downloaded. Add others when they are supported.
+targets = ["x86_64-unknown-linux-gnu"]
+all-features = true
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "MIT",
+    # Copyleft for each file. Dependencies that are used unmodified are fine.
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[bans]
+# Tauri's dependencies contain many duplicates that cannot be fixed from here.
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+# ReclaimFS works offline, so nothing that talks to a network may enter the dependency graph, not
+# even through another crate. Docker support in Phase 8 needs hyper for a local socket. Allow it then
+# with `wrappers = ["bollard"]` and nothing wider.
+deny = [
+    { crate = "attohttpc", reason = "HTTP client, ReclaimFS works offline" },
+    { crate = "awc", reason = "HTTP client, ReclaimFS works offline" },
+    { crate = "curl", reason = "HTTP client, ReclaimFS works offline" },
+    { crate = "curl-sys", reason = "HTTP client, ReclaimFS works offline" },
+    { crate = "h2", reason = "HTTP client, ReclaimFS works offline" },
+    { crate = "h3", reason = "HTTP client, ReclaimFS works offline" },
+    { crate = "hyper", reason = "HTTP client, ReclaimFS works offline" },
+    { crate = "isahc", reason = "HTTP client, ReclaimFS works offline" },
+    { crate = "minreq", reason = "HTTP client, ReclaimFS works offline" },
+    { crate = "quinn", reason = "QUIC client, ReclaimFS works offline" },
+    { crate = "reqwest", reason = "HTTP client, ReclaimFS works offline" },
+    { crate = "surf", reason = "HTTP client, ReclaimFS works offline" },
+    { crate = "tungstenite", reason = "WebSocket client, ReclaimFS works offline" },
+    { crate = "ureq", reason = "HTTP client, ReclaimFS works offline" },
+    { crate = "boring", reason = "TLS library, ReclaimFS works offline" },
+    { crate = "native-tls", reason = "TLS library, ReclaimFS works offline" },
+    { crate = "openssl", reason = "TLS library, ReclaimFS works offline" },
+    { crate = "openssl-sys", reason = "TLS library, ReclaimFS works offline" },
+    { crate = "rustls", reason = "TLS library, ReclaimFS works offline" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
