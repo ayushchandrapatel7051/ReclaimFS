@@ -977,6 +977,8 @@ fn a_folder_that_is_taken_out_during_a_purge_is_left_alone() {
     for number in 0..20 {
         world.write(&format!("{MODULES}/b/{number}.txt"), b"wanted after all");
     }
+    // Only `b` is in it, so the first file that goes is one of `b`, whatever the order.
+    fs::remove_file(world.path(MODULES).join(".package-lock.json")).unwrap();
     let (id, trashed) = trashed(&world);
     let saved = world.path("data/saved");
     let left = std::cell::Cell::new(0);
@@ -988,11 +990,45 @@ fn a_folder_that_is_taken_out_during_a_purge_is_left_alone() {
     assert!(left.get() > 10, "{report:?}");
     assert_eq!(count(), left.get(), "{report:?}");
     let detail = report.items[0].detail.as_deref().unwrap();
-    assert!(detail.contains("was taken out while"), "{detail}");
+    assert!(
+        detail.contains("a folder in it was taken out while"),
+        "{detail}"
+    );
     // What is still in the trash can go.
     let preview = world.cleaner.preview_purge(&[id]).unwrap();
     assert_eq!(world.run(preview).items[0].state, ItemState::Done);
     assert_eq!(count(), left.get());
+}
+
+#[test]
+fn a_folder_that_is_taken_out_before_its_turn_is_left_alone() {
+    let world = World::new();
+    for name in ["c", "d"] {
+        for number in 0..20 {
+            world.write(
+                &format!("{MODULES}/{name}/{number}.txt"),
+                b"wanted after all",
+            );
+        }
+    }
+    let (id, trashed) = trashed(&world);
+    let saved = world.path("data/saved");
+    let count = |path: &Path| fs::read_dir(path).unwrap().count();
+    let taken = std::cell::Cell::new("");
+    let report = purge_partly(&world, id, &|| {
+        // One of the two has not lost a file yet. Which one depends on the order of the filesystem.
+        let whole = |name: &&str| count(&trashed.join(name)) == 20;
+        taken.set(["c", "d"].into_iter().find(whole).unwrap());
+        fs::rename(trashed.join(taken.get()), &saved).unwrap();
+    });
+    assert_eq!(count(&saved), 20, "{report:?}");
+    assert_eq!(report.items[0].state, ItemState::Failed, "{report:?}");
+    let detail = report.items[0].detail.as_deref().unwrap();
+    let expected = format!("{} was taken out while", taken.get());
+    assert!(detail.contains(&expected), "{detail}");
+    let preview = world.cleaner.preview_purge(&[id]).unwrap();
+    assert_eq!(world.run(preview).items[0].state, ItemState::Done);
+    assert_eq!(count(&saved), 20);
 }
 
 #[test]

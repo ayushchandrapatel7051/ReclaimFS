@@ -354,8 +354,8 @@ fn kill_25_times(first: u32, started: Instant) -> usize {
     let before = trees(&world);
     let mut resolved = 0;
     for round in first..first + 25 {
-        // Stops early on a machine that is too slow for all of them.
-        if started.elapsed() > Duration::from_secs(25) {
+        // Stops early on a machine that is too slow for all of them, but not before a kill has hit.
+        if resolved > 0 && started.elapsed() > Duration::from_secs(25) {
             break;
         }
         let mut child = helper("goes_back_and_forth", &world, &[]);

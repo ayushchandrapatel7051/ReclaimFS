@@ -39,6 +39,7 @@ These concern everyone who built ReclaimFS from its source before.
 - Removing for good looks at every file once more. What was added or changed in the trash since the preview stays, and so does what a program is using, and what you take out of the trash or move away with it while the removal runs.
 - A preview leaves out what has changed since the scan.
 - After a crash during a removal, what you have put back by hand is no longer called removed. If nothing had been removed yet, it says so.
+- A crash at the moment when ReclaimFS creates its database no longer makes the database unusable. Before, scans were not remembered after that and nothing could be cleaned up.
 - Programs in containers and sandboxes count as using a folder too, although they see it under another path.
 - Nothing is moved on drives that do not keep the numbers of their files, such as USB sticks with FAT or exFAT, because an item could not be found again with certainty.
 - A copy in a folder that is emptied at a restart, such as `/tmp`, no longer counts as the one that stays.

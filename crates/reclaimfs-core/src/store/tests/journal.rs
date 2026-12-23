@@ -297,10 +297,6 @@ fn removing_earlier_scans_leaves_the_journal_alone() {
 
 /// The files of a database as a crash in the middle of a write leaves them, before the database is in
 /// WAL mode: changed in part, with a rollback journal next to it.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "copies files in the directory of this test"
-)]
 fn interrupted(directory: &Directory, application_id: Option<i64>) -> Directory {
     drop(directory.open());
     let writer = raw(&directory.database());
@@ -310,6 +306,15 @@ fn interrupted(directory: &Directory, application_id: Option<i64>) -> Directory 
     writer
         .pragma_update_and_check(None, "journal_mode", "DELETE", |_| Ok(()))
         .unwrap();
+    in_the_middle_of_a_change(directory, &writer)
+}
+
+/// Copies the files of a database while a change of it is only in part in the file.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "copies files in the directory of this test"
+)]
+fn in_the_middle_of_a_change(directory: &Directory, writer: &rusqlite::Connection) -> Directory {
     // So small a cache that the change reaches the file before it is committed.
     writer
         .execute_batch(
@@ -335,6 +340,31 @@ fn interrupted(directory: &Directory, application_id: Option<i64>) -> Directory 
 fn a_crash_while_the_database_was_made_does_not_lock_it_for_good() {
     let directory = Directory::new();
     let after_the_crash = interrupted(&directory, None);
+    let mut store = after_the_crash.open();
+    begin(&mut store, &["web-app"]);
+}
+
+#[test]
+fn a_new_database_is_marked_by_its_first_change() {
+    let directory = Directory::new();
+    fs::create_dir(directory.0.join("data")).unwrap();
+    let connection = raw(&directory.database());
+    crate::store::database::mark_as_ours(&connection).unwrap();
+    // The header of SQLite counts the changes at 24 and has the mark at 68.
+    let bytes = fs::read(directory.database()).unwrap();
+    assert_eq!(bytes[24..28], 1_u32.to_be_bytes());
+    assert_eq!(bytes[68..72], 1_380_340_529_u32.to_be_bytes());
+}
+
+#[test]
+fn a_crash_during_the_very_first_change_does_not_lock_it_for_good() {
+    let directory = Directory::new();
+    fs::create_dir(directory.0.join("data")).unwrap();
+    let writer = raw(&directory.database());
+    let after_the_crash = in_the_middle_of_a_change(&directory, &writer);
+    // Nothing in the file says yet whose it is.
+    let bytes = fs::read(after_the_crash.database()).unwrap();
+    assert_ne!(bytes[68..72], 1_380_340_529_u32.to_be_bytes());
     let mut store = after_the_crash.open();
     begin(&mut store, &["web-app"]);
 }

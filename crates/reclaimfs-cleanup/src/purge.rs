@@ -566,7 +566,17 @@ fn walk(
             continue;
         };
         if let Some(name) = level.names.pop() {
-            let identity = Identity::of(directory, &name)?;
+            let identity = Identity::of(directory, &name).map_err(|error| {
+                if error.kind() == io::ErrorKind::NotFound {
+                    let text = format!(
+                        "{} was taken out while it was being removed",
+                        name.display()
+                    );
+                    io::Error::new(error.kind(), text)
+                } else {
+                    error
+                }
+            })?;
             if identity.mount != item.mount || identity.device != item.device {
                 return Err(io::Error::other("something else is mounted in it"));
             }

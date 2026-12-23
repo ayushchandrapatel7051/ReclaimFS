@@ -48,15 +48,23 @@ pub(super) fn open(path: &Path, migrations: &[&str]) -> Result<(Connection, Path
     let header = patiently(|| Header::read(&connection)).map_err(fail)?;
     header.check(&path, migrations.len())?;
     if header.application_id != APPLICATION_ID {
-        // auto_vacuum has to come first: once anything is written, SQLite ignores it.
-        patiently(|| connection.pragma_update(None, "auto_vacuum", "INCREMENTAL")).map_err(fail)?;
-        patiently(|| connection.pragma_update(None, "application_id", APPLICATION_ID))
-            .map_err(fail)?;
+        patiently(|| mark_as_ours(&connection)).map_err(fail)?;
     }
     patiently(|| connection.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(())))
         .map_err(fail)?;
     migrate(&connection, &path, migrations)?;
     Ok((connection, path))
+}
+
+/// Prepares an empty database, in one change: after a crash it is either still empty or marked, and
+/// [`look_at`] can tell both from a database of another program.
+pub(super) fn mark_as_ours(connection: &Connection) -> rusqlite::Result<()> {
+    // Deferred, because an immediate one creates the first page, and auto_vacuum has to come before
+    // that: once anything is written, SQLite ignores it.
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Deferred)?;
+    transaction.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+    transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
+    transaction.commit()
 }
 
 /// Creates the directory of the database if needed and returns the path of the database without
@@ -105,7 +113,12 @@ fn look_at(path: &Path, known_version: usize) -> Result<(), StoreError> {
                 Ok(header) => header.check(path, known_version),
                 // A crash while the database was made leaves a change that only a connection that may
                 // write can take back. It is looked at again after that.
-                Err(error) if needs_rollback(&error) && is_marked_ours(path) => Ok(()),
+                Err(error)
+                    if needs_rollback(&error)
+                        && (is_marked_ours(path) || is_first_change(path)) =>
+                {
+                    Ok(())
+                }
                 Err(error) => Err(fail(error)),
             }
         }
@@ -130,6 +143,22 @@ fn is_marked_ours(path: &Path) -> bool {
         && i64::from(u32::from_be_bytes([
             header[68], header[69], header[70], header[71],
         ])) == APPLICATION_ID
+}
+
+/// Whether the change that a crash left open is the first one of the database. Taking it back leaves an
+/// empty file, so nothing of another program can be in it.
+fn is_first_change(path: &Path) -> bool {
+    // The journal starts with these bytes, and has the number of pages that the database had before the
+    // change at 16, see https://sqlite.org/fileformat.html#the_rollback_journal.
+    const MAGIC: [u8; 8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
+    let mut journal = OsString::from(path);
+    journal.push("-journal");
+    let mut header = [0; 20];
+    File::open(journal)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .is_ok()
+        && header.starts_with(&MAGIC)
+        && header.ends_with(&[0; 4])
 }
 
 /// What says whose database it is.
