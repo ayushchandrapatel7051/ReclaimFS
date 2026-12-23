@@ -103,9 +103,15 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
           <Remembered enabled={settings.snapshots} change={change} show={show} />
           {/* Without a home directory there is no file, and a change fails with a message. */}
           {settings.file !== "" && (
-            <p className="mt-10 border-t pt-4 text-sm text-pretty wrap-anywhere text-muted-foreground">
-              These settings are in {settings.file}. You can also edit that file by hand.
-            </p>
+            <div className="mt-10 border-t pt-4 text-sm text-pretty wrap-anywhere text-muted-foreground">
+              {settings.portableFolder !== null && (
+                <p className="mb-2">
+                  ReclaimFS is portable here: settings, remembered scans and the history of cleanups
+                  are in {settings.portableFolder}, next to the program.
+                </p>
+              )}
+              <p>These settings are in {settings.file}. You can also edit that file by hand.</p>
+            </div>
           )}
         </>
       )}

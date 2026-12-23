@@ -71,7 +71,10 @@ impl Folder {
         for (path, text) in [
             ("package.json", r#"{"dependencies": {"b": "1.0.0"}}"#),
             ("package-lock.json", r#"{"lockfileVersion": 3}"#),
-            ("node_modules/.package-lock.json", "{}"),
+            (
+                "node_modules/.package-lock.json",
+                r#"{"packages": {"node_modules/b": {}}}"#,
+            ),
             ("node_modules/b/package.json", r#"{"name": "b"}"#),
             ("node_modules/b/index.js", "0"),
         ] {

@@ -28,11 +28,13 @@ pub(crate) struct Mount {
     pub(crate) read_only: bool,
     pub(crate) file_system: String,
     pub(crate) source: OsString,
+    /// The options of the filesystem as the kernel writes them, with their escapes.
+    pub(crate) super_options: OsString,
 }
 
 /// Parses the whole table and fails on the first line that is not in the documented format, because
 /// a line that was silently dropped would be a volume missing from the result.
-pub(super) fn parse(table: &[u8]) -> Result<Vec<Mount>, VolumeError> {
+pub(crate) fn parse(table: &[u8]) -> Result<Vec<Mount>, VolumeError> {
     table
         .split(|&byte| byte == b'\n')
         .enumerate()
@@ -69,6 +71,7 @@ fn parse_line(line: &[u8]) -> Option<Mount> {
         read_only: is_read_only(mount_options) || is_read_only(super_options),
         file_system,
         source,
+        super_options: OsString::from_vec(super_options.to_vec()),
     })
 }
 
@@ -91,7 +94,7 @@ fn is_read_only(options: &[u8]) -> bool {
 }
 
 /// Decodes the octal escapes that the kernel writes for spaces, tabs, newlines, backslashes and `#`.
-fn unescape(field: &[u8]) -> OsString {
+pub(crate) fn unescape(field: &[u8]) -> OsString {
     let mut bytes = Vec::with_capacity(field.len());
     let mut rest = field;
     while let [first, tail @ ..] = rest {
@@ -141,6 +144,7 @@ mod tests {
             read_only: false,
             file_system: "ext4".into(),
             source: "/dev/sdb1".into(),
+            super_options: "rw,errors=continue".into(),
         };
         assert_eq!(parse_one(line), expected);
     }

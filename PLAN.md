@@ -9,7 +9,7 @@ This file says what is built in which order and how to tell that a step is finis
 - [docs/SAFETY.md](docs/SAFETY.md): the rules for removing data
 - [docs/DECISIONS.md](docs/DECISIONS.md): what was decided, and why
 
-**Status:** pre-alpha. ReclaimFS lists volumes, measures a folder of your choice and shows what fills it: as a list, as a treemap and by its largest files. It recognises projects and says what in them can be built or downloaded again, it finds files with the same content, and it says what has grown since an earlier scan. What you pick goes to the trash after a preview, and from there back or away for good. Phases 1 to 6 are finished.
+**Status:** pre-alpha. ReclaimFS lists volumes, measures a folder of your choice and shows what fills it: as a list, as a treemap and by its largest files. It recognises projects and says what in them can be built or downloaded again, it finds files with the same content, and it says what has grown since an earlier scan. What you pick goes to the trash after a preview, and from there back or away for good. There are packages for Ubuntu, Debian and Fedora, an AppImage and a [user guide](docs/GUIDE.md). Phases 1 to 6 are finished. In Phase 7, the review by somebody else and the trial on other computers are still to come, and there is no release yet.
 
 ## What v0.1 does
 
@@ -278,10 +278,10 @@ Nothing that moves or removes a file is merged before all of this holds:
 
 2 weeks, v0.1.
 
-- [ ] End-to-end tests of the packaged app.
-- [ ] AppImage, which is also the portable mode, a `.deb` and an `.rpm`.
-- [ ] Release workflow with checksums, signatures and a list of dependencies.
-- [ ] User guide, including the known limits: compression, reflinks, files of other users.
+- [x] End-to-end tests of the packaged app.
+- [x] AppImage, which is also the portable mode, a `.deb` and an `.rpm`.
+- [x] Release workflow with checksums, signatures and a list of dependencies.
+- [x] User guide, including the known limits: compression, reflinks, files of other users.
 - [ ] A review of `reclaimfs-cleanup` by someone who did not write it.
 - [ ] A release candidate used on at least three machines that are not the author's.
 

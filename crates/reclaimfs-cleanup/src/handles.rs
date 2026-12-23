@@ -43,6 +43,9 @@ const STAY: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_SYMLINKS)
     .union(ResolveFlags::NO_XDEV);
 
+/// For the way up from a directory, which leaves it by design.
+const UP: ResolveFlags = ResolveFlags::NO_SYMLINKS.union(ResolveFlags::NO_XDEV);
+
 /// How much of a path the kernel is given at once. It refuses 4096 bytes and more, and folders can lie
 /// deeper than that.
 const PATH_PIECE: usize = 4000;
@@ -164,6 +167,25 @@ impl Identity {
         Self::read(open, Path::new(""), AtFlags::EMPTY_PATH)
     }
 
+    /// The directory that is so many levels above an open one now, wherever that has been moved to.
+    pub(crate) fn above(open: impl AsFd, levels: usize) -> io::Result<Self> {
+        const AT_ONCE: usize = PATH_PIECE / "../".len();
+        let up = |levels: usize| PathBuf::from("../".repeat(levels));
+        let mut reached: Option<OwnedFd> = None;
+        let mut left = levels;
+        while left > AT_ONCE {
+            let from = reached.as_ref().map_or(open.as_fd(), AsFd::as_fd);
+            reached = Some(open_to_read(from, &up(AT_ONCE), OFlags::DIRECTORY, UP)?);
+            left -= AT_ONCE;
+        }
+        let from = reached.as_ref().map_or(open.as_fd(), AsFd::as_fd);
+        if left == 0 {
+            Self::of_open(from)
+        } else {
+            Self::read(from, &up(left), AtFlags::SYMLINK_NOFOLLOW)
+        }
+    }
+
     fn read(directory: impl AsFd, name: &Path, flags: AtFlags) -> io::Result<Self> {
         let wanted = StatxFlags::BASIC_STATS | StatxFlags::MNT_ID;
         let found = rustix::fs::statx(directory, name, flags, wanted).map_err(explain)?;
@@ -191,6 +213,11 @@ impl Identity {
 
     pub(crate) fn is_directory(&self) -> bool {
         self.kind == FileType::Directory
+    }
+
+    /// Whether it is the same inode, seen through the same mount.
+    pub(crate) fn is_same_place(&self, other: &Self) -> bool {
+        (self.mount, self.device, self.inode) == (other.mount, other.device, other.inode)
     }
 
     /// Whether nothing about it has changed. The time of the last change is left out for a file with
@@ -225,8 +252,9 @@ pub(crate) fn open_parent<'a>(mounts: &Mounts, path: &'a Path) -> Checked<(Owned
 /// The filesystem of a path, by a name that is still the same after a restart.
 pub(crate) fn volume_key(path: &Path) -> Checked<String> {
     volumes::lasting_key(path).ok_or_else(|| {
-        "Its volume does not number files in a lasting way, so it could not be found again after a \
-         crash."
+        "Its drive does not keep the same number for a file, so it could not be found again with \
+         certainty later. USB sticks and cards with FAT or exFAT are like this, and so are network \
+         folders."
             .to_owned()
     })
 }

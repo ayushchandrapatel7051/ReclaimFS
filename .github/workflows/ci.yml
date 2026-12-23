@@ -27,11 +27,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The mount tests need bwrap, which can mount without root.
-      - name: Install bubblewrap
+      # The mount tests need bwrap, which can mount without root. One test asks the desktop's own tool
+      # what is in the trash.
+      - name: Install bubblewrap and gvfs
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo apt-get install -y --no-install-recommends bubblewrap dbus-daemon gvfs libglib2.0-bin
       - name: Install Rust from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -112,6 +113,14 @@ jobs:
         run: >
           scripts/with-mount-rights.sh
           cargo test -p reclaimfs-cleanup --test late_mounts -- --ignored
+
+  # The same build and the same tests as for a release: installed on clean systems, without a network.
+  # They take long, so a pull request goes without them. The workflow "Release", started by hand on its
+  # branch, runs them too.
+  packages:
+    name: Packages
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/packages.yml
 
   dependencies:
     name: Dependency policy

@@ -25,7 +25,10 @@ pub(super) const SAMPLES: &[Sample] = &[
                 r#"{"scripts": {"build": "next build"}, "dependencies": {"next": "16.0.0"}}"#,
             ),
             ("web-app/package-lock.json", r#"{"lockfileVersion": 3}"#),
-            ("web-app/node_modules/.package-lock.json", "{}"),
+            (
+                "web-app/node_modules/.package-lock.json",
+                r#"{"packages": {"node_modules/next": {}}}"#,
+            ),
             (
                 "web-app/node_modules/next/package.json",
                 r#"{"name": "next", "version": "16.0.0"}"#,
@@ -81,6 +84,10 @@ pub(super) const SAMPLES: &[Sample] = &[
             ("ml-lab/.venv/pyvenv.cfg", "home = /usr/bin\n"),
             ("ml-lab/.venv/bin/activate", "# generated\n"),
             ("ml-lab/.venv/lib/python3.12/site-packages/six.py", "0\n"),
+            (
+                "ml-lab/.venv/lib/python3.12/site-packages/six-1.17.0.dist-info/RECORD",
+                "six.py,,\n",
+            ),
         ],
     },
     Sample {

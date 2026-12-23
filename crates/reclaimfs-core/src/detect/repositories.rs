@@ -13,6 +13,8 @@ use super::survey::Survey;
 use crate::scan::{CancelToken, Scan};
 use crate::tree::{NodeId, NodeRef};
 
+mod inside;
+
 /// Files with which Cargo and uv mark the clones in their caches as complete. They are no work of the
 /// user.
 const MARKS: [&str; 2] = [".cargo-ok", ".ok"];
@@ -39,6 +41,11 @@ pub(super) struct Repositories {
     positions: HashMap<NodeId, usize>,
     /// The one that the scanned directory lies in.
     around_root: Option<usize>,
+    /// What speaks against removing an item because of a history in it. Known once the drafts are.
+    history: Vec<(NodeId, String)>,
+    /// What needs a look in an item, because nobody can ask.
+    doubts: Vec<(NodeId, String)>,
+    cancel: CancelToken,
 }
 
 impl Repositories {
@@ -61,7 +68,9 @@ impl Repositories {
             found.len() - 1
         });
         let paths: Vec<_> = found.iter().map(|(_, path)| path.clone()).collect();
-        Self::new(found, git::inspect(&paths, cancel), around_root, places)
+        let mut all = Self::new(found, git::inspect(&paths, cancel), around_root, places);
+        all.cancel = cancel.clone();
+        all
     }
 
     pub(super) fn new(
@@ -89,6 +98,7 @@ impl Repositories {
             list,
             positions,
             around_root,
+            ..Self::default()
         }
     }
 
@@ -135,6 +145,36 @@ impl Repositories {
             repository.state = state(&repository.path, &repository.status, &made_by_tools);
         }
         self.settle_submodules();
+        self.look_inside(scan, drafts);
+    }
+
+    /// Asks about the histories that would go with a draft. Those around the drafts stay.
+    fn look_inside(&mut self, scan: &Scan, drafts: &[Draft]) {
+        let mut held = Vec::new();
+        for draft in drafts {
+            let item = scan.tree.node(draft.id);
+            // A history that was recognised as such is never removed.
+            if item.name() == ".git" {
+                continue;
+            }
+            let item_path = item.path();
+            let walked = inside::walk(item);
+            let working_trees = self
+                .list
+                .iter()
+                // With changes or without an answer, it is protected already.
+                .filter(|it| it.node.is_some() && it.state == GitState::Clean)
+                .filter(|it| it.path.starts_with(&item_path))
+                .map(|it| it.path.clone());
+            held.extend(working_trees.chain(walked.bare).map(|root| inside::Held {
+                item: draft.id,
+                item_path: item_path.clone(),
+                root,
+            }));
+            self.doubts
+                .extend(walked.doubts.into_iter().map(|doubt| (draft.id, doubt)));
+        }
+        self.history = inside::objections(&held, &self.cancel);
     }
 
     /// A change in a submodule is a change in the repository around it.
@@ -196,12 +236,19 @@ impl Repositories {
             .and_then(|repository| objection(&repository.state, "The repository around it"))
     }
 
-    /// The repositories in the scan that nothing around them may be removed with, and why.
+    /// The repositories in the scan that nothing around them may be removed with, and why. An entry is
+    /// a repository or the item that holds it.
     pub(super) fn objections_inside(&self) -> impl Iterator<Item = (NodeId, String)> {
-        self.list.iter().filter_map(|repository| {
+        let changed = self.list.iter().filter_map(|repository| {
             let reason = objection(&repository.state, "A repository in it")?;
             Some((repository.node?, reason))
-        })
+        });
+        changed.chain(self.history.iter().cloned())
+    }
+
+    /// What needs a look before an item is removed, by item.
+    pub(super) fn doubts_inside(&self) -> &[(NodeId, String)] {
+        &self.doubts
     }
 }
 

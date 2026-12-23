@@ -8,6 +8,7 @@ const PLACES: Record<Whereabouts, string> = {
   purged: "Removed for good.",
   partlyPurged: "Removing it did not finish. What is left of it is still in the trash.",
   unreachable: "It was moved to the trash of its volume.",
+  elsewhere: "It is in the history of another computer or user.",
   notMoved: "Not moved to the trash.",
   lost: "Lost track of it. After an interruption it was not in the trash and not at its old place.",
 };

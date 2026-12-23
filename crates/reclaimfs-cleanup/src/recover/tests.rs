@@ -292,6 +292,8 @@ fn crash_and_recover(action: Action, step: Step) {
     let new = rows(&world).split_off(earlier);
     let (first, second) = (&new[0], &new[1]);
     let expected = match (action, step) {
+        // Nothing was removed yet.
+        (Action::Purge, Step::Journaled) => ItemState::Skipped,
         (_, Step::Journaled) | (Action::Trash, Step::InfoWritten) => ItemState::Failed,
         // Whether the whole of it was gone by then depends on the order in which it is removed.
         (Action::Purge, _) if first.trash_path.as_ref().unwrap().exists() => ItemState::Failed,
@@ -304,8 +306,7 @@ fn crash_and_recover(action: Action, step: Step) {
         "{context}"
     );
     assert_eq!(second.state, ItemState::Skipped, "{context}");
-    let is_partly_removed =
-        action == Action::Purge && expected == ItemState::Failed && step != Step::Journaled;
+    let is_partly_removed = action == Action::Purge && expected == ItemState::Failed;
     if !is_partly_removed {
         assert_true_to_disk(&world, &before, &context);
     }
@@ -556,7 +557,7 @@ fn a_journal_that_cannot_be_written_stops_the_run_before_anything_is_touched() {
 }
 
 #[test]
-fn what_the_journal_says_decides_between_skipped_and_failed() {
+fn what_was_not_started_counts_as_skipped() {
     use ItemState::{Done, Failed, Skipped};
     let world = World::new();
     let started = started_row(&world, Action::Trash, "node_modules", |_| {});
@@ -569,7 +570,7 @@ fn what_the_journal_says_decides_between_skipped_and_failed() {
     for (id, outcome, expected) in [
         (approved, Failed, Skipped),
         (approved, Skipped, Skipped),
-        (started, Skipped, Failed),
+        (started, Skipped, Skipped),
         (started, Failed, Failed),
         (started, Done, Done),
     ] {
@@ -620,4 +621,175 @@ fn a_second_process_cannot_take_the_lock_until_the_first_one_is_gone() {
     child.kill().unwrap();
     child.wait().unwrap();
     take_soon(world.database()).unwrap();
+}
+
+// ---- What a review of the crate found ----
+
+#[test]
+fn what_changed_between_a_crash_and_the_recovery_is_not_removed() {
+    let world = World::new();
+    world.run(world.preview(&ITEMS));
+    let mut child = helper(
+        "ends_at_a_step",
+        &world,
+        &[(ACTION, "Purge".to_owned()), (STEP, "Moved".to_owned())],
+    );
+    child.wait().unwrap();
+    let open: Vec<_> = rows(&world)
+        .into_iter()
+        .filter(|row| row.state == ItemState::Started)
+        .collect();
+    let [open] = &open[..] else {
+        panic!("{open:?}");
+    };
+    let letter = open.trash_path.clone().unwrap().join("letter.txt");
+    fs::write(&letter, "mine").unwrap();
+
+    assert!(world.cleaner.recover().unwrap() > 0);
+    let preview = world
+        .cleaner
+        .preview_purge(&[open.entry.origin.unwrap()])
+        .unwrap()
+        .describe();
+    assert_eq!(preview.items, [], "{preview:?}");
+    let reason = &preview.left_out[0].reasons[0];
+    assert!(reason.contains("letter.txt"), "{reason}");
+    fs::remove_file(letter).unwrap();
+    let preview = world
+        .cleaner
+        .preview_purge(&[open.entry.origin.unwrap()])
+        .unwrap();
+    assert_eq!(world.run(preview).items[0].state, ItemState::Done);
+}
+
+#[test]
+fn a_file_that_is_still_at_its_place_is_not_said_to_be_in_the_trash() {
+    let world = World::new();
+    world.write("data/one.bin", b"same");
+    fs::hard_link(world.path("data/one.bin"), world.path("data/two.bin")).unwrap();
+    // The first name went to the trash. The second one was next, under the same name there.
+    make_trash(&world);
+    fs::rename(
+        world.path("data/one.bin"),
+        trash(&world).join("files/x.bin"),
+    )
+    .unwrap();
+    let mounts = crate::handles::Mounts::read().unwrap();
+    let path = world.path("data/two.bin");
+    let held = crate::checks::hold(&mounts, &path, &CancelToken::default()).unwrap();
+    let entry = NewItem {
+        origin: None,
+        what: "Duplicate file".to_owned(),
+        volume_key: volumes::lasting_key(&path).unwrap(),
+        path: path.clone(),
+        stays: Some(world.path("data/stays.bin")),
+        inode: held.identity.inode,
+        fingerprint: held.fingerprint.lasting,
+        allocated_bytes: 0,
+    };
+    let mut journal = world.journal();
+    let (_, ids) = journal
+        .begin_run(Action::Trash, [0; 32], None, &[entry], 0)
+        .unwrap();
+    let in_trash = trash(&world).join("files/x.bin");
+    journal
+        .set_item_state(ids[0], ItemState::Started, Some(&in_trash), None, 0)
+        .unwrap();
+    drop(journal);
+
+    assert_eq!(world.cleaner.recover().unwrap(), 1);
+    assert!(path.exists());
+    assert_ne!(row(&world, ids[0]).state, ItemState::Done);
+}
+
+/// Ends the process after the first file of a removal, and returns the open row.
+fn stopped_purge(world: &World) -> Item {
+    world.run(world.preview(&ITEMS));
+    let mut child = helper(
+        "ends_at_a_step",
+        world,
+        &[(ACTION, "Purge".to_owned()), (STEP, "Moved".to_owned())],
+    );
+    child.wait().unwrap();
+    let mut open = rows(world);
+    open.retain(|row| row.state == ItemState::Started);
+    assert_eq!(open.len(), 1, "{open:?}");
+    open.remove(0)
+}
+
+#[test]
+fn what_was_put_back_by_hand_after_a_crash_is_not_said_to_be_removed() {
+    let world = World::new();
+    let open = stopped_purge(&world);
+    // The user takes back what is left, with the file manager.
+    fs::rename(open.trash_path.unwrap(), &open.entry.path).unwrap();
+    assert!(world.cleaner.recover().unwrap() > 0);
+    assert_ne!(row(&world, open.id).state, ItemState::Done);
+}
+
+#[test]
+fn the_note_about_the_contents_goes_with_the_item() {
+    let world = World::new();
+    let open = stopped_purge(&world);
+    let origin = open.entry.origin.unwrap();
+    assert!(world.journal().contents(origin).unwrap().is_some());
+    fs::remove_dir_all(open.trash_path.unwrap()).unwrap();
+    assert!(world.cleaner.recover().unwrap() > 0);
+    assert_eq!(row(&world, open.id).state, ItemState::Done);
+    assert_eq!(world.journal().contents(origin).unwrap(), None);
+}
+
+#[test]
+fn a_place_that_cannot_be_looked_at_keeps_a_removal_open() {
+    let world = World::new();
+    let open = stopped_purge(&world);
+    fs::remove_dir_all(open.trash_path.unwrap()).unwrap();
+    // The folder that it was in is a symlink now, so nobody can say whether the rest is there again.
+    let around = open.entry.path.parent().unwrap();
+    let moved = world.path("data/moved");
+    fs::rename(around, &moved).unwrap();
+    symlink(&moved, around).unwrap();
+    world.cleaner.recover().unwrap();
+    assert_eq!(row(&world, open.id).state, ItemState::Started);
+    fs::remove_file(around).unwrap();
+    fs::rename(&moved, around).unwrap();
+    assert_eq!(world.cleaner.recover().unwrap(), 1);
+    assert_eq!(row(&world, open.id).state, ItemState::Done);
+}
+
+#[test]
+fn a_new_folder_at_the_old_place_is_not_what_was_left() {
+    let world = World::new();
+    let open = stopped_purge(&world);
+    fs::remove_dir_all(open.trash_path.clone().unwrap()).unwrap();
+    // The packages are installed again. ext4 soon gives a free number to a new folder.
+    let path = &open.entry.path;
+    for number in 0..5_000 {
+        fs::create_dir(path).unwrap();
+        if fs::metadata(path).unwrap().ino() == open.entry.inode {
+            break;
+        }
+        fs::rename(path, world.path(&format!("data/{number}"))).unwrap();
+    }
+    if !path.exists() {
+        return;
+    }
+    fs::write(path.join("new.js"), "1").unwrap();
+    assert!(world.cleaner.recover().unwrap() > 0);
+    assert_eq!(row(&world, open.id).state, ItemState::Done);
+}
+
+#[test]
+fn a_crash_before_the_first_file_removed_nothing() {
+    let world = World::new();
+    world.run(world.preview(&ITEMS));
+    let mut child = helper(
+        "ends_at_a_step",
+        &world,
+        &[(ACTION, "Purge".to_owned()), (STEP, "Journaled".to_owned())],
+    );
+    child.wait().unwrap();
+    let history = world.cleaner.history().unwrap();
+    let found: Vec<_> = history.items.iter().map(|item| item.whereabouts).collect();
+    assert_eq!(found, [crate::Whereabouts::InTrash; 2]);
 }

@@ -10,7 +10,7 @@ mod common;
 #[path = "detectors/samples.rs"]
 mod samples;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
@@ -143,6 +143,26 @@ fn every_detector_finds_its_sample_and_nothing_else() {
 }
 
 #[test]
+fn what_a_person_put_next_to_the_work_of_a_tool_rules_out_low() {
+    let mut missed = BTreeSet::new();
+    for added in ["results.csv", "thesis/chapter-1.txt"] {
+        let tree = samples();
+        for sample in SAMPLES {
+            tree.text(&format!("{}/{added}", sample.path), "a week of work");
+        }
+        let found = found(&tree, &analysis(&scan(&tree)));
+        // Not to recognise it any more is fine as well.
+        let low = SAMPLES.iter().filter(|sample| {
+            found
+                .get(sample.path)
+                .is_some_and(|(_, risk)| *risk == Risk::Low)
+        });
+        missed.extend(low.map(|sample| sample.detector));
+    }
+    assert_eq!(missed, BTreeSet::new());
+}
+
+#[test]
 fn directories_that_only_look_like_the_work_of_a_tool_are_left_alone() {
     let tree = Tree::new("decoys");
     for (path, text) in [
@@ -191,7 +211,10 @@ fn directories_that_only_look_like_the_work_of_a_tool_are_left_alone() {
         // The mark of a cache with other contents.
         ("sketches/CACHEDIR.TAG", "just a note\n"),
         // In an installed package, and in the extension of an editor.
-        ("installed/node_modules/.package-lock.json", "{}"),
+        (
+            "installed/node_modules/.package-lock.json",
+            r#"{"packages": {"node_modules/native": {}}}"#,
+        ),
         ("installed/package.json", "{}"),
         ("installed/package-lock.json", "{}"),
         ("installed/node_modules/native/Cargo.toml", "[package]\n"),
@@ -369,7 +392,10 @@ fn linked_projects() -> Tree {
         tree.file(format!("{packages}/copied.js"), 100_000);
     }
     // The store no longer has this one, so the last project that uses it holds the only link.
-    tree.hard_link("store/files/00/only-one", "blog/node_modules/only-one.js");
+    tree.hard_link(
+        "store/files/00/only-one",
+        "blog/node_modules/.pnpm/only-one.js",
+    );
     tree.text("cli-tool/Cargo.toml", "[package]\n");
     tree.text("cli-tool/Cargo.lock", "version = 4\n");
     tree.text("cli-tool/target/.rustc_info.json", "{}");

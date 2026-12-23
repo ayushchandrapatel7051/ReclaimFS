@@ -450,7 +450,7 @@ fn is_copy(name: &str) -> bool {
 }
 
 /// The version after all migrations.
-const VERSION: i64 = 3;
+const VERSION: i64 = 5;
 
 /// One more migration than there are, which needs the table of the first one.
 const NEXT: &str = "ALTER TABLE file_hash ADD COLUMN more INTEGER;";
@@ -489,7 +489,7 @@ fn a_database_is_copied_before_it_is_changed() {
         VERSION + 1
     );
 
-    let copy = directory.0.join("data/reclaimfs.db.v3-1.bak");
+    let copy = directory.0.join("data/reclaimfs.db.v5-1.bak");
     assert_eq!(mode(&copy), 0o600);
     let copy = raw(&copy);
     assert_eq!(number(&copy, "PRAGMA user_version"), VERSION);

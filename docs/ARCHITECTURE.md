@@ -142,7 +142,7 @@ pub enum Reclaimable {
 1. **Survey.** One pass over the tree finds the directories with a clue in their name or contents, the repositories, the manifests, the trash directories, and everything that was not measured. System directories such as `/usr` and the contents of `.git` are left out.
 2. **Git** says for every repository what changed and which files it tracks.
 3. **Detectors** look at the candidates, outer directories first. What lies in something that was recognised belongs to it. A directory in which Git tracks a file never gets to a detector, and neither does anything inside `node_modules` or `site-packages`. Packages and build output below a hidden folder usually belong to a program, such as the extension of an editor, so they count only inside a repository. A detector that goes by a mark which anyone can set comes last.
-4. **Surroundings.** For every finding: who owns it, uncommitted changes around or in it, programs that use it, mounts and excluded folders in it, databases, keys and `.env` files in it, and whether the user chose to keep it.
+4. **Surroundings.** For every finding: who owns it, uncommitted changes around it, programs that use it, mounts and excluded folders in it, repositories in it with changes, commits or stashes that are nowhere else, files that its tool did not write, databases, keys, models and documents in it, and whether the user chose to keep it.
 5. **Projects, categories and versions** are put together from the findings.
 
 - **`DirView`** is the only way for a detector to read a file. It does not follow symlinks, does not change access times, does not block on a FIFO and reads at most 4 MiB.
@@ -197,6 +197,8 @@ The stages are in [SPEC.md](SPEC.md#6-duplicate-detection).
 
 `rusqlite` with the `bundled` feature, so every build uses the same SQLite version. The file is `$XDG_DATA_HOME/reclaimfs/reclaimfs.db`. The directory has mode `0700` and the file `0600`, because it contains the names of the user's folders and large files. The hash cache has no names. The command line and the desktop app share it, which is why it does not live in Tauri's per-application directory. Settings and exclusions are in `$XDG_CONFIG_HOME/reclaimfs/config.toml`, where they can be read and edited without the app. One function in core saves that file, and one opens the database ([decision 1](DECISIONS.md#1-one-crate-may-touch-the-users-files)).
 
+**Portable mode.** If a folder `reclaimfs-data` lies next to the program, or next to the `AppImage` file, everything of our own lies in it: `config.toml`, `reclaimfs.db` with the lock of the cleanup, and `web` for the data of the web view. The trash stays where the desktop has it, and `HOME` and the XDG folders keep their meaning. The folder has to be a real folder of the user that nobody else can write to, and the same for the folder around it. Otherwise nothing that would go into it is read or written, and both the window and the command line say why. `APPIMAGE` is inherited by other programs, so it counts only if the running program lies in `APPDIR`. FAT and exFAT have no owners of their own, so the options of the mount decide who owns the folder and who can write to it. On a network filesystem the cleanup is refused, as for the usual database. If the folder cannot take the data of the web view, the web view keeps it in memory.
+
 Analysis works without the database. If it cannot be opened, a search reads everything again and says why.
 
 ```sql
@@ -227,7 +229,7 @@ CREATE TABLE file_hash (
 ) STRICT, WITHOUT ROWID;
 ```
 
-`volume_key` names a filesystem in a way that survives a restart, which device numbers do not. It is the UUID that udev lists for its block device, or else the id that `statvfs` returns, which on Btrfs differs for each subvolume. Files on a filesystem that has neither are not cached, and neither are files in memory, on the network or behind FUSE, whose inode numbers do not last. Rows that no search has needed for 90 days are removed.
+`volume_key` names a filesystem in a way that survives a restart, which device numbers do not. It is the UUID that udev lists for its block device, or else the id that `statvfs` returns, which on Btrfs differs for each subvolume. Files on a filesystem that has neither are not cached. Neither are files on one that is not known to keep its inode numbers on the disk: FAT and exFAT make them up while they are mounted, and in memory, on the network and behind most of FUSE nothing is known about them. Rows that no search has needed for 90 days are removed.
 
 **Migration 2: snapshots**
 
@@ -330,7 +332,18 @@ CREATE INDEX cleanup_item_origin ON cleanup_item (origin_id) WHERE origin_id IS 
 CREATE INDEX cleanup_item_open   ON cleanup_item (id)        WHERE state IN ('approved', 'started');
 ```
 
+**Migration 4** adds the column `computer` to `cleanup_run`, see below. **Migration 5** adds the note that a purge makes of what is in an item, which is removed once the item is gone ([SAFETY.md](SAFETY.md#purging-and-restoring)):
+
+```sql
+CREATE TABLE cleanup_contents (
+    item_id INTEGER PRIMARY KEY REFERENCES cleanup_item (id),  -- the row that moved it to the trash
+    entries BLOB    NOT NULL                                   -- a hash of 8 bytes for each entry
+) STRICT;
+```
+
 **Migrations** are SQL files embedded in the binary. Each runs in one transaction that also raises `PRAGMA user_version`. A database with a newer version than the program knows is not opened. From version 2 on, the file is copied with `VACUUM INTO` before migrating, because earlier scans cannot be repeated and restoring items depends on the journal. Version 1 holds only hashes, which can be read again.
+
+**Which computer.** Each cleanup run notes a hash of `/etc/machine-id` and the user. A database in a portable folder goes from computer to computer, and computers that were set up from one image have the same paths and volumes. Items that another computer or user cleaned up are shown as such. Recovery leaves their rows as they are, and they cannot be restored or removed there.
 
 **Durability.** A snapshot is written in one transaction after its scan has completed, so there are no half-written or cancelled snapshots. A test kills the process at 100 random moments while it writes. The connection that writes the journal uses `synchronous = FULL`. With WAL and `NORMAL`, a committed row can be lost in a power failure.
 
@@ -365,7 +378,7 @@ The rules are in [SAFETY.md](SAFETY.md). This is how the code is divided so that
 
 - **`act.rs` holds every call that changes something**, about ten short functions. They work on a name in a directory that is already open, never on a path. The lint is switched off there and nowhere else in the crate. `scripts/check-exemptions.sh` compares all exemptions in the repository with a list, and CI runs it.
 - **Two fingerprints.** Both cover everything inside an item. The exact one contains ctime and holds from the preview to the move. The lasting one leaves ctime out, is stored in the journal, and is used for what is in the trash.
-- **States of a journal row.** `approved` becomes `skipped` or `started`, and `started` becomes `done`, `failed` or `lost`. The store refuses everything else.
+- **States of a journal row.** `approved` becomes `skipped` or `started`, and `started` becomes `done`, `failed`, `lost`, or `skipped` if nothing was touched after all. The store refuses everything else.
 - **Fault injection.** A test ends the process after every single step of a move, a purge and a restore, starts again, and compares the journal with the disk.
 
 ## IPC
@@ -405,7 +418,7 @@ These are goals, not measurements. The results are in [BENCHMARKS.md](BENCHMARKS
 | Target | Goal | How it is measured |
 |---|---|---|
 | Application start | under 2 s | Process start to the first volume list on screen, median of 10, cold and warm reported separately |
-| Idle memory | under 100 MB of its own | Sum of `Pss_Anon` in `/proc/<pid>/smaps_rollup` over the app and its WebKit processes, 60 s after start, no scan loaded. [Why not all memory](BENCHMARKS.md#idle-memory) |
+| Idle memory | at most 50 MB more than an empty window | Sum of `Pss_Anon` in `/proc/<pid>/smaps_rollup` over the app and its WebKit processes, 60 s after start, no scan loaded, minus the same for an empty WebKitGTK window on the same screen. [Why not a fixed amount](BENCHMARKS.md#idle-memory) |
 | Scan tree | under 100 bytes per entry | Heap growth over a generated tree of one million entries |
 | First scan feedback | under 500 ms | `start_scan` call to first progress shown |
 | Scan of 1 million files on NVMe | under 30 s | Generated tree, median of 5. Page cache, dentries and inodes are dropped before each run with `echo 3 > /proc/sys/vm/drop_caches` as root. The warm figure is reported next to it |
@@ -430,9 +443,12 @@ These are goals, not measurements. The results are in [BENCHMARKS.md](BENCHMARKS
 | Fault injection | The test starts itself again and ends the process at a chosen step | What the journal says after a crash | now |
 | Components | Vitest with mocked IPC | UI logic | now |
 | UI flows | Playwright in a browser with mocked IPC | Navigation, keyboard, accessibility | now |
-| Packaged app | WebdriverIO with `@wdio/tauri-service` | The real app end to end | Phase 7 |
+| Packaged app | The runner of Playwright, talking to WebKitWebDriver | The real app end to end, on trees that the test makes | now |
+| Clean systems | `scripts/test-packages.sh`, in containers of Ubuntu, Debian and Fedora | The finished packages: installing, the packaged-app tests without a network, removing | now |
 
-Playwright cannot attach to the WebKitGTK view that Tauri uses on Linux, so it tests the UI in a browser and WebdriverIO tests the packaged app.
+Playwright cannot drive the WebKitGTK view that Tauri uses on Linux, so it tests the UI in a browser. The packaged app is driven through WebKitWebDriver, with `npm run test:app` in `apps/desktop`. `apps/desktop/e2e-app/run.ts` says how to start it and what it needs.
+
+Each of these tests starts the program on a screen and a D-Bus of its own, with its own home, settings, database and trash. Their work folders must be on a disk, because the program moves nothing on tmpfs or overlayfs. `--no-network` runs them without a network. Two limits: the folder dialog of GTK cannot be driven, so a scan starts from the folders scanned before, and errors of the page are seen only after its first page is there.
 
 Some distributions, Ubuntu 26.04 among them, install the Rust reimplementation of `du` under that name and GNU's as `gnudu`. The tests look for `gnudu` first and print the version they used.
 

@@ -1,0 +1,84 @@
+name: Release candidate
+description: Tell how a release candidate worked on your computer, also if everything was fine.
+title: "Candidate: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for trying a candidate. A report that says "all fine" helps too.
+
+        **Issues are public.** Do not paste names of your files, folders, projects or yourself. Replace them with names like `/data` and `web-app`, also in screenshots and command output.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: 0.1.0-rc.1
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distribution and desktop
+      placeholder: Fedora 44, KDE Plasma on Wayland
+    validations:
+      required: true
+  - type: dropdown
+    id: package
+    attributes:
+      label: Which package
+      options:
+        - .deb
+        - .rpm
+        - AppImage
+        - AppImage in portable mode
+        - Only the command (.tar.gz)
+    validations:
+      required: true
+  - type: input
+    id: filesystem
+    attributes:
+      label: Filesystem
+      description: The type that the overview or `reclaimfs volumes` shows, and whether it compresses.
+      placeholder: btrfs with compression
+    validations:
+      required: true
+  - type: checkboxes
+    id: tried
+    attributes:
+      label: What did you try?
+      options:
+        - label: Installing
+        - label: Scanning a folder
+        - label: The list and the map
+        - label: The projects
+        - label: Looking for duplicates
+        - label: Moving something to the trash
+        - label: Putting it back
+        - label: Removing something for good
+        - label: Scanning again and looking at what changed
+        - label: The command line
+        - label: Uninstalling
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What went wrong?
+      description: What you did, what you expected and what happened. Copy error messages word by word, without private names. Write "nothing" if nothing did.
+    validations:
+      required: true
+  - type: textarea
+    id: plausible
+    attributes:
+      label: Was every number and every suggestion plausible?
+      description: Say which size or amount looked wrong, and what you compared it with. Say if something was suggested that you would not remove.
+    validations:
+      required: true
+  - type: checkboxes
+    id: loss
+    attributes:
+      label: Data loss
+      options:
+        - label: Something was lost, moved or changed that I had not agreed to
+  - type: markdown
+    attributes:
+      value: |
+        If you ticked that box, do not empty your trash, and say so in the first line of "What went wrong?". For a security problem, use the private report form in SECURITY.md instead.

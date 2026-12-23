@@ -1,6 +1,6 @@
 //! Removes items from the trash for good. Only those that `ReclaimFS` moved there (S7).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use reclaimfs_core::detect::Reclaimable;
+use reclaimfs_core::detect::{Reclaimable, programs_using};
 use reclaimfs_core::plan::LeftOut;
 use reclaimfs_core::scan::can_share_blocks;
 use reclaimfs_core::store::journal::{Action, ItemId};
@@ -17,10 +17,10 @@ use rustix::fs::{FileType, OFlags};
 
 use crate::checks::Held;
 use crate::fingerprint::names_in;
-use crate::handles::{Identity, Mounts, open_in, open_parent};
+use crate::handles::{Identity, Mounts, open_directory, open_in, open_parent};
 use crate::history::{Left, left};
 use crate::preview::{Prepared, Preview, Way};
-use crate::run::{Miss, Step, Tools, check, failed, journal_start};
+use crate::run::{Miss, Step, Tools, check, failed, journal_failed, journal_start};
 use crate::{Checked, Cleaner, CleanupError, act, compare, restore};
 
 /// How many directories are open at most while a tree is walked. A tree can be deeper than the number
@@ -120,8 +120,16 @@ fn compare_with_stays(tools: &Tools<'_>, held: &Held, item: &Prepared) -> Checke
 /// Removes one item with everything in it. Cancelling does not stop this: an item is finished (S12).
 pub(crate) fn carry_out(tools: &mut Tools<'_>, id: ItemId, item: &Prepared) -> Result<(), Miss> {
     still_in_trash(tools, item)?;
+    let origin = item
+        .entry
+        .origin
+        .ok_or_else(|| "It is not in the journal.".to_owned())?;
+    // Before the comparison with the preview: what comes after this is not known and stays, and what
+    // came before it does not pass the comparison.
+    let known = Known::of(&tools.mounts, &item.source)?;
     let held = check(tools, item)?;
     let (_, name) = crate::split(&item.source)?;
+    not_in_use(&item.source)?;
     compare_with_stays(tools, &held, item)?;
     // What can be seen to fail is refused before the first removal.
     if measure(&tools.mounts, &item.source)?.has_foreign_folder {
@@ -130,22 +138,39 @@ pub(crate) fn carry_out(tools: &mut Tools<'_>, id: ItemId, item: &Prepared) -> R
                 .to_owned(),
         ));
     }
+    tools
+        .journal
+        .remember_contents(origin, &known.write())
+        .map_err(|error| Miss::Stop(journal_failed(&error)))?;
     journal_start(tools, id, &item.source)?;
 
     let mut removed = 0_u64;
+    let mut is_touched = false;
     let at = tools.at;
+    let files = Identity::of_open(&held.parent).map_err(|error| failed(Action::Purge, &error))?;
+    let (path_of_files, _) = crate::split(&item.source)?;
     let outcome = walk(&held.parent, name, &held.identity, |found| {
+        // Somebody can take something out of the trash meanwhile, or move the trash as a whole. An open
+        // folder goes with it.
+        found.place().is_still_in(&held.identity, &files)?;
+        is_still_at(&tools.mounts, path_of_files, &files)?;
         match found {
-            Found::Entered(directory, identity) => {
+            Found::Entered(place, name, identity) => {
+                known.check(name, identity)?;
                 // Only inside the trash, and `measure` has seen that they are all the user's.
                 if identity.mode & 0o700 != 0o700 {
-                    act::make_writable(directory)?;
+                    act::make_writable(place.directory)?;
+                    is_touched = true;
                 }
                 return Ok(());
             }
-            Found::File(directory, name, _) => act::remove_file(directory, name)?,
-            Found::Left(directory, name) => act::remove_directory(directory, name)?,
+            Found::File(place, name, identity) => {
+                known.check(name, identity)?;
+                act::remove_file(place.directory, name)?;
+            }
+            Found::Left(place, name) => act::remove_directory(place.directory, name)?,
         }
+        is_touched = true;
         removed += 1;
         if removed == 1 {
             at(Step::Moved);
@@ -153,9 +178,10 @@ pub(crate) fn carry_out(tools: &mut Tools<'_>, id: ItemId, item: &Prepared) -> R
         Ok(())
     });
     if let Err(error) = outcome {
-        return Err(match removed {
-            0 => failed(Action::Purge, &error),
-            _ => Miss::Failed(partly(tools, item, &error)),
+        return Err(match failed(Action::Purge, &error) {
+            Miss::Failed(reason) if !is_touched => Miss::Skipped(reason),
+            _ if removed > 0 => Miss::Failed(partly(tools, item, &known, &error)),
+            miss => miss,
         });
     }
     act::sync(&held.parent).map_err(|error| {
@@ -164,8 +190,33 @@ pub(crate) fn carry_out(tools: &mut Tools<'_>, id: ItemId, item: &Prepared) -> R
         ))
     })?;
     restore::remove_info(tools, item, name);
+    let _ = tools.journal.forget_contents(origin);
     (tools.at)(Step::Synced);
     Ok(())
+}
+
+/// Fails if the folder that was at a path when the removal began is not there any more.
+fn is_still_at(mounts: &Mounts, path: &Path, expected: &Identity) -> io::Result<()> {
+    let is_there = open_directory(mounts, path)
+        .and_then(Identity::of_open)
+        .is_ok_and(|now| now.is_same_place(expected));
+    if is_there {
+        Ok(())
+    } else {
+        Err(io::Error::other("the trash was moved away meanwhile"))
+    }
+}
+
+/// Somebody can have opened it in the trash, or a program has been using it since before the move.
+fn not_in_use(source: &Path) -> Checked<()> {
+    match programs_using(source) {
+        None => Err("It cannot be checked whether a program uses it.".to_owned()),
+        Some(programs) if programs.is_empty() => Ok(()),
+        Some(programs) => Err(format!(
+            "A running program uses it: {}. Close it first.",
+            programs.join(", ")
+        )),
+    }
 }
 
 /// S7 again: since the preview, another run may have put it back or removed it.
@@ -177,7 +228,7 @@ fn still_in_trash(tools: &Tools<'_>, item: &Prepared) -> Checked<()> {
         .journal_items_from(origin)
         .map_err(|_| unknown)?;
     match left(&later) {
-        Left::Whole | Left::Partly { .. } => Ok(()),
+        Left::Whole | Left::Partly => Ok(()),
         Left::UnderWay | Left::Restored | Left::Purged => {
             Err("It is not in the trash any more, or another removal of it is open.".to_owned())
         }
@@ -185,12 +236,23 @@ fn still_in_trash(tools: &Tools<'_>, item: &Prepared) -> Checked<()> {
 }
 
 /// What to say after a removal that stopped halfway.
-fn partly(tools: &Tools<'_>, item: &Prepared, error: &io::Error) -> String {
+fn partly(tools: &Tools<'_>, item: &Prepared, known: &Known, error: &io::Error) -> String {
     let rest = match measure(&tools.mounts, &item.source) {
-        Ok(amount) => format!("{} files and folders are left in the trash", amount.entries),
-        Err(_) => "How much is left in the trash could not be found out".to_owned(),
+        Ok(amount) => {
+            let next = if check_known(&tools.mounts, &item.source, known).is_ok() {
+                "You can remove it again."
+            } else {
+                "Take out what is new or has changed, in the trash of your desktop. Then you can \
+                 remove the rest."
+            };
+            format!(
+                "{} files and folders are left in the trash. {next}",
+                amount.entries
+            )
+        }
+        Err(_) => "What is left of it in the trash could not be looked at.".to_owned(),
     };
-    format!("Only a part of it was removed: {error}. {rest}. You can remove it again.")
+    format!("Only a part of it was removed: {error}. {rest}")
 }
 
 /// What is there of an item.
@@ -202,9 +264,6 @@ pub(crate) struct Amount {
     linked: HashMap<((u32, u32), u64), Linked>,
     /// Files and folders, the item included.
     pub(crate) entries: u64,
-    /// The last change of anything that is not a directory and has a single name. Removing changes
-    /// that time of directories and of files with several names.
-    newest_change_ns: i128,
     /// Whether a directory in it belongs to somebody else.
     has_foreign_folder: bool,
 }
@@ -230,8 +289,6 @@ impl Amount {
             });
             file.found += 1;
             return;
-        } else {
-            self.newest_change_ns = self.newest_change_ns.max(identity.changed_ns);
         }
         self.single_bytes = self.single_bytes.saturating_add(identity.allocated_bytes);
     }
@@ -259,39 +316,203 @@ impl Amount {
         gone.map(|file| file.bytes)
             .fold(self.single_bytes, u64::saturating_add)
     }
+}
 
-    /// Whether something in it was changed after this time in Unix seconds.
-    pub(crate) fn changed_after(&self, seconds: i64) -> bool {
-        self.newest_change_ns >= (i128::from(seconds) + 1) * 1_000_000_000
+/// Everything that was in an item when its removal began. Only that may be removed, however long it
+/// takes and however often it is tried. The names do not matter: moving a file sets the time of its last
+/// change, so one that was moved within the item is not known any more either.
+#[derive(Debug)]
+pub(crate) struct Known(HashSet<u64>);
+
+impl Known {
+    fn of(mounts: &Mounts, path: &Path) -> Checked<Self> {
+        let mut known = HashSet::new();
+        look(mounts, path, |found| {
+            if let Found::Entered(_, _, identity) | Found::File(_, _, identity) = found {
+                known.insert(if identity.names > 1 {
+                    Self::without_change(identity)
+                } else {
+                    Self::with_change(identity)
+                });
+            }
+            Ok(())
+        })?;
+        Ok(Self(known))
     }
+
+    /// Fails if this was not there, or is not as it was.
+    fn check(&self, name: &OsStr, identity: &Identity) -> io::Result<()> {
+        // A file that had several names may have one left, so both are asked for.
+        if self.0.contains(&Self::with_change(identity))
+            || self.0.contains(&Self::without_change(identity))
+        {
+            return Ok(());
+        }
+        Err(io::Error::other(format!(
+            "{} is new in it or has changed",
+            name.display()
+        )))
+    }
+
+    /// Removing one name of a file changes the time of the last change for its other names. The removal
+    /// also changes the times and the length of the directories that it works in, but what is in them is
+    /// asked about one by one.
+    fn without_change(identity: &Identity) -> u64 {
+        if identity.is_directory() {
+            Self::hash(identity, 0, 0, 0)
+        } else {
+            Self::hash(identity, identity.length, identity.modified_ns, 0)
+        }
+    }
+
+    fn with_change(identity: &Identity) -> u64 {
+        if identity.is_directory() {
+            Self::without_change(identity)
+        } else {
+            Self::hash(
+                identity,
+                identity.length,
+                identity.modified_ns,
+                identity.changed_ns,
+            )
+        }
+    }
+
+    /// It has to give the same number in later versions, because the journal holds it.
+    fn hash(identity: &Identity, length: u64, modified_ns: i128, changed_ns: i128) -> u64 {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&identity.kind.as_raw_mode().to_le_bytes());
+        hasher.update(&identity.inode.to_le_bytes());
+        hasher.update(&length.to_le_bytes());
+        hasher.update(&modified_ns.to_le_bytes());
+        hasher.update(&changed_ns.to_le_bytes());
+        let mut start = [0; 8];
+        hasher.finalize_xof().fill(&mut start);
+        u64::from_le_bytes(start)
+    }
+
+    /// For the journal.
+    fn write(&self) -> Vec<u8> {
+        self.0.iter().flat_map(|hash| hash.to_le_bytes()).collect()
+    }
+
+    pub(crate) fn read(entries: &[u8]) -> Option<Self> {
+        let (hashes, rest) = entries.as_chunks::<8>();
+        let hashes = hashes.iter().map(|&hash| u64::from_le_bytes(hash));
+        rest.is_empty().then(|| Self(hashes.collect()))
+    }
+}
+
+/// Whether everything that a removal has left was there when it began.
+pub(crate) fn check_known(mounts: &Mounts, path: &Path, known: &Known) -> Checked<()> {
+    let mut stranger = None;
+    let looked = look(mounts, path, |found| {
+        if let Found::Entered(_, name, identity) | Found::File(_, name, identity) = found
+            && let Err(error) = known.check(name, identity)
+        {
+            stranger = Some(name.to_owned());
+            return Err(error);
+        }
+        Ok(())
+    });
+    match stranger {
+        Some(name) => Err(format!(
+            "A part of it was removed, and {} came into it or was changed after that. Take it out in \
+             the trash of your desktop if you need it.",
+            name.display()
+        )),
+        None => looked,
+    }
+}
+
+/// Whether what is at a path is certainly something else than what a removal has left: it holds files,
+/// and none of them was there when the removal began. A folder alone says nothing, because a new one can
+/// get the number of one that was removed.
+pub(crate) fn is_something_else(mounts: &Mounts, path: &Path, known: &Known) -> bool {
+    let (mut has_files, mut has_known) = (false, false);
+    let looked = look(mounts, path, |found| {
+        if let Found::File(_, name, identity) = found {
+            has_files = true;
+            has_known = known.check(name, identity).is_ok();
+        }
+        if has_known {
+            // One is enough, so the rest is not looked at.
+            return Err(io::Error::other("it is known"));
+        }
+        Ok(())
+    });
+    looked.is_ok() && has_files && !has_known
 }
 
 /// Counts what is at a path. Changes nothing.
 pub(crate) fn measure(mounts: &Mounts, path: &Path) -> Checked<Amount> {
-    let (parent, name) = open_parent(mounts, path)?;
     let mut amount = Amount::default();
-    let mut count = || -> io::Result<()> {
-        let identity = Identity::of(&parent, name)?;
-        walk(&parent, name, &identity, |found| {
-            match found {
-                Found::Entered(_, identity) | Found::File(_, _, identity) => amount.add(identity),
-                Found::Left(..) => {}
-            }
-            Ok(())
-        })
-    };
-    count().map_err(|error| format!("Not everything in it can be read: {error}."))?;
+    look(mounts, path, |found| {
+        if let Found::Entered(_, _, identity) | Found::File(_, _, identity) = found {
+            amount.add(identity);
+        }
+        Ok(())
+    })?;
     Ok(amount)
+}
+
+/// Goes through what is at a path. Changes nothing.
+fn look(
+    mounts: &Mounts,
+    path: &Path,
+    visit: impl FnMut(Found<'_>) -> io::Result<()>,
+) -> Checked<()> {
+    let (parent, name) = open_parent(mounts, path)?;
+    Identity::of(&parent, name)
+        .and_then(|identity| walk(&parent, name, &identity, visit))
+        .map_err(|error| format!("Not everything in it can be read: {error}."))
 }
 
 /// What [`walk`] comes across.
 enum Found<'a> {
-    /// A directory, before anything in it.
-    Entered(&'a OwnedFd, &'a Identity),
+    /// A directory that is open now, before anything in it, with its name.
+    Entered(Place<'a>, &'a OsStr, &'a Identity),
     /// Anything else, as a name in an open directory.
-    File(&'a OwnedFd, &'a OsStr, &'a Identity),
+    File(Place<'a>, &'a OsStr, &'a Identity),
     /// A directory again, after everything in it, as a name in the one around it.
-    Left(&'a OwnedFd, &'a OsStr),
+    Left(Place<'a>, &'a OsStr),
+}
+
+impl<'a> Found<'a> {
+    fn place(&self) -> Place<'a> {
+        match self {
+            Self::Entered(place, ..) | Self::File(place, ..) | Self::Left(place, _) => *place,
+        }
+    }
+}
+
+/// An open directory.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    directory: &'a OwnedFd,
+    /// How far it is below the one that the item is in. That one itself is at 0, and the item at 1.
+    depth: usize,
+}
+
+impl<'a> Place<'a> {
+    fn at(directory: &'a OwnedFd, depth: usize) -> Self {
+        Self { directory, depth }
+    }
+
+    /// Fails if it was moved out of the item, or the item out of the folder that it was in. An open
+    /// directory stays open wherever it goes, and what is removed through it goes there.
+    fn is_still_in(self, item: &Identity, around: &Identity) -> io::Result<()> {
+        let is_at = |above: usize, expected: &Identity| {
+            Ok::<_, io::Error>(Identity::above(self.directory, above)?.is_same_place(expected))
+        };
+        if self.depth == 0 || (is_at(self.depth - 1, item)? && is_at(self.depth, around)?) {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                "a folder in it was taken out while it was being removed",
+            ))
+        }
+    }
 }
 
 /// A directory on the way down, and what is still to do in it.
@@ -311,7 +532,7 @@ fn walk(
     mut visit: impl FnMut(Found<'_>) -> io::Result<()>,
 ) -> io::Result<()> {
     if !item.is_directory() {
-        return visit(Found::File(parent, name, item));
+        return visit(Found::File(Place::at(parent, 0), name, item));
     }
     let mut levels: Vec<Level> = Vec::new();
     // The handles of the deepest levels, the deepest one last.
@@ -321,7 +542,11 @@ fn walk(
         if let Some((name, identity)) = next.take() {
             let around = open.back().unwrap_or(parent);
             let directory = open_same(around, &name, &identity)?;
-            visit(Found::Entered(&directory, &identity))?;
+            visit(Found::Entered(
+                Place::at(&directory, levels.len() + 1),
+                &name,
+                &identity,
+            ))?;
             levels.push(Level {
                 name,
                 identity,
@@ -329,6 +554,7 @@ fn walk(
             });
             keep(&mut open, directory);
         }
+        let depth = levels.len();
         let Some(level) = levels.last_mut() else {
             return Ok(());
         };
@@ -347,14 +573,15 @@ fn walk(
             if identity.is_directory() {
                 next = Some((name, identity));
             } else {
-                visit(Found::File(directory, &name, &identity))?;
+                visit(Found::File(Place::at(directory, depth), &name, &identity))?;
             }
         } else if let Some(done) = levels.pop() {
             open.pop_back();
             if open.is_empty() {
                 reopen(parent, &levels, &mut open)?;
             }
-            visit(Found::Left(open.back().unwrap_or(parent), &done.name))?;
+            let around = open.back().unwrap_or(parent);
+            visit(Found::Left(Place::at(around, levels.len()), &done.name))?;
         }
     }
 }
@@ -380,8 +607,7 @@ fn reopen(parent: &OwnedFd, levels: &[Level], open: &mut VecDeque<OwnedFd>) -> i
 fn open_same(around: &OwnedFd, name: &OsStr, expected: &Identity) -> io::Result<OwnedFd> {
     let directory = open_in(around, name, OFlags::DIRECTORY)?;
     let found = Identity::of_open(&directory)?;
-    if (found.mount, found.device, found.inode) == (expected.mount, expected.device, expected.inode)
-    {
+    if found.is_same_place(expected) {
         Ok(directory)
     } else {
         Err(io::Error::other("it changed while it was being looked at"))

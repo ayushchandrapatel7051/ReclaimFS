@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -18,6 +18,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::scan::CancelToken;
+
+mod history;
+pub(super) use history::{OnlyHere, only_here};
 
 /// How long all questions about one repository may take.
 const LIMIT: Duration = Duration::from_secs(20);
@@ -303,7 +306,18 @@ impl<T> Answer<T> {
 /// Runs a program until it ends, the deadline passes or the analysis is cancelled. `read` gets its
 /// output while it runs.
 fn run<T: Send>(
+    command: Command,
+    deadline: Instant,
+    cancel: &CancelToken,
+    read: impl FnOnce(&mut dyn BufRead) -> io::Result<T> + Send,
+) -> Result<Answer<T>, String> {
+    run_with_input(command, Vec::new(), deadline, cancel, read)
+}
+
+/// The same with something for the program to read.
+fn run_with_input<T: Send>(
     mut command: Command,
+    input: Vec<u8>,
     deadline: Instant,
     cancel: &CancelToken,
     read: impl FnOnce(&mut dyn BufRead) -> io::Result<T> + Send,
@@ -319,7 +333,11 @@ fn run<T: Send>(
         return Err(reason.into());
     }
     command
-        .stdin(Stdio::null())
+        .stdin(if input.is_empty() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|error| match error.kind() {
@@ -327,7 +345,12 @@ fn run<T: Send>(
         _ => format!("Git could not be started: {error}"),
     })?;
     let (output, errors) = (child.stdout.take(), child.stderr.take());
+    let stdin = child.stdin.take();
     thread::scope(|scope| {
+        if let Some(mut stdin) = stdin {
+            // A program that ends early says why in its status.
+            scope.spawn(move || stdin.write_all(&input));
+        }
         // Both are drained at the same time, so that neither can fill up and block the program.
         let (done, is_done) = mpsc::channel::<()>();
         let output = scope.spawn(move || {

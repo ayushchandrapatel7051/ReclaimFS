@@ -98,7 +98,10 @@ fn write_table(out: &mut impl Write, history: &CleanupHistory) -> io::Result<()>
     for item in &history.items {
         if matches!(
             item.whereabouts,
-            Whereabouts::Lost | Whereabouts::PartlyPurged
+            Whereabouts::Lost
+                | Whereabouts::PartlyPurged
+                | Whereabouts::Elsewhere
+                | Whereabouts::InTrash
         ) && let Some(detail) = &item.detail
         {
             writeln!(out, "{}: {}", item.item.0, printable(detail.as_ref()))?;
@@ -123,6 +126,7 @@ fn whereabouts(whereabouts: Whereabouts) -> &'static str {
         Whereabouts::Purged => "removed",
         Whereabouts::PartlyPurged => "partly removed",
         Whereabouts::Unreachable => "not mounted",
+        Whereabouts::Elsewhere => "on another computer",
         Whereabouts::NotMoved => "not moved",
         Whereabouts::Lost => "lost",
     }

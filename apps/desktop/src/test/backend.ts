@@ -174,6 +174,7 @@ export function installBackend({
 
   const settings = (): SettingsReport => ({
     file: "/home/user/.config/reclaimfs/config.toml",
+    portableFolder: null,
     exclude: [...exclude],
     keep: [...keep],
     snapshots,

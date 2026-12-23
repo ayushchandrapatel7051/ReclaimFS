@@ -1,7 +1,8 @@
 //! The settings, as the UI shows and changes them.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use reclaimfs_core::portable::PortableError;
 use reclaimfs_core::settings::{Settings, SettingsError, SettingsFile};
 use serde::Serialize;
 
@@ -12,6 +13,9 @@ use serde::Serialize;
 pub(crate) struct SettingsReport {
     /// The file they are in, for display only. Empty if there is none, for lack of a home directory.
     pub(crate) file: String,
+    /// The folder `reclaimfs-data` next to the program that holds everything, for display only.
+    /// `None` if the app is not portable.
+    pub(crate) portable_folder: Option<String>,
     /// What scans leave out: an absolute path, or a name in which `*` and `?` stand for other characters.
     pub(crate) exclude: Vec<String>,
     /// Folders in which nothing is suggested for removal. Scans still measure them.
@@ -23,29 +27,56 @@ pub(crate) struct SettingsReport {
 /// Where the settings of the user are. Without a home directory there are none: then the defaults
 /// apply, and nothing can be changed.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct UserSettings(Option<SettingsFile>);
+pub(crate) struct UserSettings {
+    file: Option<SettingsFile>,
+    /// The portable folder that holds the file.
+    portable: Option<PathBuf>,
+    /// Why the portable folder must not be used. Nothing is read or changed then.
+    refused: Option<PortableError>,
+}
 
 impl UserSettings {
     #[cfg(test)]
     pub(crate) fn new(file: SettingsFile) -> Self {
-        Self(Some(file))
+        Self {
+            file: Some(file),
+            ..Self::default()
+        }
     }
 
-    pub(crate) fn of_current_user() -> Self {
-        // The only error is that there is no home directory.
-        Self(SettingsFile::of_current_user().ok())
+    /// `portable` is what [`portable::folder`](reclaimfs_core::portable::folder) found.
+    pub(crate) fn of_current_user(portable: Result<Option<PathBuf>, PortableError>) -> Self {
+        match portable {
+            Ok(portable) => Self {
+                // Otherwise the only error is that there is no home directory.
+                file: SettingsFile::of_current_user().ok(),
+                portable,
+                refused: None,
+            },
+            Err(error) => Self {
+                refused: Some(error),
+                ..Self::default()
+            },
+        }
+    }
+
+    fn check(&self) -> Result<(), SettingsError> {
+        self.refused
+            .clone()
+            .map_or(Ok(()), |error| Err(error.into()))
     }
 
     /// Reads them anew, so that a change by hand counts. This can block.
     pub(crate) fn load(&self) -> Result<Settings, SettingsError> {
-        self.0
+        self.check()?;
+        self.file
             .as_ref()
             .map_or_else(|| Ok(Settings::default()), SettingsFile::load)
     }
 
     pub(crate) fn report(&self) -> Result<SettingsReport, SettingsError> {
         let settings = self.load()?;
-        Ok(describe(self.0.as_ref().map(SettingsFile::path), &settings))
+        Ok(self.describe(&settings))
     }
 
     /// Changes them and returns what they are now.
@@ -53,18 +84,24 @@ impl UserSettings {
         &self,
         action: impl FnOnce(&SettingsFile) -> Result<Settings, SettingsError>,
     ) -> Result<SettingsReport, SettingsError> {
-        let file = self.0.as_ref().ok_or(SettingsError::NoHome)?;
+        self.check()?;
+        let file = self.file.as_ref().ok_or(SettingsError::NoHome)?;
         let settings = action(file)?;
-        Ok(describe(Some(file.path()), &settings))
+        Ok(self.describe(&settings))
     }
-}
 
-fn describe(file: Option<&Path>, settings: &Settings) -> SettingsReport {
-    SettingsReport {
-        file: file.map_or_else(String::new, |file| file.to_string_lossy().into_owned()),
-        exclude: settings.exclude().to_vec(),
-        keep: settings.keep().to_vec(),
-        snapshots: settings.saves_snapshots(),
+    fn describe(&self, settings: &Settings) -> SettingsReport {
+        let shown = |path: &Path| path.to_string_lossy().into_owned();
+        SettingsReport {
+            file: self
+                .file
+                .as_ref()
+                .map_or_else(String::new, |file| shown(file.path())),
+            portable_folder: self.portable.as_deref().map(shown),
+            exclude: settings.exclude().to_vec(),
+            keep: settings.keep().to_vec(),
+            snapshots: settings.saves_snapshots(),
+        }
     }
 }
 
@@ -95,6 +132,7 @@ mod tests {
         let path = fixture.0.join("reclaimfs/config.toml");
         let report = |exclude: &[&str], keep: &[&str]| SettingsReport {
             file: path.to_str().unwrap().to_owned(),
+            portable_folder: None,
             exclude: exclude.iter().map(|&entry| entry.to_owned()).collect(),
             keep: keep.iter().map(|&entry| entry.to_owned()).collect(),
             snapshots: true,
@@ -153,6 +191,17 @@ mod tests {
     }
 
     #[test]
+    fn a_portable_folder_that_must_not_be_used_is_said_and_nothing_is_read() {
+        let refused = PortableError::NotYours {
+            path: "/data/reclaimfs-data".into(),
+        };
+        let settings = UserSettings::of_current_user(Err(refused));
+        assert_eq!(code(settings.report()), ErrorCode::SettingsUnreadable);
+        let changed = settings.change(|file| file.exclude_name("*.iso"));
+        assert_eq!(code(changed), ErrorCode::SettingsUnreadable);
+    }
+
+    #[test]
     fn a_name_that_is_a_path_is_no_entry() {
         let fixture = Fixture::new("settings-entry");
         let changed = in_fixture(&fixture).change(|file| file.exclude_name("a/b"));
@@ -164,7 +213,8 @@ mod tests {
         let settings = UserSettings::default();
         assert_eq!(settings.load().unwrap(), Settings::default());
         let report = settings.report().unwrap();
-        assert_eq!(report, describe(None, &Settings::default()));
+        assert_eq!(report, settings.describe(&Settings::default()));
+        assert_eq!(report.file, "");
         let changed = settings.change(|file| file.exclude_name("*.iso"));
         assert_eq!(code(changed), ErrorCode::SettingsNotSaved);
     }
@@ -173,6 +223,7 @@ mod tests {
     fn a_report_serializes_to_the_documented_json() {
         let report = SettingsReport {
             file: "/home/user/.config/reclaimfs/config.toml".into(),
+            portable_folder: Some("/data/reclaimfs-data".into()),
             exclude: vec!["*.iso".into()],
             keep: vec!["/data/web-app".into()],
             snapshots: true,
@@ -181,6 +232,7 @@ mod tests {
             serde_json::to_value(report).unwrap(),
             json!({
                 "file": "/home/user/.config/reclaimfs/config.toml",
+                "portableFolder": "/data/reclaimfs-data",
                 "exclude": ["*.iso"],
                 "keep": ["/data/web-app"],
                 "snapshots": true,

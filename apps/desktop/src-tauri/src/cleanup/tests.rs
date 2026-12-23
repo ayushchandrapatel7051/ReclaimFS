@@ -47,7 +47,10 @@ impl World {
                     "package-lock.json",
                     r#"{"lockfileVersion": 3, "packages": {}}"#,
                 ),
-                ("node_modules/.package-lock.json", r#"{"packages": {}}"#),
+                (
+                    "node_modules/.package-lock.json",
+                    r#"{"packages": {"node_modules/b": {}}}"#,
+                ),
                 (
                     "node_modules/b/package.json",
                     r#"{"name": "b", "version": "1.0.0"}"#,

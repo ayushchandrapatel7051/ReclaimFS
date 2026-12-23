@@ -77,6 +77,7 @@ fn every_field_comes_back_also_paths_that_are_not_text_and_huge_sizes() {
 
     let store = directory.open();
     let expected = Item {
+        is_from_elsewhere: false,
         id: ids[0],
         run,
         action: Action::Purge,
@@ -132,6 +133,7 @@ fn only_the_allowed_changes_of_state_are_made() {
         (Started, Done),
         (Started, Failed),
         (Started, Lost),
+        (Started, Skipped),
     ];
     let all = [Approved, Started, Done, Skipped, Failed, Lost];
     // How an approved row gets there.
@@ -184,6 +186,26 @@ fn a_second_start_needs_another_name_in_the_trash() {
     assert!(start(Some("/trash/web-app")).is_err());
     assert!(start(None).is_err());
     start(Some("/trash/web-app.2")).unwrap();
+}
+
+#[test]
+fn what_was_in_an_item_is_noted_replaced_and_forgotten() {
+    let directory = Directory::new();
+    let mut store = directory.open();
+    let ids = begin(&mut store, &["web-app", "ml-lab"]);
+    assert_eq!(store.contents(ids[0]).unwrap(), None);
+    store.remember_contents(ids[0], &[1; 16]).unwrap();
+    store.remember_contents(ids[0], &[2; 8]).unwrap();
+    store.remember_contents(ids[1], &[]).unwrap();
+    drop(store);
+    let mut store = directory.open();
+    assert_eq!(store.contents(ids[0]).unwrap(), Some(vec![2; 8]));
+    assert_eq!(store.contents(ids[1]).unwrap(), Some(Vec::new()));
+    store.forget_contents(ids[0]).unwrap();
+    assert_eq!(store.contents(ids[0]).unwrap(), None);
+    assert_eq!(store.contents(ids[1]).unwrap(), Some(Vec::new()));
+    // Without its item, a note would say nothing.
+    assert!(store.remember_contents(ItemId(99), &[]).is_err());
 }
 
 #[test]

@@ -71,6 +71,7 @@ impl Detector for NodeJs {
             "Node.js",
             "It holds the node program and its headers, where a version manager puts them.",
         );
+        found.review.extend(global_packages(directory));
         found.cleanup = command.map(|command| format!("{command}{number}"));
         found.installed = vec![Installed {
             name: "Node.js",
@@ -78,6 +79,38 @@ impl Detector for NodeJs {
         }];
         Some(found)
     }
+}
+
+/// Says what was installed for all projects, which goes with the version. npm and corepack come
+/// with it.
+fn global_packages(version: DirView<'_>) -> Option<String> {
+    let modules = version.directory("lib")?.directory("node_modules")?;
+    let mut names = Vec::new();
+    for entry in modules.node().children() {
+        let name = entry.name().to_string_lossy();
+        if name.starts_with('.') || matches!(name.as_ref(), "npm" | "corepack") {
+            continue;
+        }
+        if name.starts_with('@') {
+            names.extend(
+                entry
+                    .children()
+                    .map(|inner| format!("{name}/{}", inner.name().to_string_lossy())),
+            );
+        } else {
+            names.push(name.into_owned());
+        }
+    }
+    names.sort_unstable();
+    let (first, others) = names.split_first()?;
+    Some(match others.len() {
+        0 => format!("{first} is installed in it for all projects and would go too."),
+        count => {
+            format!(
+                "{first} and {count} more are installed in it for all projects and would go too."
+            )
+        }
+    })
 }
 
 pub(super) struct Playwright;

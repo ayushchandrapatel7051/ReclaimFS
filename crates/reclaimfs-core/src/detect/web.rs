@@ -4,9 +4,15 @@ use std::path::Path;
 
 use super::finding::{Ecosystem, Group, Issue, IssueKind, Recognised, Restoration};
 use super::node::{Manager, lockfile};
+use super::strangers::also_holds;
 use super::view::DirView;
 use super::{Clue, Detector};
 use crate::tree::{Kind, NodeRef};
+
+pub(super) mod copies;
+mod foreign;
+
+use foreign::Output;
 
 pub(super) const DETECTORS: &[&dyn Detector] = &[
     &Marked {
@@ -59,6 +65,15 @@ pub(super) const DETECTORS: &[&dyn Detector] = &[
     &Tsc,
 ];
 
+/// Adds what speaks against an output whose files can have any name.
+fn of_open_output(mut found: Recognised, directory: DirView<'_>, tool: &str) -> Recognised {
+    let out = Output::of(directory);
+    found.review.extend(also_holds(&out.foreign(), tool));
+    found.review.extend(out.protected());
+    found.owns_contents = true;
+    found
+}
+
 /// Output of the project around it, however it was recognised.
 fn output(project: DirView<'_>, title: &'static str, evidence: String) -> Option<Recognised> {
     if !project.has_file("package.json") {
@@ -94,6 +109,21 @@ struct Marked {
     marks: &'static [&'static str],
 }
 
+impl Marked {
+    /// What the framework is called in a sentence.
+    fn tool(&self) -> &'static str {
+        match self.id {
+            "next-build" => "Next.js",
+            "nuxt-build" => "Nuxt",
+            "nitro-output" => "Nitro",
+            "svelte-kit-build" => "SvelteKit",
+            "astro-build" => "Astro",
+            "parcel-cache" => "Parcel",
+            _ => "Storybook",
+        }
+    }
+}
+
 /// The first of these files that is there.
 fn mark<'a>(directory: DirView<'_>, marks: &[&'a str]) -> Option<&'a str> {
     marks
@@ -120,8 +150,23 @@ impl Detector for Marked {
         let mark = mark(directory, self.marks)?;
         let evidence = format!("It holds {mark}, which the build writes.");
         let mut found = output(directory.parent()?, self.title, evidence)?;
-        // Its database is its own.
-        found.owns_contents = self.id == "parcel-cache";
+        let out = Output::of(directory);
+        let names = match self.id {
+            "next-build" => out.foreign_to_framework(foreign::NEXT),
+            "nuxt-build" => out.foreign_to_framework(foreign::NUXT),
+            "nitro-output" => out.foreign_to_framework(foreign::NITRO),
+            "svelte-kit-build" => out.foreign_to_framework(foreign::SVELTE_KIT),
+            "astro-build" => out.foreign_to_framework(foreign::ASTRO),
+            "parcel-cache" => foreign::in_parcel_cache(directory),
+            _ => out.foreign(),
+        };
+        found.review.extend(also_holds(&names, self.tool()));
+        // The database of Parcel is its own. The others are searched here, where it is known which
+        // files the build copied from the project.
+        if self.id != "parcel-cache" {
+            found.review.extend(out.protected());
+        }
+        found.owns_contents = true;
         Some(found)
     }
 }
@@ -175,7 +220,10 @@ impl Detector for Turbo {
             return None;
         }
         let evidence = "It holds logs or archives that Turborepo writes.";
-        output(directory.parent()?, "Turborepo cache", evidence.into())
+        let mut found = output(directory.parent()?, "Turborepo cache", evidence.into())?;
+        let names = Output::of(directory).foreign_to_framework(foreign::TURBO);
+        found.review.extend(also_holds(&names, "Turborepo"));
+        Some(found)
     }
 }
 
@@ -197,7 +245,8 @@ impl Detector for ReactScripts {
             return None;
         }
         let evidence = "It holds asset-manifest.json and static, as Create React App builds them.";
-        output(directory.parent()?, "React build output", evidence.into())
+        let found = output(directory.parent()?, "React build output", evidence.into())?;
+        Some(of_open_output(found, directory, "the build"))
     }
 }
 
@@ -257,7 +306,8 @@ impl Detector for Vite {
             return None;
         }
         let evidence = "index.html loads files with a hash in their name, as Vite builds them.";
-        output(project, "Vite build output", evidence.into())
+        let found = output(project, "Vite build output", evidence.into())?;
+        Some(of_open_output(found, directory, "Vite"))
     }
 }
 
@@ -348,7 +398,8 @@ impl Detector for Tsc {
             return None;
         }
         let evidence = "tsconfig.json names it as outDir, and it holds compiled files.";
-        output(project, "TypeScript build output", evidence.into())
+        let found = output(project, "TypeScript build output", evidence.into())?;
+        Some(of_open_output(found, directory, "TypeScript"))
     }
 }
 

@@ -6,11 +6,12 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use reclaimfs_core::detect::{Reclaimable, Restoration, Risk};
 use reclaimfs_core::plan::LeftOut;
 use reclaimfs_core::scan::CancelToken;
+use reclaimfs_core::store::Store;
 use reclaimfs_core::store::journal::{Action, Item, ItemId, ItemState, NewItem};
 use rustix::fs::OFlags;
 
@@ -19,6 +20,7 @@ use crate::fingerprint::Fingerprint;
 use crate::handles::{Identity, Mounts, open_directory, open_in, open_parent};
 use crate::history::{Left, left};
 use crate::preview::{Prepared, Preview, PreviewItem, Way};
+use crate::purge::Known;
 use crate::run::{Miss, Step, Tools, after_restore, check, failed, journal_start};
 use crate::{Checked, Cleaner, CleanupError, act, purge, trash};
 
@@ -173,7 +175,7 @@ pub(crate) fn of_trashed(
         };
         let later = journal.journal_items_from(id)?;
         let prepare = || -> Checked<Prepared> {
-            let (source, identity, fingerprint) = find_in_trash(&mounts, &item, &later)?;
+            let (source, identity, fingerprint) = find_in_trash(&mounts, &journal, &item, &later)?;
             let (way, goes_to) = way(&item)?;
             // For a restore, the journal holds where it goes, so that it is found there after a crash.
             let path = goes_to.clone().unwrap_or_else(|| item.entry.path.clone());
@@ -189,7 +191,7 @@ pub(crate) fn of_trashed(
                     reclaimable: Reclaimable::AtLeast(0),
                     risk: Risk::Review,
                     reasons: match left(&later) {
-                        Left::Partly { .. } => {
+                        Left::Partly => {
                             vec![
                                 "An earlier removal of it did not finish, so a part may be missing."
                                     .to_owned(),
@@ -224,6 +226,7 @@ pub(crate) fn of_trashed(
     Ok(Preview {
         action,
         made_at: SystemTime::now(),
+        made: Instant::now(),
         items,
         left_out,
         reclaimable,
@@ -235,20 +238,24 @@ pub(crate) fn of_trashed(
 /// is what later runs did with it (S7).
 ///
 /// What a removal has left cannot have the recorded fingerprint. It is accepted only if `ReclaimFS`
-/// started that removal, its inode is the same, and nothing in it was changed after the removal stopped.
+/// started that removal, its inode is the same, and everything in it was there when the removal began.
 pub(crate) fn find_in_trash(
     mounts: &Mounts,
+    journal: &Store,
     item: &Item,
     later: &[Item],
 ) -> Checked<(PathBuf, Identity, Fingerprint)> {
+    if item.is_from_elsewhere {
+        return Err(crate::ELSEWHERE.to_owned());
+    }
     let source = item
         .trash_path
         .clone()
         .filter(|_| item.action == Action::Trash && item.state == ItemState::Done)
         .ok_or("ReclaimFS did not move it to the trash.")?;
-    let stopped_at = match left(later) {
-        Left::Whole => None,
-        Left::Partly { until } => Some(until),
+    let is_whole = match left(later) {
+        Left::Whole => true,
+        Left::Partly => false,
         Left::UnderWay => return Err("A removal of it has not ended yet.".to_owned()),
         Left::Restored => return Err("It was put back already.".to_owned()),
         Left::Purged => return Err("It was removed for good already.".to_owned()),
@@ -256,12 +263,20 @@ pub(crate) fn find_in_trash(
     let held = hold(mounts, &source, &CancelToken::default())
         .map_err(|reason| format!("It is not in the trash any more, or not as it was. {reason}"))?;
     let is_same = held.identity.inode == item.entry.inode
-        && match stopped_at {
-            None => held.fingerprint.lasting == item.entry.fingerprint,
-            Some(until) => !purge::measure(mounts, &source)?.changed_after(until),
-        };
+        && (!is_whole || held.fingerprint.lasting == item.entry.fingerprint);
     if !is_same {
         return Err("What is in the trash under its name is not the same any more.".to_owned());
+    }
+    if !is_whole {
+        let known = journal
+            .contents(item.id)
+            .map_err(|error| format!("The journal cannot be read: {error}."))?
+            .and_then(|entries| Known::read(&entries))
+            .ok_or(
+                "A part of it was removed, and it is not known what was in it before. Look at it in \
+                 the trash of your desktop.",
+            )?;
+        purge::check_known(mounts, &source, &known)?;
     }
     Ok((source, held.identity, held.fingerprint))
 }
@@ -300,6 +315,9 @@ pub(crate) fn carry_out(tools: &mut Tools<'_>, id: ItemId, item: &Prepared) -> R
     })?;
     (tools.at)(Step::Moved);
     after_restore(tools, &held, &parent, item, name)?;
+    if let Some(origin) = item.entry.origin {
+        let _ = tools.journal.forget_contents(origin);
+    }
     remove_info(tools, item, trashed);
     Ok(())
 }
@@ -351,7 +369,10 @@ mod tests {
         let world = World::new();
         let first = trashed(&world);
         world.write(&format!("{MODULES}/b/package.json"), b"{}");
-        world.write(&format!("{MODULES}/.package-lock.json"), b"{}");
+        world.write(
+            &format!("{MODULES}/.package-lock.json"),
+            br#"{"packages": {"node_modules/b": {}}}"#,
+        );
         let second = trashed(&world);
         world.write(MODULES, b"taken");
         assert!(reason(&restore(&world, first, false)).contains("next to it"));

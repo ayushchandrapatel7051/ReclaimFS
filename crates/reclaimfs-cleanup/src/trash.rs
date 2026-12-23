@@ -221,7 +221,12 @@ pub(crate) fn open(mounts: &Mounts, place: &Place) -> Checked<Trash> {
     let shown = place.directory.display();
     let failed = |error: io::Error| format!("The trash at {shown} cannot be used: {error}.");
     let (parent_path, name) = crate::split(&place.directory)?;
-    let parent = open_directory(mounts, parent_path).map_err(failed)?;
+    let parent = if place.top.is_none() {
+        open_or_create_all(mounts, parent_path)
+    } else {
+        open_directory(mounts, parent_path)
+    }
+    .map_err(failed)?;
     let around = Identity::of_open(&parent).map_err(failed)?;
     // A shared `.Trash` can have changed since the preview.
     if place.top.is_some()
@@ -254,6 +259,20 @@ pub(crate) fn why_not_moved(error: &io::Error) -> Option<&'static str> {
         )
     } else {
         None
+    }
+}
+
+/// The same for a whole path. A new account has no `~/.local/share` yet, for example.
+fn open_or_create_all(mounts: &Mounts, path: &Path) -> io::Result<OwnedFd> {
+    match (
+        open_directory(mounts, path),
+        path.parent(),
+        path.file_name(),
+    ) {
+        (Err(error), Some(above), Some(name)) if error.kind() == io::ErrorKind::NotFound => {
+            open_or_create(&open_or_create_all(mounts, above)?, name)
+        }
+        (opened, ..) => opened,
     }
 }
 
@@ -535,6 +554,21 @@ mod tests {
     }
 
     #[test]
+    fn missing_folders_above_the_trash_of_the_home_directory_are_created_with_it() {
+        let world = World::new();
+        let mounts = Mounts::read().unwrap();
+        let data_home = world.path("home/new/share");
+        let place = choose(&mounts, &data_home, &world.path(MODULES)).unwrap();
+        assert!(!world.path("home/new").exists());
+
+        open(&mounts, &place).unwrap();
+        for created in ["home/new", "home/new/share", "home/new/share/Trash/files"] {
+            let mode = fs::metadata(world.path(created)).unwrap().mode();
+            assert_eq!(mode & 0o777, 0o700, "{created}");
+        }
+    }
+
+    #[test]
     fn a_trash_that_became_a_link_after_the_preview_is_not_used() {
         let world = World::new();
         let preview = world.preview(&[MODULES]);
@@ -711,10 +745,16 @@ mod tests {
             Path::new("/usr/bin/gio"),
             Path::new("/usr/bin/dbus-run-session"),
         );
-        if !gio.exists() || !bus.exists() {
+        // gio asks a service of gvfs for the trash. Debian, Fedora and Arch keep it in different places.
+        let service = ["/usr/lib/gvfs", "/usr/libexec", "/usr/lib"]
+            .iter()
+            .any(|folder| Path::new(folder).join("gvfsd-trash").exists());
+        if !gio.exists() || !bus.exists() || !service {
+            // CI installs all three, so that this cannot go unnoticed there.
+            assert!(std::env::var_os("CI").is_none(), "gio cannot list a trash");
             #[expect(clippy::print_stderr, reason = "says why the test did nothing")]
             {
-                eprintln!("skipped: gio or dbus-run-session is missing");
+                eprintln!("skipped: gio, dbus-run-session or gvfs is missing");
             }
             return;
         }
@@ -739,7 +779,11 @@ mod tests {
             .env("LANG", "C.UTF-8")
             .output()
             .unwrap();
-        assert!(listed.status.success());
+        assert!(
+            listed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&listed.stderr)
+        );
         // The list can name other trashes of the computer, so it is never printed.
         for path in moved {
             // gio leaves a name that is not UTF-8 out of its list, also one that it moved itself.

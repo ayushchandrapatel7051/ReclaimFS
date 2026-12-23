@@ -2,6 +2,10 @@
 //!
 //! Core only keeps these rows. The crate `reclaimfs-cleanup` writes one before it touches an item, and
 //! changes its state afterwards.
+//!
+//! Each run notes the computer and user that it was made by. A database in a portable folder goes from
+//! computer to computer, and two of them can have the same paths and volumes, so there the note is the
+//! only thing that tells their items apart.
 
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -93,6 +97,9 @@ pub struct Item {
     pub detail: Option<String>,
     /// When its state last changed, in Unix seconds.
     pub changed_at: i64,
+    /// Whether another computer or user made the run, as far as a database in a portable folder can
+    /// tell. Nothing about the disks here says anything about such an item.
+    pub is_from_elsewhere: bool,
 }
 
 /// What a new row says about an item.
@@ -134,13 +141,14 @@ impl Store {
             write_durably(&self.connection)?;
             let transaction = self.connection.transaction()?;
             transaction.execute(
-                "INSERT INTO cleanup_run (action, plan_digest, approved_at, expected_bytes)
-                 VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO cleanup_run (action, plan_digest, approved_at, expected_bytes, computer)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![
                     action_name(action),
                     plan_digest,
                     now,
-                    expected_bytes.map(u64::cast_signed)
+                    expected_bytes.map(u64::cast_signed),
+                    self.computer,
                 ],
             )?;
             let run = transaction.last_insert_rowid();
@@ -176,8 +184,8 @@ impl Store {
     /// Changes the state of an item, in a way that survives a power failure. `trash_path` stays as it
     /// is if there is none here.
     ///
-    /// The only changes are `approved` to `skipped` or `started`, `started` to `done`, `failed` or
-    /// `lost`, and `started` again with another trash path, because a name can be taken.
+    /// The only changes are `approved` to `skipped` or `started`, `started` to `done`, `failed`, `lost`
+    /// or `skipped`, and `started` again with another trash path, because a name can be taken.
     ///
     /// # Errors
     ///
@@ -200,6 +208,7 @@ impl Store {
                  WHERE id = ?1 AND CASE state
                      WHEN 'approved' THEN ?2 IN ('skipped', 'started')
                      WHEN 'started' THEN ?2 IN ('done', 'failed', 'lost')
+                         OR ?2 = 'skipped'
                          OR (?2 = 'started' AND ?3 IS NOT NULL AND ?3 IS NOT trash_path)
                      ELSE 0 END",
                 params![
@@ -275,7 +284,7 @@ impl Store {
         let read = || {
             self.connection
                 .prepare(&format!("{SELECT_ITEMS} ORDER BY cleanup_item.id"))?
-                .query_map([], item_of)?
+                .query_map([], |row| self.item_of(row))?
                 .collect::<Result<_, _>>()
         };
         read().map_err(|error| database::failed("read", &self.path, &error))
@@ -293,7 +302,7 @@ impl Store {
                 .prepare(&format!(
                     "{SELECT_ITEMS} WHERE origin_id = ?1 ORDER BY cleanup_item.id"
                 ))?
-                .query_map([origin.0], item_of)?
+                .query_map([origin.0], |row| self.item_of(row))?
                 .collect::<Result<_, _>>()
         };
         read().map_err(|error| database::failed("read", &self.path, &error))
@@ -308,10 +317,68 @@ impl Store {
         let read = || {
             self.connection
                 .prepare(&format!("{SELECT_ITEMS} WHERE cleanup_item.id = ?1"))?
-                .query_row([item.0], item_of)
+                .query_row([item.0], |row| self.item_of(row))
                 .optional()
         };
         read().map_err(|error| database::failed("read", &self.path, &error))
+    }
+
+    /// Notes what is in an item, in a way that survives a power failure. It replaces an earlier note.
+    /// `item` is the row that moved it to the trash.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot be written. Then nothing may be removed.
+    pub fn remember_contents(&mut self, item: ItemId, entries: &[u8]) -> Result<(), StoreError> {
+        write_durably(&self.connection)
+            .and_then(|()| {
+                self.connection.execute(
+                    "INSERT OR REPLACE INTO cleanup_contents (item_id, entries) VALUES (?1, ?2)",
+                    params![item.0, entries],
+                )
+            })
+            .map(drop)
+            .map_err(|error| database::failed("write to", &self.path, &error))
+    }
+
+    /// What [`Store::remember_contents`] has noted, if it did.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot be read.
+    pub fn contents(&self, item: ItemId) -> Result<Option<Vec<u8>>, StoreError> {
+        self.connection
+            .query_row(
+                "SELECT entries FROM cleanup_contents WHERE item_id = ?1",
+                [item.0],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| database::failed("read", &self.path, &error))
+    }
+
+    /// Removes the note, once there is nothing left that it could be needed for.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot be written.
+    pub fn forget_contents(&mut self, item: ItemId) -> Result<(), StoreError> {
+        self.connection
+            .execute("DELETE FROM cleanup_contents WHERE item_id = ?1", [item.0])
+            .map(drop)
+            .map_err(|error| database::failed("write to", &self.path, &error))
+    }
+}
+
+impl Store {
+    /// A row of [`SELECT_ITEMS`], with what only this database knows.
+    fn item_of(&self, row: &Row<'_>) -> rusqlite::Result<Item> {
+        let mut item = item_of(row)?;
+        // Without a note, the run is older than the notes and was made here.
+        let made_by: Option<[u8; 32]> = row.get(15)?;
+        item.is_from_elsewhere =
+            self.is_portable && made_by.is_some_and(|made_by| made_by != self.computer);
+        Ok(item)
     }
 }
 
@@ -328,7 +395,7 @@ fn write_durably(connection: &Connection) -> rusqlite::Result<()> {
 
 const SELECT_ITEMS: &str =
     "SELECT cleanup_item.id, run_id, action, state, origin_id, what, path, stays,
-         volume_key, inode, fingerprint, allocated_bytes, trash_path, detail, changed_at
+         volume_key, inode, fingerprint, allocated_bytes, trash_path, detail, changed_at, computer
      FROM cleanup_item JOIN cleanup_run ON cleanup_run.id = run_id";
 
 fn run_of(row: &Row<'_>) -> rusqlite::Result<Run> {
@@ -367,6 +434,7 @@ fn item_of(row: &Row<'_>) -> rusqlite::Result<Item> {
         trash_path: path(12)?,
         detail: row.get(13)?,
         changed_at: row.get(14)?,
+        is_from_elsewhere: false,
     })
 }
 

@@ -137,4 +137,9 @@
   body {
     @apply bg-background text-foreground;
   }
+
+  /* The page behind a dialog does not scroll. See components/ui/dialog.tsx. */
+  html:has([role="dialog"][data-state="open"]) {
+    overflow: hidden;
+  }
 }

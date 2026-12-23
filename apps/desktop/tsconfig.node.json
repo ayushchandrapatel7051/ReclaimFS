@@ -18,5 +18,5 @@
     "skipLibCheck": true,
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.node.tsbuildinfo"
   },
-  "include": ["vite.config.ts", "eslint.config.js", "playwright.config.ts", "e2e"]
+  "include": ["vite.config.ts", "eslint.config.js", "playwright.config.ts", "e2e", "e2e-app"]
 }

@@ -77,7 +77,10 @@ impl World {
                 r#"{"lockfileVersion": 3, "packages": {}}"#,
             );
             write("src/index.js", "require('b')");
-            write("node_modules/.package-lock.json", r#"{"packages": {}}"#);
+            write(
+                "node_modules/.package-lock.json",
+                r#"{"packages": {"node_modules/b": {}}}"#,
+            );
             write(
                 "node_modules/b/package.json",
                 r#"{"name": "b", "version": "1.0.0"}"#,

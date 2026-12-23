@@ -11,7 +11,9 @@ mod permissions;
 mod scans;
 mod settings;
 
-use std::io;
+use std::env;
+use std::io::{self, Write};
+use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
@@ -19,14 +21,15 @@ use reclaimfs_cleanup::{CleanupHistory, CleanupPreview};
 use reclaimfs_core::duplicates::DuplicateReport;
 use reclaimfs_core::explore::{DirectoryPage, LargeFiles, Sort, Tile};
 use reclaimfs_core::plan::Choice;
+use reclaimfs_core::portable::{self, PortableError};
 use reclaimfs_core::snapshots::SnapshotId;
 use reclaimfs_core::store::Store;
 use reclaimfs_core::store::journal::ItemId;
 use reclaimfs_core::tree::NodeId;
 use reclaimfs_core::volumes::{self, Volume};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
+use tauri::{App, AppHandle, Manager, RunEvent, State, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use crate::cleanup::{CleanupEvent, Cleanups};
 use crate::error::{CommandError, ErrorCode};
@@ -46,6 +49,7 @@ fn main() -> tauri::Result<()> {
         .with_target(false)
         .init();
 
+    let portable = portable::folder();
     let database = Store::path_of_current_user();
     let cleanups = Cleanups::of_current_user();
     // So that the history is true before the first cleanup. The window does not wait for it.
@@ -54,11 +58,21 @@ fn main() -> tauri::Result<()> {
         thread::spawn(move || cleanups.recover(&database));
     }
 
+    let mut context = tauri::generate_context!();
+    let web_data = WebData::of(&portable);
+    if web_data != WebData::Usual {
+        // Made in `setup` instead, because the configuration cannot name this folder.
+        for window in &mut context.config_mut().app.windows {
+            window.create = false;
+        }
+    }
+    let refused = portable.as_ref().err().map(ToString::to_string);
+
     let app = tauri::Builder::default()
         // Used from Rust only. No capability lets the web page call the plugin.
         .plugin(tauri_plugin_dialog::init())
         .manage(Scans::new(
-            UserSettings::of_current_user(),
+            UserSettings::of_current_user(portable),
             // The only error is that there is no home directory.
             database.ok(),
         ))
@@ -95,7 +109,20 @@ fn main() -> tauri::Result<()> {
             cancel_cleanup,
             get_cleanup_history
         ])
-        .build(tauri::generate_context!())?;
+        .setup(move |app| {
+            open_windows(app, &web_data)?;
+            if let Some(refused) = refused {
+                // Nothing is left to do when stderr is gone.
+                let _ = writeln!(io::stderr(), "reclaimfs-desktop: {refused}");
+                app.dialog()
+                    .message(refused)
+                    .title("ReclaimFS")
+                    .kind(MessageDialogKind::Error)
+                    .show(|_| {});
+            }
+            Ok(())
+        })
+        .build(context)?;
     app.run(|app, event| {
         // Without a code it is the user who closes the last window. With one it is `finish_then_exit`.
         if let RunEvent::ExitRequested {
@@ -106,6 +133,44 @@ fn main() -> tauri::Result<()> {
             api.prevent_exit();
         }
     });
+    Ok(())
+}
+
+/// Where the web view keeps its data.
+#[derive(Debug, PartialEq, Eq)]
+enum WebData {
+    /// Where Tauri puts it.
+    Usual,
+    /// In the portable folder.
+    Portable(PathBuf),
+    /// In memory only, because the portable folder cannot take it and it must not go anywhere else.
+    Nowhere,
+}
+
+impl WebData {
+    fn of(portable: &Result<Option<PathBuf>, PortableError>) -> Self {
+        match portable {
+            Ok(None) => Self::Usual,
+            Ok(Some(folder)) => portable::web_folder(folder).map_or(Self::Nowhere, Self::Portable),
+            Err(_) => Self::Nowhere,
+        }
+    }
+}
+
+/// Makes the windows of the configuration, if Tauri was told not to.
+fn open_windows(app: &App, web_data: &WebData) -> tauri::Result<()> {
+    if *web_data == WebData::Usual {
+        return Ok(());
+    }
+    for config in &app.config().app.windows {
+        let window = WebviewWindowBuilder::from_config(app, config)?;
+        let window = match web_data {
+            WebData::Portable(folder) => window.data_directory(folder.clone()),
+            // Without a folder, Tauri makes its usual one. This one is there already.
+            _ => window.incognito(true).data_directory(env::temp_dir()),
+        };
+        window.build()?;
+    }
     Ok(())
 }
 

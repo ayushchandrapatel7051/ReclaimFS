@@ -1,0 +1,198 @@
+name: Release
+
+# A tag `v*` ends in a draft release that a person reads and publishes. Started by hand, on any
+# branch, it builds and tests the same files and signs and releases nothing. See docs/RELEASING.md.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Each job asks for what it needs.
+permissions: {}
+
+# Never cancelled: a half made draft is worse than a slow one.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # One order for the file names, so that lists of checksums can be compared as text.
+  LC_ALL: C.UTF-8
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check the version and the commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Read the version
+        id: version
+        run: |
+          version=$(scripts/check-version.sh)
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+      - name: The tag names this version and the changelog describes it
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: scripts/check-version.sh "$TAG"
+      - name: The commit is on main
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "::error::The tagged commit is not on main."
+            exit 1
+          }
+      - name: CI passed for this commit
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          passed=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f head_sha="$commit" -f branch=main -f event=push -f status=success --jq .total_count)
+          [[ $passed -gt 0 ]] || {
+            echo "::error::CI has not passed for $commit. When it has, run this job again."
+            exit 1
+          }
+
+  packages:
+    name: Packages
+    needs: check
+    permissions:
+      contents: read
+    uses: ./.github/workflows/packages.yml
+
+  finish:
+    name: List of dependencies and checksums
+    needs: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      checksums: ${{ steps.checksums.outputs.files }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: target/release-files
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: inventory
+          path: target/inventory
+      - name: Check that these are the files that were built and tested
+        env:
+          PACKAGES: ${{ needs.packages.outputs.checksums }}
+          INVENTORY: ${{ needs.packages.outputs.inventory-checksums }}
+        run: |
+          diff <(printf '%s\n' "$PACKAGES") <(cd target/release-files && sha256sum -- *)
+          diff <(printf '%s\n' "$INVENTORY") <(cd target/inventory && sha256sum -- *)
+      - run: scripts/finish-release.sh target/release-files target/inventory/inventory.json
+      - name: Note the checksums
+        id: checksums
+        run: |
+          {
+            echo 'files<<END'
+            (cd target/release-files && sha256sum -- *)
+            echo 'END'
+          } >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: target/release-files/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 14
+
+  # Signs with the identity of this workflow, so it runs no code of the repository or of anyone else
+  # apart from the pinned actions. Attestations are public and stay, so only a tag makes them.
+  attest:
+    name: Attest
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [check, finish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: files
+      - name: Check the files
+        env:
+          EXPECTED: ${{ needs.finish.outputs.checksums }}
+        run: diff <(printf '%s\n' "$EXPECTED") <(cd files && sha256sum -- *)
+      - name: Attest where every file was built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: files/*
+      - name: Attest the list of dependencies of the packages
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            files/*.deb
+            files/*.rpm
+            files/*.AppImage
+            files/*.tar.gz
+          sbom-path: files/reclaimfs-${{ needs.check.outputs.version }}.spdx.json
+
+  draft:
+    name: Draft release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [check, finish, attest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: target/release-files
+      - name: Check the files
+        env:
+          EXPECTED: ${{ needs.finish.outputs.checksums }}
+        run: diff <(printf '%s\n' "$EXPECTED") <(cd target/release-files && sha256sum -- *)
+      # A release that exists is never changed here: it may be published, or a person may have
+      # edited the draft.
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha) == "$(git rev-parse HEAD)" ]] || {
+            echo "::error::The tag $TAG has moved since this run started."
+            exit 1
+          }
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::There is a release for $TAG already. If it is a draft, delete it and run this job again."
+            exit 1
+          fi
+          scripts/release-notes.sh "$VERSION" >"$RUNNER_TEMP/notes.md"
+          kind=()
+          if [[ $VERSION == *-* ]]; then kind=(--prerelease); fi
+          gh release create "$TAG" --draft --verify-tag "${kind[@]}" \
+            --title "ReclaimFS $VERSION" --notes-file "$RUNNER_TEMP/notes.md" target/release-files/*

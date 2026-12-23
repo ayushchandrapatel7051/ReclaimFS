@@ -1,5 +1,9 @@
 //! Recognises virtual environments, caches and installations of Python.
 
+mod packages;
+
+pub(super) use packages::foreign_packages;
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::ErrorKind;
@@ -9,9 +13,10 @@ use std::path::{Path, PathBuf};
 use super::finding::{
     Ecosystem, Group, Installed, Issue, IssueKind, Recognised, Restoration, is_plain_word,
 };
+use super::strangers::{also_holds, is_one_of, strangers};
 use super::view::DirView;
 use super::{Clue, Detector};
-use crate::tree::NodeRef;
+use crate::tree::{Kind, NodeRef};
 
 pub(super) const DETECTORS: &[&dyn Detector] = &[
     &Environment,
@@ -29,7 +34,7 @@ pub(super) const DETECTORS: &[&dyn Detector] = &[
 
 /// What `venv`, `virtualenv`, uv, pipx, pip and the test runners put at the top of an environment.
 /// Packages add some of the folders.
-const OWN_ENTRIES: [&str; 20] = [
+const OWN_ENTRIES: [&str; 21] = [
     "bin",
     "lib",
     "lib64",
@@ -46,6 +51,7 @@ const OWN_ENTRIES: [&str; 20] = [
     ".project",
     "uv-receipt.toml",
     "pipx_metadata.json",
+    "file.lock",
     "pip-selfcheck.json",
     ".tox-info.json",
     "log",
@@ -116,6 +122,9 @@ impl Detector for Environment {
             found.review.push(reason.into());
         } else {
             found.review.extend(extras(directory));
+            found
+                .review
+                .extend(foreign_packages(directory, &BTreeSet::new()));
         }
         found.restoration = Restoration {
             downloads: command.is_some(),
@@ -407,15 +416,6 @@ fn is_checkout(entry: NodeRef<'_>) -> bool {
         .any(|mark| entry.child(OsStr::new(mark)).is_some())
 }
 
-/// Says which entries a tool did not put somewhere.
-pub(super) fn also_holds(names: &[String], tool: &str) -> Option<String> {
-    let (first, others) = names.split_first()?;
-    Some(match others.len() {
-        0 => format!("It also holds {first}, which {tool} did not put there."),
-        count => format!("It also holds {first} and {count} more, which {tool} did not put there."),
-    })
-}
-
 /// The program that installed an environment as a tool, with its commands to do and undo that.
 fn tool_of(environment: DirView<'_>) -> Option<(&'static str, &'static str, &'static str)> {
     if environment.has_file("uv-receipt.toml") {
@@ -497,6 +497,28 @@ impl Runner {
     }
 }
 
+/// Whether tox or Nox made it: an environment, or one of the files and folders of the runner.
+fn is_of_runner(entry: NodeRef<'_>) -> bool {
+    let own = [
+        ".pkg*/",
+        ".tmp/",
+        "dist/",
+        "log/",
+        "tmp/",
+        ".gitignore",
+        ".package.lock",
+        ".tox-info.json",
+        "CACHEDIR.TAG",
+    ];
+    // What is left of an environment that was not made to the end holds only these.
+    let unfinished = [".tox-info.json", "file.lock", "log/", "tmp/"];
+    is_one_of(entry, &own)
+        || entry.kind() == Kind::Directory
+            && (entry.child(OsStr::new("pyvenv.cfg")).is_some()
+                || entry.child(OsStr::new("conda-meta")).is_some()
+                || entry.children().all(|inner| is_one_of(inner, &unfinished)))
+}
+
 impl Detector for Runner {
     fn id(&self) -> &'static str {
         self.id
@@ -540,6 +562,9 @@ impl Detector for Runner {
             }));
             found.installed.extend(installed(environment));
             found.review.extend(extras(environment));
+            found
+                .review
+                .extend(foreign_packages(environment, &BTreeSet::new()));
             found.shares_blocks |= environment
                 .read_text("pyvenv.cfg")
                 .is_some_and(|settings| setting(&settings, "uv").is_some());
@@ -547,6 +572,9 @@ impl Detector for Runner {
         local.sort_unstable();
         local.dedup();
         found.issues.extend(local_issue(&local));
+        found
+            .review
+            .extend(strangers(directory, self.command, is_of_runner));
         found.restoration = Restoration {
             command: Some(self.command.into()),
             downloads: true,
@@ -574,6 +602,13 @@ impl Detector for ByLayout {
     fn inspect(&self, directory: DirView<'_>) -> Option<Recognised> {
         (self.inspect)(directory)
     }
+}
+
+/// Says what lies at the top of a cache that its tool does not write there.
+fn others(directory: DirView<'_>, tool: &str, own: &[&str]) -> Vec<String> {
+    strangers(directory, tool, |entry| is_one_of(entry, own))
+        .into_iter()
+        .collect()
 }
 
 /// A cache that its tool fills again by itself.
@@ -628,7 +663,20 @@ fn pipenv_cache(directory: DirView<'_>) -> Option<Recognised> {
         return None;
     }
     let evidence = "It holds the folders of Pipenv's downloads.";
-    Some(cache("Pipenv cache", evidence, Some("pipenv --clear")))
+    let mut found = cache("Pipenv cache", evidence, Some("pipenv --clear"));
+    let own = [
+        "hash-cache/",
+        "hashes/",
+        "http/",
+        "http-v2/",
+        "locks/",
+        "selfcheck/",
+        "wheels/",
+        "depcache-*.json",
+        "CACHEDIR.TAG",
+    ];
+    found.review = others(directory, "Pipenv", &own);
+    Some(found)
 }
 
 const UV_CACHE: ByLayout = ByLayout {
@@ -636,6 +684,37 @@ const UV_CACHE: ByLayout = ByLayout {
     clue: &[Clue::Holds("CACHEDIR.TAG")],
     inspect: uv_cache,
 };
+
+/// Whether uv made it: its marks, or a folder with the number of its layout, such as `wheels-v5`.
+fn is_of_uv(entry: NodeRef<'_>) -> bool {
+    const BUCKETS: [&str; 17] = [
+        "archive",
+        "archive-metadata",
+        "binaries",
+        "built-wheels",
+        "builds",
+        "environments",
+        "files",
+        "flat-index",
+        "git",
+        "installers",
+        "interpreter",
+        "osv",
+        "python",
+        "sdists",
+        "simple",
+        "wheels",
+        "bin",
+    ];
+    let is_bucket = entry.kind() == Kind::Directory
+        && entry.name().to_str().is_some_and(|name| {
+            name.starts_with(".tmp")
+                || name.rsplit_once("-v").is_some_and(|(bucket, number)| {
+                    BUCKETS.contains(&bucket) && number.parse::<u32>().is_ok()
+                })
+        });
+    is_bucket || is_one_of(entry, &[".gitignore", ".lock", "CACHEDIR.TAG"])
+}
 
 fn uv_cache(directory: DirView<'_>) -> Option<Recognised> {
     const PARTS: [&str; 6] = [
@@ -657,6 +736,7 @@ fn uv_cache(directory: DirView<'_>) -> Option<Recognised> {
     let evidence = "It holds CACHEDIR.TAG and the numbered folders of uv's cache.";
     let mut found = cache("uv cache", evidence, Some("uv cache clean"));
     found.shares_blocks = true;
+    found.review = strangers(directory, "uv", is_of_uv).into_iter().collect();
     Some(found)
 }
 
@@ -672,9 +752,11 @@ fn poetry_cache(directory: DirView<'_>) -> Option<Recognised> {
     if directory.parent()?.name() != "pypoetry" {
         return None;
     }
+    let mut review = Vec::new();
     let cleanup = match directory.name() {
         "cache" => {
             let repositories = directory.directory("repositories")?;
+            review = others(directory, "Poetry", &["repositories/", "CACHEDIR.TAG"]);
             // Poetry looks for a folder with exactly this name.
             repositories
                 .directory("PyPI")
@@ -691,12 +773,17 @@ fn poetry_cache(directory: DirView<'_>) -> Option<Recognised> {
             if !parts.all(is_hash) {
                 return None;
             }
+            review.extend(strangers(directory, "Poetry", |entry| {
+                entry.kind() == Kind::Directory
+            }));
             None
         }
         _ => return None,
     };
     let evidence = "It is laid out like the downloads of Poetry.";
-    Some(cache("Poetry cache", evidence, cleanup))
+    let mut found = cache("Poetry cache", evidence, cleanup);
+    found.review = review;
+    Some(found)
 }
 
 const PDM_CACHE: ByLayout = ByLayout {
@@ -714,6 +801,18 @@ fn pdm_cache(directory: DirView<'_>) -> Option<Recognised> {
     }
     let evidence = "It holds the folders of PDM's cache.";
     let mut found = cache("PDM cache", evidence, Some("pdm cache clear"));
+    let own = [
+        "hashes/",
+        "http/",
+        "metadata/",
+        "packages/",
+        "plugins/",
+        "python/",
+        "selfcheck/",
+        "wheels/",
+        "CACHEDIR.TAG",
+    ];
+    found.review = others(directory, "PDM", &own);
     if directory.directory("packages").is_some() {
         let reason = "Environments can link to the packages in it.";
         found.review.push(reason.into());
@@ -743,6 +842,9 @@ fn installation(
         })
         .into_iter()
         .collect();
+    found
+        .review
+        .extend(packages::added_to_installation(library));
     let name = directory.name();
     if is_plain_word(name) {
         found.restoration = Restoration {
@@ -828,8 +930,8 @@ mod tests {
             ("web-app/uv.lock", ""),
             ("web-app/env 1/pyvenv.cfg", "home = /\nuv = 0.9.0\n"),
             (
-                "web-app/env 1/lib/python3.12/site-packages/torch-2.5.0.dist-info/",
-                "",
+                "web-app/env 1/lib/python3.12/site-packages/torch-2.5.0.dist-info/RECORD",
+                "torch-2.5.0.dist-info/RECORD,,\n",
             ),
             // Near misses: the name alone, and settings without a `home`.
             ("ml-lab/venv/bin/python", ""),
@@ -916,6 +1018,13 @@ mod tests {
                 &origin,
             );
         };
+        for name in ["web_app", "remote"] {
+            sample.add(&format!("{packages}/{name}-1.0.dist-info/RECORD"), "");
+        }
+        sample.add(
+            &format!("{packages}/web_app-1.0.dist-info/METADATA"),
+            "Name: web-app\n",
+        );
         let project = format!("file://{}/web-app", sample.path().display());
         add("web_app", &project, true);
         sample.add(&format!("{packages}/__editable__.web_app-1.0.pth"), "");
@@ -1107,6 +1216,50 @@ mod tests {
                 (".cache/uv", "uv cache", 0),
             ]
         );
+    }
+
+    #[test]
+    fn what_does_not_fit_a_cache_or_the_folder_of_a_runner_is_said() {
+        let sample = Sample::new(&[
+            ("web-app/tox.ini", ""),
+            ("web-app/.tox/py312/pyvenv.cfg", SETTINGS),
+            ("web-app/.tox/py312/file.lock", ""),
+            ("web-app/.tox/broken/log/1.log", ""),
+            ("web-app/.tox/.pkg/dist/a", ""),
+            ("web-app/.tox/CACHEDIR.TAG", ""),
+            ("web-app/.tox/thesis/chapter", ""),
+            ("ml-lab/noxfile.py", ""),
+            ("ml-lab/.nox/tests/pyvenv.cfg", SETTINGS),
+            ("ml-lab/.nox/results.csv", ""),
+            (".cache/pipenv/http-v2/", ""),
+            (".cache/pipenv/wheels/", ""),
+            (".cache/pipenv/results.csv", ""),
+            (".cache/uv/CACHEDIR.TAG", ""),
+            (".cache/uv/.lock", ""),
+            (".cache/uv/archive-v0/", ""),
+            (".cache/uv/sdists-v9/", ""),
+            (".cache/uv/thesis/chapter", ""),
+            (".cache/pdm/metadata/", ""),
+            (".cache/pdm/http/", ""),
+            (".cache/pdm/results.csv", ""),
+            (".cache/pypoetry/cache/repositories/PyPI/", ""),
+            (".cache/pypoetry/cache/results.csv", ""),
+            (".cache/pypoetry/artifacts/0a/", ""),
+            (".cache/pypoetry/artifacts/results.csv", ""),
+        ]);
+        let found = sample.recognise(DETECTORS);
+        for (path, name, tool) in [
+            ("web-app/.tox", "thesis", "tox"),
+            ("ml-lab/.nox", "results.csv", "nox"),
+            (".cache/pipenv", "results.csv", "Pipenv"),
+            (".cache/uv", "thesis", "uv"),
+            (".cache/pdm", "results.csv", "PDM"),
+            (".cache/pypoetry/cache", "results.csv", "Poetry"),
+            (".cache/pypoetry/artifacts", "results.csv", "Poetry"),
+        ] {
+            let expected = format!("It also holds {name}, which {tool} did not put there.");
+            assert_eq!(found[path].review, [expected], "{path}");
+        }
     }
 
     #[test]

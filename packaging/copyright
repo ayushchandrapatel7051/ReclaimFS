@@ -1,0 +1,12 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: ReclaimFS
+Source: https://github.com/ayushchandrapatel7051/ReclaimFS
+
+Files: *
+Copyright: 2026 ReclaimFS contributors
+License: MIT or Apache-2.0
+Comment:
+ The full texts are in LICENSE-MIT and LICENSE-APACHE next to this file. The
+ licenses of what is built into the programs are in third-party-licenses.txt.
+ On Debian systems, the text of the Apache License is also in
+ /usr/share/common-licenses/Apache-2.0.

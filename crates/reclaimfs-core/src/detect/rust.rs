@@ -5,9 +5,12 @@ use std::path::Path;
 use super::finding::{
     Ecosystem, Group, Installed, Issue, IssueKind, Recognised, Restoration, is_plain_word,
 };
+use super::strangers::also_holds;
 use super::view::DirView;
 use super::{Clue, Detector};
 use crate::tree::Kind;
+
+mod foreign;
 
 pub(super) const DETECTORS: &[&dyn Detector] = &[&Target, &Registry, &GitCheckouts, &Toolchain];
 
@@ -50,6 +53,9 @@ impl Detector for Target {
             downloads: true,
         };
         found.cleanup = Some("cargo clean".into());
+        found
+            .review
+            .extend(also_holds(&foreign::in_target(directory), "Cargo"));
         Some(found)
     }
 }
@@ -115,6 +121,9 @@ impl Detector for Registry {
         }
         let mut found = Recognised::new("Cargo packages", Group::Cache, Ecosystem::Rust);
         found.evidence = vec!["It holds the index and the crates that Cargo downloads.".into()];
+        found
+            .review
+            .extend(also_holds(&foreign::in_registry(directory), "Cargo"));
         found.restoration.downloads = true;
         Some(found)
     }
@@ -140,6 +149,9 @@ impl Detector for GitCheckouts {
         }
         let mut found = Recognised::new("Cargo Git checkouts", Group::Cache, Ecosystem::Rust);
         found.evidence = vec!["It holds db and checkouts, named as Cargo names them.".into()];
+        found
+            .review
+            .extend(also_holds(&foreign::in_checkouts(directory), "Cargo"));
         found.restoration.downloads = true;
         Some(found)
     }

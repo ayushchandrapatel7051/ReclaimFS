@@ -9,8 +9,11 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use super::finding::{Ecosystem, Group, Issue, IssueKind, Recognised, Restoration, is_plain_word};
+use super::strangers::also_holds;
 use super::view::DirView;
 use super::{Clue, Detector};
+
+mod foreign;
 
 pub(super) const DETECTORS: &[&dyn Detector] = &[&CMake, &Meson];
 
@@ -55,6 +58,9 @@ impl Detector for CMake {
             found.review.push(reason.into());
         }
         found.restoration.downloads = directory.directory("_deps").is_some();
+        found
+            .review
+            .extend(also_holds(&foreign::in_build(directory), "the build"));
         match source_now.filter(|at| at.join("CMakeLists.txt").is_file()) {
             None => {
                 let detail = "The source that it was built from is not there any more.";

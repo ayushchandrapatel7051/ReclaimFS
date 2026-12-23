@@ -18,6 +18,9 @@ reclaimfs-core = { path = "crates/reclaimfs-core" }
 
 blake3 = "1.8"
 clap = { version = "4.6", features = ["derive"] }
+# The shell completions and the man page that the packages install, made from the arguments themselves.
+clap_complete = "4.6"
+clap_mangen = "0.3"
 dua-core = "7.1"
 fiemap = "0.2"
 # Local dates for the command line: the zone from TZ or /etc/localtime, its rules from the system.

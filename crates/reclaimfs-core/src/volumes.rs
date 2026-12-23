@@ -17,7 +17,9 @@ use thiserror::Error;
 use deadline::Measurements;
 pub use key::key as lasting_key;
 pub(crate) use key::key;
-pub(crate) use mountinfo::{DeviceNumber, Mount};
+pub(crate) use mountinfo::{
+    DeviceNumber, Mount, parse as parse_mount_table, unescape as unescape_mount_field,
+};
 
 /// The mounts visible to this process, in the format described by `proc_pid_mountinfo(5)`.
 const MOUNT_TABLE: &str = "/proc/self/mountinfo";
@@ -539,6 +541,7 @@ mod tests {
             read_only: false,
             file_system: "ext4".into(),
             source: "/dev/sda1".into(),
+            super_options: "rw".into(),
         };
         let table = std::fs::read(MOUNT_TABLE).unwrap();
         let root_id = mountinfo::parse(&table)

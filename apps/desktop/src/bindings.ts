@@ -1345,6 +1345,11 @@ export type SettingsReport = {
  */
 file: string,
 /**
+ * The folder `reclaimfs-data` next to the program that holds everything, for display only.
+ * `None` if the app is not portable.
+ */
+portableFolder: string | null,
+/**
  * What scans leave out: an absolute path, or a name in which `*` and `?` stand for other characters.
  */
 exclude: Array<string>,
@@ -1601,4 +1606,4 @@ detail: string | null, };
 /**
  * Where something is that was to be moved to the trash.
  */
-export type Whereabouts = "inTrash" | "gone" | "restored" | "purged" | "partlyPurged" | "unreachable" | "notMoved" | "lost";
+export type Whereabouts = "inTrash" | "gone" | "restored" | "purged" | "partlyPurged" | "unreachable" | "elsewhere" | "notMoved" | "lost";

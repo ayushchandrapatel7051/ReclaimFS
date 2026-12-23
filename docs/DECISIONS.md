@@ -148,10 +148,10 @@ A small implementation of the FreeDesktop.org specification inside `reclaimfs-cl
 
 ### 22. Two tools for UI tests
 
-Playwright tests the UI in a browser with mocked IPC, and uses the Google Chrome that is installed. WebdriverIO tests the packaged app.
+Playwright tests the UI in a browser with mocked IPC, and uses the Google Chrome that is installed. The packaged app is tested with the runner of Playwright too, without its browser: a small client of the WebDriver protocol in `apps/desktop/e2e-app/` talks to the WebKitWebDriver of the system. There is no `tauri-driver`, no WebDriver library and nothing in the program for the tests. The client sets `TAURI_AUTOMATION` and `TAURI_WEBVIEW_AUTOMATION`, as `tauri-driver` does.
 
-**Why:** Playwright cannot attach to the WebKitGTK view that Tauri uses on Linux. The browsers that it would download are several hundred megabytes, and its WebKit is a build of its own, so it would not say more about the real app. The runners of GitHub come with Chrome.
-**Changes if:** Playwright learns to attach to WebKitGTK, or the runners no longer come with Chrome.
+**Why:** Playwright cannot attach to the WebKitGTK view that Tauri uses on Linux. The tests need a dozen requests of the protocol, for which a library such as `webdriverio` would add many packages, and its version 10 asks for newer releases of Node than the project does. The browsers that it would download are several hundred megabytes, and its WebKit is a build of its own, so it would not say more about the real app. The runners of GitHub come with Chrome.
+**Changes if:** Playwright learns to attach to WebKitGTK, the runners no longer come with Chrome, or the tests need much more of the protocol.
 
 ### 23. TypeScript types from `ts-rs`
 
@@ -215,3 +215,38 @@ On filesystems that can share or compress blocks, what a finding frees is "up to
 
 **Why:** tests that compare the promise with the free space of real filesystems failed on Btrfs. For 3,000 small files it gave back a quarter less than their sizes say, and `du` did not notice. Asking `FIEMAP` about every file, as the duplicate search does for a few, would take far too long for a cache with a million of them.
 **Changes if:** a filesystem can say cheaply what a whole directory would give back.
+
+### 32. Portable mode is a folder of our own, not the `.home` of AppImage
+
+A folder `reclaimfs-data` next to the program holds the settings, the database and the data of the web view. It works the same for the AppImage and for a program from an archive.
+
+**Why:** an AppImage can have a folder `<name>.home` next to it, and then the program gets that folder as `HOME`. That moves much more than our data: the trash of the home directory, the caches of developer tools and the projects that ReclaimFS looks for would all be looked for on the stick. Only what ReclaimFS itself remembers should move. A folder that is there but must not be trusted is an error, because going back to the usual place would leave the names of the user's files where the user does not expect them.
+**Changes if:** people need the folder at another place than next to the program. Then an option or a variable would name it.
+
+### 33. Packages are built on Ubuntu 24.04
+
+One build makes the `.deb`, the `.rpm`, the AppImage and the archive with only the command, for x86_64. `scripts/build-packages.sh` refuses a result that needs a glibc newer than 2.39.
+
+**Why:** a program runs with the glibc it was built with and all newer ones, so the oldest supported system has to build it. Ubuntu 24.04 is the oldest one that GitHub offers and that has WebKitGTK 4.1 with the features the window uses. Debian 13 and Fedora 44 are newer. Building once and testing that same file on every system says more than a build for each. Flathub and Snap run a program in a sandbox, in which it could neither see the whole disk nor ask the installed Git and look at the programs that are using a file.
+**Changes if:** Ubuntu 24.04 is too old for a dependency, or there are enough users on ARM for a second build.
+
+### 34. Releases are signed by the workflow that builds them
+
+Each release has `SHA256SUMS` and an attestation from GitHub for every file. The packages themselves are not signed, and there is no package source to add to a system.
+
+**Why:** a key of our own has to be kept, renewed and trusted by hand, and whoever steals it can sign anything. The attestation needs no key: it says which commit and which workflow made the file, and `gh attestation verify` checks it, also offline. `apt` and `dnf` install a file from the disk without asking for its signature, also on Fedora 45, where `rpm -i` alone refuses one that has none. So signing the packages would protect nobody who did not check before. ReclaimFS does not look for updates, because it does not use the network.
+**Changes if:** there is a package source of our own, or a distribution takes ReclaimFS in.
+
+### 35. The `.deb` and the `.rpm` are not made by the bundler of Tauri
+
+`scripts/build-packages.sh` puts them together with `dpkg-deb` and `rpmbuild`. The bundler only makes the AppImage, and the script then replaces its start script and its descriptions.
+
+**Why:** the bundler asks every system for media plugins that a window without sound or video does not need, and names the package `reclaim-fs`. It has no place for the command line next to the app, for its manual page and completions, or for the licenses of what is linked in. The script takes the libraries from the programs themselves and stops at one that `packaging/libraries.tsv` does not know. The start script of the bundler sets `LD_LIBRARY_PATH` and `GTK_THEME`. The first would reach every program that we start, so the Git of the system would run with our libraries. The second fixes light or dark at the start, and the window would no longer follow the desktop. Ours sets neither, so each library in the AppImage says itself where it looks for others.
+**Changes if:** the bundler can leave out its plugins and take more files.
+
+### 36. The manual page and the completions come from `clap`
+
+The crates `clap_complete` and `clap_mangen`, in the CLI. `reclaimfs completions <shell>` prints the completions, a hidden command prints the manual page, and `scripts/build-packages.sh` packs both.
+
+**Why:** both are made from the same description of the arguments that the command uses, so they cannot say something else. The two crates are from the authors of `clap`. As a command, they also serve people who build ReclaimFS themselves.
+**Changes if:** the manual page needs more than the help texts say.

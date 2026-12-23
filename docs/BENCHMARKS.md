@@ -13,14 +13,14 @@ Results for the [performance targets](ARCHITECTURE.md#performance-targets). They
 | First scan feedback | under 500 ms | 0.4 ms until the core reports, without the way to the window | yes |
 | UI updates while scanning | 5 to 10 per second | 10 per second, counted in the core | yes |
 | Reaction to cancel | under 200 ms | 0.3 ms, at most 4 ms | yes |
-| Application start | under 2 s | 0.36 s with a warm cache, at most 1.6 s | yes |
+| Application start | under 2 s | [1.0 s](#start) with a warm cache, 1.2 s with a cold one | yes |
 | Opening a directory | under 100 ms | 0.014 ms in the core (95th percentile), at most 28 ms until the window changes | yes |
 | Treemap of 1 million entries | under 500 ms, at most 2,000 tiles | 1.3 ms in the core, 2,000 tiles | yes |
-| Looking for projects in 1 million entries | under 1 s, without the time that Git needs | [0.12 s](#projects) | yes |
+| Looking for projects in 1 million entries | under 1 s, without the time that Git needs | [0.16 s](#projects) | yes |
 | Looking for duplicates | at most 200 MB of memory for a million candidates | at most [132 MB](#duplicates) | yes |
 | Saved scans | at most 50 MB per folder | [33 MB](#earlier-scans) after 420 daily scans | yes |
-| Idle memory | under 100 MB of its own | [75 MB](#idle-memory) | yes |
-| Idle CPU | under 1% | 0.02% of one core over 50 seconds | yes |
+| Idle memory | at most 50 MB more than an empty window | [19 to 27 MB more](#idle-memory) | yes, after the goal was changed |
+| Idle CPU | under 1% | 0.04% of one core over 5 minutes | yes |
 
 ## Scanner
 
@@ -77,6 +77,8 @@ Questions to the finished scan of the tree above. Its fullest directory has 8,01
 | Files of 100 MiB or more | 5 times | 2.3 ms | 3.5 ms |
 | The 1,000 largest of all files | 5 times | 64 ms | 79 ms |
 
+When this was measured again for v0.1, the last question took 46 to 59 ms in eleven of 13 series, and 230 ms in the other two. The reason is not known.
+
 ```bash
 cargo run --release -p reclaimfs-core --example bench_explore -- target/tree-1m
 ```
@@ -85,15 +87,15 @@ In the window, with the same tree, the picture changed 11 to 28 ms after a key w
 
 ## Projects
 
-How long the analysis takes after a scan, as the median of five runs. The slowest run took at most 7% longer.
+How long the analysis takes after a scan, as the median of five runs. The slowest run took at most 23% longer.
 
 | Tree | Entries | Time |
 |---|---:|---:|
-| The tree above, which has no projects | 1,000,001 | 123 ms |
-| 40 repositories, each with 2,500 tracked files and 300 npm packages | 328,161 | 240 ms |
-| The same with every `.git` renamed, so that Git is not asked | 328,161 | 82 ms |
+| The tree above, which has no projects | 1,000,001 | 157 to 168 ms in three series |
+| 40 repositories, each with 2,500 tracked files and 300 npm packages | 333,921 | 225 and 289 ms in two series |
+| The same with every `.git` renamed, so that Git is not asked | 333,921 | 132 ms |
 
-Asking Git takes most of the time where there are repositories. Eight are asked at once, and a repository that needs more than 20 seconds counts as unknown.
+This includes the look for files in packages and build output that their tools did not write, which was not there when the analysis was first measured: it needed 123 ms for the first tree then. Asking Git takes a good part of the time where there are repositories. Eight are asked at once, and a repository that needs more than 20 seconds counts as unknown.
 
 `bench_explore` measures this too. The 40 repositories were made for this measurement and are not in the repository.
 
@@ -171,21 +173,36 @@ cargo test --release -p reclaimfs-core --lib -- --ignored --nocapture measure_sn
 
 ## Desktop app
 
-Measured on a virtual X server without a graphics card.
+### Start
 
-**Start** is the time until the first volume bar is on screen. The median of 22 starts after Phase 1 was 0.36 s, and it is the same after Phases 2 and 3. The first start after other work took 1.6 s. About one start in four took half a second longer than the rest, always by the same amount. The reason is not known.
+The time from the start of the process until the first page is complete, with the list of volumes. For a cold start, the program and every library, font and data file that it has open were removed from the cache before, except for what other running programs were using.
+
+| Screen | Cache | Median | Range | Starts |
+|---|---|---:|---:|---:|
+| GNOME on Wayland, with the graphics card, without a monitor | warm | 0.99 s | 0.74 to 1.12 s | 10 |
+| | cold | 1.15 s | 1.01 to 1.20 s | 10 |
+| Virtual X server | warm | 1.31 s | 1.19 to 1.40 s | 11 |
+| | cold | 1.48 s | 1.41 to 1.67 s | 8 |
+
+On the virtual X server, WebKit first tries to draw with the graphics card. With `WEBKIT_DISABLE_DMABUF_RENDERER=1` it does not, and the median of four starts there was 0.67 s. After Phase 1 this section said 0.36 s. That was the time until the first volume bar appeared, on a virtual X server and with another setup, so the two numbers cannot be compared.
 
 ### Idle memory
 
+What nothing but the app uses, 60 seconds after the start, with no scan loaded. The empty window shows a page with a single dot in WebKitGTK. Both ran at the same time in GNOME on Wayland, with the graphics card and without a monitor. The app was measured twice.
+
 | Process | ReclaimFS | Empty window |
 |---|---:|---:|
-| Application | 28 MiB | not comparable |
-| WebKit, page | 37 MiB | 22 MiB |
-| WebKit, network | 7 MiB | 7 MiB |
-| Together | 72 MiB (75 MB) | |
+| Application | 44 and 44 MiB | 45 MiB |
+| WebKit, page | 63 and 70 MiB | 44 MiB |
+| WebKit, network | 7 and 7 MiB | 7 MiB |
+| Together | 115 and 123 MiB (121 and 129 MB) | 97 MiB (102 MB) |
+| Together, with `WEBKIT_DISABLE_DMABUF_RENDERER=1` | 77 MiB (81 MB) | 57 MiB (59 MB) |
 
-This is the memory that nothing but the app uses, 60 seconds after the start, with no scan loaded. The empty window shows a blank page in WebKitGTK.
+**Why the goal is a difference.** It has changed twice:
 
-**Why libraries do not count.** The first goal was 150 MB for everything, including the libraries of WebKitGTK and GTK. Linux shares those between all programs that use them, so our part depends on what else is running: the same app measured between 155 and 230 MiB on the same computer. It was also out of reach, because the application and the two WebKit processes of an empty window already needed 160 MB. The new goal counts only what a change in ReclaimFS can improve.
+- The first goal was 150 MB for everything, including the libraries of WebKitGTK and GTK. Linux shares those between all programs that use them, so our part depends on what else is running: the same app measured between 155 and 230 MiB on the same computer.
+- The second goal was 100 MB of memory that nothing else uses. The app met it with 75 MB on a virtual X server on which WebKit did not use the graphics card. On a normal desktop WebKit does, and then an empty window alone needs 102 MB. On a virtual X server where WebKit draws in software although it tries the card, the app took between 101 and 208 MB.
+
+What WebKit and the graphics driver need is not in the hands of ReclaimFS. So the goal now is what the app adds to an empty window on the same screen: 19 to 27 MB.
 
 An open result of a million entries adds about 125 MiB: 89 MiB for the scan tree and what belongs to it, and the rest for the page.

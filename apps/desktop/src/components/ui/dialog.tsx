@@ -10,7 +10,11 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content>) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50" />
+      {/*
+        Not the Overlay of Radix: its scroll lock adds a style element, which the content security
+        policy of the program blocks. index.css locks the scrolling instead.
+      */}
+      <div aria-hidden className="fixed inset-0 z-50 bg-black/50" />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(

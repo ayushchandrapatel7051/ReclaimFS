@@ -7,13 +7,25 @@ use std::path::Path;
 /// Where udev links the block devices by the UUIDs of their filesystems.
 const BY_UUID: &str = "/dev/disk/by-uuid";
 
-/// Filesystems whose inode numbers or ids are new after a restart, or are given out by another
-/// machine. `fuse` and `fuse.*` belong here too: what is behind them is unknown, and `sshfs` is one of
-/// them. `fuseblk`, which is on a local disk, does not.
-const NOT_LASTING: [&str; 14] = [
-    "tmpfs", "ramfs", "devtmpfs", "overlay", "nfs", "nfs4", "cifs", "smb3", "ceph", "9p", "afs",
-    "virtiofs", "lustre", "fuse",
+/// Filesystems that keep the number of a file on the disk, so it is the same after a restart or after
+/// the drive was plugged in again. Nothing gets on this list without knowing that.
+///
+/// - ext2 to ext4, XFS, F2FS, JFS and NILFS2 find a file on the disk by its inode number.
+/// - Btrfs, bcachefs and ZFS store the number with the file in their trees.
+/// - NTFS: the number is that of the file's record on the disk, in `ntfs3`
+///   (`fs/ntfs3/inode.c`, `ntfs_set_inode`) and in NTFS-3G (`st_ino = ni->mft_no`).
+///
+/// FAT and exFAT have no such numbers. Linux makes them up while the volume is mounted:
+/// `inode->i_ino = iunique(...)` in `fs/fat/inode.c` and `fs/exfat/inode.c`. For the network,
+/// memory and most of FUSE nothing is known, and `overlay` takes them from what lies under it.
+const LASTING: [&str; 12] = [
+    "ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "bcachefs", "f2fs", "jfs", "nilfs2", "ntfs",
+    "ntfs3",
 ];
+
+/// What the mount table calls a FUSE filesystem on a block device. NTFS-3G is one, and so is the FUSE
+/// driver of exFAT, which numbers files as it likes.
+const FUSE_ON_A_DISK: &str = "fuseblk";
 
 /// The key of the filesystem that holds `path`, for what is remembered of its files by their inode
 /// numbers. `None` if the filesystem has nothing that tells it from others after a restart.
@@ -32,16 +44,27 @@ fn key_in(path: &Path, by_uuid: &Path) -> Option<String> {
         .filter(|mount| path.starts_with(&mount.target))
         .max_by_key(|mount| mount.target.as_os_str().len())?
         .file_system;
+    let device = fs::metadata(&path).ok()?.dev();
+    if file_system == FUSE_ON_A_DISK {
+        return uuid(by_uuid, device)
+            .filter(|uuid| is_of_ntfs(uuid))
+            .map(|uuid| format!("uuid:{uuid}"));
+    }
     if !is_lasting(&file_system) {
         return None;
     }
-    uuid(by_uuid, fs::metadata(&path).ok()?.dev())
+    uuid(by_uuid, device)
         .map(|uuid| format!("uuid:{uuid}"))
         .or_else(|| fsid(rustix::fs::statvfs(&path).ok()?.f_fsid))
 }
 
 fn is_lasting(file_system: &str) -> bool {
-    !NOT_LASTING.contains(&file_system) && !file_system.starts_with("fuse.")
+    LASTING.contains(&file_system)
+}
+
+/// The UUID of NTFS has 16 hexadecimal digits. That of FAT and exFAT is like `1A2B-3C4D`.
+fn is_of_ntfs(uuid: &str) -> bool {
+    uuid.len() == 16 && uuid.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// The name in `by_uuid` of the block device with this number. Btrfs gives its files a device number
@@ -98,7 +121,7 @@ mod tests {
 
     #[test]
     fn filesystems_that_forget_their_numbers_have_no_key() {
-        for name in ["ext4", "xfs", "btrfs", "zfs", "bcachefs", "vfat", "fuseblk"] {
+        for name in ["ext4", "xfs", "btrfs", "zfs", "bcachefs", "f2fs", "ntfs3"] {
             assert!(is_lasting(name), "{name}");
         }
         for name in [
@@ -112,8 +135,25 @@ mod tests {
             "virtiofs",
             "fuse",
             "fuse.sshfs",
+            "fuseblk",
+            "something-new",
         ] {
             assert!(!is_lasting(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn fat_forgets_its_numbers() {
+        for name in ["vfat", "msdos", "exfat"] {
+            assert!(!is_lasting(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn behind_fuse_only_ntfs_keeps_its_numbers() {
+        assert!(is_of_ntfs("01D2A3B4C5D6E7F8"));
+        for uuid in ["1A2B-3C4D", "", "01D2A3B4C5D6E7F", "01D2A3B4-C5D6E7F8"] {
+            assert!(!is_of_ntfs(uuid), "{uuid}");
         }
     }
 

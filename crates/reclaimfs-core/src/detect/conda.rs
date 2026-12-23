@@ -1,12 +1,16 @@
 //! Recognises environments and packages of Conda.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
+use serde::Deserialize;
+
 use super::finding::{Ecosystem, Group, Issue, IssueKind, Recognised, Restoration, is_plain_word};
-use super::python::{also_holds, installed, local_issue, local_packages};
+use super::python::{foreign_packages, installed, local_issue, local_packages};
+use super::strangers::{also_holds, is_one_of, strangers};
 use super::view::DirView;
 use super::{Clue, Detector};
-use crate::tree::Kind;
+use crate::tree::{Kind, NodeRef};
 
 pub(super) const DETECTORS: &[&dyn Detector] = &[&Environment, &Packages];
 
@@ -99,12 +103,36 @@ impl Detector for Environment {
             .collect();
         files.sort_unstable();
         found.review.extend(also_holds(&files, "Conda"));
+        // Only then can it be of low risk, and reading what each package holds takes a while.
+        if manifest.is_some() && project.is_some_and(|project| project.has_file("conda-lock.yml")) {
+            found
+                .review
+                .extend(foreign_packages(directory, &files_of_conda(directory)));
+        }
         let name = directory.name();
         if is_named && is_plain_word(name) {
             found.cleanup = Some(format!("conda env remove --name {name}"));
         }
         Some(found)
     }
+}
+
+/// The files that Conda put into an environment, as it notes them for each package.
+fn files_of_conda(environment: DirView<'_>) -> BTreeSet<String> {
+    #[derive(Deserialize)]
+    struct Package {
+        files: Vec<String>,
+    }
+    let Some(meta) = environment.directory("conda-meta") else {
+        return BTreeSet::new();
+    };
+    meta.node()
+        .children()
+        .filter_map(|entry| entry.name().to_str())
+        .filter(|name| Path::new(name).extension().is_some_and(|end| end == "json"))
+        .filter_map(|name| serde_json::from_slice::<Package>(&meta.read(name)?).ok())
+        .flat_map(|package| package.files)
+        .collect()
 }
 
 /// The names of the packages that the user asked for, as the history tells it.
@@ -161,6 +189,29 @@ impl Detector for Packages {
         found.evidence = vec!["It is the pkgs folder of Conda, with its list of downloads.".into()];
         found.restoration.downloads = true;
         found.cleanup = Some("conda clean --packages --tarballs".into());
+        let own = ["urls", "urls.txt", "*.partial", ".cph_*"];
+        // Downloads are called `name-version-build`.
+        let is_download = |entry: NodeRef<'_>| {
+            is_one_of(entry, &["*.conda", "*.tar.bz2"])
+                && entry.name().to_string_lossy().matches('-').count() >= 2
+        };
+        found.review = strangers(directory, "Conda", |entry| {
+            is_one_of(entry, &own)
+                || is_download(entry)
+                // The index of the channels, and the packages, which all hold `info/index.json`.
+                || entry.kind() == Kind::Directory
+                    && entry.name().to_str().is_some_and(|name| {
+                        name == "cache"
+                            || name == ".trash"
+                            || name.starts_with(".cph_")
+                            || entry.children().next().is_none()
+                            || entry
+                                .child("info".as_ref())
+                                .is_some_and(|info| info.child("index.json".as_ref()).is_some())
+                    })
+        })
+        .into_iter()
+        .collect();
         Some(found)
     }
 }
@@ -213,6 +264,44 @@ mod tests {
         assert_eq!(local.group, Group::Dependencies);
         assert_eq!((local.issues.len(), local.review.len()), (0, 0));
         assert_eq!(local.cleanup, None);
+    }
+
+    #[test]
+    fn what_neither_conda_nor_pip_put_into_an_environment_is_said() {
+        let sample = Sample::new(&[
+            ("web-app/environment.yml", ""),
+            ("web-app/conda-lock.yml", ""),
+            ("web-app/env/conda-meta/history", HISTORY),
+            (
+                "web-app/env/conda-meta/a-1.0-0.json",
+                r#"{"files": ["bin/a", "lib/python3.12/site-packages/a.py"]}"#,
+            ),
+            ("web-app/env/bin/a", ""),
+            ("web-app/env/lib/python3.12/site-packages/a.py", ""),
+        ]);
+        let said = |sample: &Sample| sample.recognise(DETECTORS)["web-app/env"].review.clone();
+        assert_eq!(said(&sample), [""; 0]);
+        sample.add("web-app/env/bin/backup.sh", "");
+        assert_eq!(
+            said(&sample),
+            ["It also holds bin/backup.sh, which Python did not put there."]
+        );
+    }
+
+    #[test]
+    fn what_does_not_fit_the_packages_of_conda_is_said() {
+        let sample = Sample::new(&[
+            ("conda/condabin/conda", ""),
+            ("conda/pkgs/urls.txt", ""),
+            ("conda/pkgs/cache/a.json", ""),
+            ("conda/pkgs/a-1.0-0/info/index.json", ""),
+            ("conda/pkgs/a-1.0-0.conda", ""),
+            ("conda/pkgs/thesis/chapter.txt", ""),
+        ]);
+        assert_eq!(
+            sample.recognise(DETECTORS)["conda/pkgs"].review,
+            ["It also holds thesis, which Conda did not put there."]
+        );
     }
 
     #[test]

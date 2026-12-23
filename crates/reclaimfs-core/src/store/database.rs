@@ -29,6 +29,8 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("1-hashes.sql"),
     include_str!("2-snapshots.sql"),
     include_str!("3-cleanup.sql"),
+    include_str!("4-computer.sql"),
+    include_str!("5-removals.sql"),
 ];
 
 /// Opens the database at `path` and returns it with the path that it was opened by.

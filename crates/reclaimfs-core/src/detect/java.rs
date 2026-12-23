@@ -6,9 +6,12 @@ use super::finding::{
     Confidence, Ecosystem, Group, Installed, Issue, IssueKind, Recognised, Restoration,
     is_plain_word,
 };
+use super::strangers::also_holds;
 use super::view::DirView;
 use super::{Clue, Detector};
 use crate::tree::Kind;
+
+mod foreign;
 
 pub(super) const DETECTORS: &[&dyn Detector] = &[
     &MavenTarget,
@@ -72,6 +75,7 @@ impl Detector for MavenTarget {
         let is_module = project
             .parent()
             .is_some_and(|around| around.has_file("pom.xml"));
+        let pom = project.read_text("pom.xml").unwrap_or_default();
         found.issues = changing_versions(project, "pom.xml", |pom| {
             pom_asks_for_changing(&without_own_version(pom, is_module))
         });
@@ -80,6 +84,9 @@ impl Detector for MavenTarget {
             downloads: true,
         };
         found.cleanup = Some("mvn clean".into());
+        found
+            .review
+            .extend(also_holds(&foreign::in_maven(directory, &pom), "Maven"));
         Some(found)
     }
 }
@@ -114,8 +121,31 @@ impl Detector for GradleBuild {
             downloads: true,
         };
         found.cleanup = Some(format!("{gradle} clean"));
+        found.review.extend(also_holds(
+            &foreign::in_gradle_build(directory, &gradle_names(project)),
+            "Gradle",
+        ));
         Some(found)
     }
+}
+
+/// The names that the archives of a project start with: its folder, and what the settings call it.
+fn gradle_names(project: DirView<'_>) -> Vec<String> {
+    let settings = ["settings.gradle", "settings.gradle.kts"]
+        .iter()
+        .find_map(|name| project.read_text(name))
+        .unwrap_or_default();
+    let called = settings.lines().find_map(|line| {
+        let value = line.trim().strip_prefix("rootProject.name")?;
+        let value = value.trim().strip_prefix('=')?.trim();
+        Some(value.trim_matches(['\'', '"']).to_owned())
+    });
+    let folder = Some(project.name().to_owned());
+    [folder, called]
+        .into_iter()
+        .flatten()
+        .filter(|name| !name.is_empty())
+        .collect()
 }
 
 /// How Gradle is called in a project. In a build of several projects the wrapper lies further up.
@@ -302,6 +332,9 @@ impl Detector for GradleProjectCache {
             format!("It holds {mark}, which Gradle writes."),
             "A Gradle build or settings file is next to it.".into(),
         ];
+        found
+            .review
+            .extend(also_holds(&foreign::in_project_cache(directory), "Gradle"));
         Some(found)
     }
 }
@@ -338,6 +371,9 @@ impl Detector for GradleCache {
         let mut found = recognised("Gradle cache", Group::Cache);
         found.evidence = vec![format!("It holds {mark}, which Gradle writes.")];
         found.restoration.downloads = true;
+        found
+            .review
+            .extend(also_holds(&foreign::in_shared_cache(directory), "Gradle"));
         Some(found)
     }
 }

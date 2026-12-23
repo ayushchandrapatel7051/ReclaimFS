@@ -12,7 +12,7 @@ use std::path::{Component, Path};
 use rustix::fs::OFlags;
 
 use super::recheck::GitNow;
-use super::{LeftOut, PlanItem, Subject, protection_of_place};
+use super::{Contents, LeftOut, PlanItem, Subject, protection_of_place};
 use crate::detect::{Analysis, AnalysisOptions, Reclaimable, Restoration, Risk, found_by_path};
 use crate::duplicates::Duplicates;
 use crate::scan::Scan;
@@ -27,6 +27,10 @@ const BACKUP_MARKS: [&[&str]; 2] = [
 ];
 /// How the `README` in a repository of Borg starts.
 const BORG_README: &[u8] = b"This is a Borg";
+/// Folders that the system empties by itself, at a restart or after some days.
+const EMPTIED: [&str; 4] = ["/tmp", "/var/tmp", "/run", "/dev/shm"];
+/// The numbers of the filesystems that are gone after a restart, from `linux/magic.h`: tmpfs and ramfs.
+const IN_MEMORY: [i64; 2] = [0x0102_1994, 0x8584_58f6];
 const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
 
 /// What is needed to look at picked files.
@@ -174,6 +178,7 @@ fn add_items(
             reasons: vec!["Only you know which copy you need.".into()],
             evidence: vec![evidence.clone()],
             restoration: Restoration::default(),
+            contents: Some(Contents::of(*node)),
         });
     }
 }
@@ -267,6 +272,8 @@ impl Context<'_> {
         let going: Vec<_> = removed.iter().filter_map(|&node| identity(node)).collect();
         let volume = going.first().map(|&(volume, _)| volume);
         let mut goes_too = false;
+        let mut is_temporary = false;
+        let is_lasting = removed.iter().any(|node| !is_short_lived(&node.path()));
         let best = others
             .iter()
             .flatten()
@@ -277,6 +284,10 @@ impl Context<'_> {
                     return None;
                 }
                 if is_in_trash(&path) || open_as_scanned(node).is_err() {
+                    return None;
+                }
+                if is_lasting && is_short_lived(&path) {
+                    is_temporary = true;
                     return None;
                 }
                 let found = identity(node)?;
@@ -290,6 +301,9 @@ impl Context<'_> {
         best.map(|(_, node)| node).ok_or(if goes_too {
             "The other files with this content go with what else you picked, or cannot be read. So \
              this one stays."
+        } else if is_temporary {
+            "The other files with this content are in memory or in a folder for temporary files, which \
+             the system empties. So this one stays."
         } else {
             "The other files with this content can no longer be read, or are in the trash. So this \
              one stays."
@@ -377,6 +391,13 @@ fn open_to_read(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
+/// Whether the system removes it by itself some day. Such a copy is none that stays, unless the one that
+/// goes is no better.
+fn is_short_lived(path: &Path) -> bool {
+    EMPTIED.iter().any(|folder| path.starts_with(folder))
+        || rustix::fs::statfs(path).is_ok_and(|found| IN_MEMORY.contains(&found.f_type))
+}
+
 /// Whether it lies in a trash folder. What is there is on its way out and stays for nobody.
 fn is_in_trash(path: &Path) -> bool {
     let mut before = None;
@@ -391,4 +412,34 @@ fn is_in_trash(path: &Path) -> bool {
         before = Some(name);
         found
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_system_empties_by_itself_is_known_by_its_place_or_its_filesystem() {
+        for path in [
+            "/tmp/a/photo.jpg",
+            "/var/tmp/photo.jpg",
+            "/dev/shm/x",
+            "/run/user/0/x",
+        ] {
+            assert!(is_short_lived(Path::new(path)), "{path}");
+        }
+        for path in [
+            "/data/tmp/photo.jpg",
+            "/tmpfiles/photo.jpg",
+            env!("CARGO_MANIFEST_DIR"),
+        ] {
+            assert!(!is_short_lived(Path::new(path)), "{path}");
+        }
+        // Mounted on every system that runs systemd, and in memory.
+        let in_memory = Path::new("/sys/fs/cgroup/../../../dev/shm");
+        if rustix::fs::statfs("/dev/shm").is_ok_and(|found| found.f_type == 0x0102_1994) {
+            assert!(!EMPTIED.iter().any(|folder| in_memory.starts_with(folder)));
+            assert!(is_short_lived(in_memory));
+        }
+    }
 }

@@ -128,6 +128,8 @@ pub struct LinkedFile {
     pub number: u32,
     /// Disk space in use. It is free only when all names are removed.
     pub allocated_bytes: u64,
+    /// How long it is.
+    pub length_bytes: u64,
     /// How many names the filesystem says it has. Some can be outside the scanned directory.
     pub names: u64,
 }
@@ -328,9 +330,11 @@ impl TreeBuilder {
                 .iter()
                 .copied()
                 .min_by(|&a, &b| self.compare_paths(a, b));
+            let first_node = first.map(|id| &self.nodes[id.index()]);
             files.push(LinkedFile {
                 number,
-                allocated_bytes: first.map_or(0, |id| self.nodes[id.index()].allocated),
+                allocated_bytes: first_node.map_or(0, |node| node.allocated),
+                length_bytes: first_node.map_or(0, |node| node.apparent),
                 names,
             });
             for id in found {

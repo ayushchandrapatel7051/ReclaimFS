@@ -28,6 +28,7 @@ mod repositories;
 mod risk;
 mod rust;
 mod sensitive;
+mod strangers;
 mod survey;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -45,7 +46,7 @@ use thiserror::Error;
 
 pub use categories::{Category, CategoryTotal};
 pub use finding::{Confidence, Ecosystem, Finding, Group, Issue, IssueKind, Restoration, Risk};
-pub(crate) use in_use::programs_using;
+pub use in_use::programs_using;
 pub use measure::{Reclaimable, reclaimable};
 pub use places::Places;
 pub use projects::{GitState, Project};
@@ -346,6 +347,11 @@ fn surroundings(
     for (root, reason) in repositories.objections_inside() {
         if let Some(position) = holding(scan.tree.node(root)) {
             all[position].protected.push(reason);
+        }
+    }
+    for (item, doubt) in repositories.doubts_inside() {
+        if let Some(position) = holding(scan.tree.node(*item)) {
+            all[position].review.push(doubt.clone());
         }
     }
     for &id in &survey.boundaries {

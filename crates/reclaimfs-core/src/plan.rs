@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::detect::{Analysis, AnalysisOptions, Finding, Reclaimable, Restoration, Risk};
 use crate::duplicates::Duplicates;
 use crate::scan::Scan;
-use crate::tree::NodeId;
+use crate::tree::{Kind, NodeId, NodeRef};
 
 pub use protected::protection_of_place;
 pub use recheck::{Recheck, RecheckError};
@@ -75,6 +75,41 @@ pub struct PlanItem {
     pub evidence: Vec<String>,
     /// What brings it back once it is gone for good.
     pub restoration: Restoration,
+    /// What the scan saw in it. If something else is there now, all of the above may be wrong. `None` if
+    /// it could not read everything.
+    #[serde(skip)]
+    #[cfg_attr(feature = "typescript", ts(skip))]
+    pub contents: Option<Contents>,
+}
+
+/// How much is in an item, to notice that it has changed since the scan. Neither number depends on when
+/// the filesystem writes something out, as the disk space does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Contents {
+    /// Files, folders and everything else, the item included.
+    pub entries: u64,
+    /// The lengths of all files. One with several names counts once.
+    pub length_bytes: u64,
+}
+
+impl Contents {
+    fn of(node: NodeRef<'_>) -> Self {
+        let mut contents = Self::default();
+        let mut seen = HashSet::new();
+        for node in std::iter::once(node).chain(node.descendants()) {
+            contents.entries += 1;
+            if node.kind() != Kind::File {
+                continue;
+            }
+            let length_bytes = match node.linked_file() {
+                Some(file) if !seen.insert(file.number) => 0,
+                Some(file) => file.length_bytes,
+                None => node.apparent_bytes(),
+            };
+            contents.length_bytes = contents.length_bytes.saturating_add(length_bytes);
+        }
+        contents
+    }
 }
 
 /// What an item of a plan is.
@@ -193,7 +228,7 @@ pub fn propose(
                 .ok_or_else(|| {
                     vec!["It was not recognised as something that can be removed.".into()]
                 })
-                .and_then(|finding| of_finding(finding, options)),
+                .and_then(|finding| of_finding(finding, node, options)),
             Choice::Copy(id) => {
                 picked_copies.push(id);
                 continue;
@@ -267,7 +302,11 @@ fn reclaimable_of(scan: &Scan, findings: Vec<NodeId>, copies: &copies::Copies) -
 }
 
 /// The item for a finding, or why it stays.
-fn of_finding(finding: &Finding, options: &AnalysisOptions) -> Result<PlanItem, Vec<String>> {
+fn of_finding(
+    finding: &Finding,
+    node: NodeRef<'_>,
+    options: &AnalysisOptions,
+) -> Result<PlanItem, Vec<String>> {
     if finding.risk == Risk::Protected {
         return Err(finding.reasons.clone());
     }
@@ -286,6 +325,7 @@ fn of_finding(finding: &Finding, options: &AnalysisOptions) -> Result<PlanItem, 
         reasons: finding.reasons.clone(),
         evidence: finding.evidence.clone(),
         restoration: finding.restoration.clone(),
+        contents: finding.complete.then(|| Contents::of(node)),
     })
 }
 

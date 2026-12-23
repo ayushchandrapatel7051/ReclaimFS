@@ -1,0 +1,137 @@
+name: Packages
+
+# Builds what people download and tests it on clean systems. CI and the release both call this, so a
+# release is tested the same way as every commit on main. It reads the repository and nothing else.
+on:
+  workflow_call:
+    outputs:
+      checksums:
+        description: sha256sum lines of the files in the artifact "packages"
+        value: ${{ jobs.build.outputs.checksums }}
+      inventory-checksums:
+        description: sha256sum line of the file in the artifact "inventory"
+        value: ${{ jobs.build.outputs.inventory-checksums }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # One order for the file names, so that lists of checksums can be compared as text.
+  LC_ALL: C.UTF-8
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build
+    # The oldest system that is supported: its glibc is the oldest that the programs run with.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      checksums: ${{ steps.checksums.outputs.packages }}
+      inventory-checksums: ${{ steps.checksums.outputs.inventory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          xargs -a scripts/apt-packages.txt sudo apt-get install -y --no-install-recommends
+          # For the packages, and to check their descriptions.
+          sudo apt-get install -y --no-install-recommends appstream desktop-file-utils file rpm
+      # No cache in this job: another workflow could have put something into it.
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci
+        working-directory: apps/desktop
+      - run: scripts/build-packages.sh
+      # What the list of dependencies of a release is written from. It is made here, because it needs
+      # cargo and Vite, which the job that signs must not run.
+      - name: List what is in the packages
+        run: |
+          mkdir -p target/inventory
+          python3 -I scripts/components.py inventory target/packages target/inventory/inventory.json
+      - name: Note the checksums
+        id: checksums
+        run: |
+          {
+            echo 'packages<<END'
+            (cd target/packages && sha256sum -- *)
+            echo 'END'
+            echo "inventory=$(cd target/inventory && sha256sum -- inventory.json)"
+          } >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: target/packages/
+          if-no-files-found: error
+          # The files are compressed already.
+          compression-level: 0
+          # A job that is started again replaces what it uploaded before.
+          overwrite: true
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: inventory
+          path: target/inventory/inventory.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  test:
+    name: Test on ${{ matrix.system }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The name of an artifact cannot hold the colon of an image name.
+        include:
+          - { system: "ubuntu:24.04", name: ubuntu-24.04 }
+          - { system: "ubuntu:26.04", name: ubuntu-26.04 }
+          - { system: "debian:13", name: debian-13 }
+          - { system: "fedora:44", name: fedora-44 }
+          - { system: "fedora:45", name: fedora-45 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci
+        working-directory: apps/desktop
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: target/packages
+      - name: Check that these are the files that were built
+        env:
+          EXPECTED: ${{ needs.build.outputs.checksums }}
+        run: |
+          diff <(printf '%s\n' "$EXPECTED") <(cd target/packages && sha256sum -- *)
+          # An artifact does not keep the right to run a file.
+          chmod +x target/packages/*.AppImage
+      - name: Install and test without a network
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: scripts/test-packages.sh "$SYSTEM" target/packages
+      - name: Keep what the failed tests left
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-packages-${{ matrix.name }}
+          path: target/test-packages/
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7

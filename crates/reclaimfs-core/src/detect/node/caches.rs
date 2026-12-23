@@ -3,8 +3,10 @@
 use std::path::Path;
 
 use super::super::finding::{Ecosystem, Group, Recognised, Restoration};
+use super::super::strangers::{also_holds, is_one_of, strangers};
 use super::super::view::DirView;
 use super::super::{Clue, Detector};
+use crate::tree::{Kind, NodeRef};
 
 fn cache(title: &'static str, evidence: &str, cleanup: Option<&str>) -> Recognised {
     let mut found = Recognised::new(title, Group::Cache, Ecosystem::Node);
@@ -15,6 +17,15 @@ fn cache(title: &'static str, evidence: &str, cleanup: Option<&str>) -> Recognis
         downloads: true,
     };
     found
+}
+
+/// Says what lies at the top of a cache that does not have the form of what its tool writes there.
+fn others<'a>(
+    directory: DirView<'a>,
+    tool: &str,
+    is_own: impl Fn(NodeRef<'a>) -> bool,
+) -> Vec<String> {
+    strangers(directory, tool, is_own).into_iter().collect()
 }
 
 fn any_entry(directory: DirView<'_>, matches: impl Fn(&str) -> bool) -> bool {
@@ -39,11 +50,16 @@ impl Detector for Npm {
         directory.directory("content-v2")?;
         directory.directory("index-v5")?;
         let evidence = "It holds content-v2 and index-v5, as the cache of npm does.";
-        Some(cache(
-            "npm cache",
-            evidence,
-            Some("npm cache clean --force"),
-        ))
+        let mut found = cache("npm cache", evidence, Some("npm cache clean --force"));
+        let own = [
+            "content-v2/",
+            "index-v5/",
+            "tmp/",
+            "_lastverified",
+            "CACHEDIR.TAG",
+        ];
+        found.review = others(directory, "npm", |entry| is_one_of(entry, &own));
+        Some(found)
     }
 }
 
@@ -76,7 +92,35 @@ impl Detector for Npx {
             return None;
         }
         let evidence = "Its folders hold packages that npm installed.";
-        Some(cache("Programs that npx downloaded", evidence, None))
+        let mut found = cache("Programs that npx downloaded", evidence, None);
+        let is_hash =
+            |name: &str| name.len() == 16 && name.bytes().all(|byte| byte.is_ascii_hexdigit());
+        let mut foreign: Vec<String> = directory
+            .node()
+            .children()
+            .filter(|entry| {
+                entry.kind() != Kind::Directory || !entry.name().to_str().is_some_and(is_hash)
+            })
+            .map(|entry| entry.name().display().to_string())
+            .collect();
+        let own = [
+            "package.json",
+            "package-lock.json",
+            "node_modules/",
+            "concurrency.lock/",
+        ];
+        for program in directory.directories() {
+            foreign.extend(
+                program
+                    .node()
+                    .children()
+                    .filter(|entry| !is_one_of(*entry, &own))
+                    .map(|entry| format!("{}/{}", program.name(), entry.name().display())),
+            );
+        }
+        foreign.sort_unstable();
+        found.review.extend(also_holds(&foreign, "npx"));
+        Some(found)
     }
 }
 
@@ -105,6 +149,18 @@ impl Detector for PnpmStore {
         let evidence = "It holds files sorted by their hash, as the store of pnpm does.";
         let mut found = cache("pnpm store", evidence, Some("pnpm store prune"));
         found.shares_blocks = true;
+        let own = [
+            "files/",
+            "index/",
+            "links/",
+            "projects/",
+            "server/",
+            "tmp/",
+            "index.db",
+            "index.db-wal",
+            "index.db-shm",
+        ];
+        found.review = others(directory, "pnpm", |entry| is_one_of(entry, &own));
         Some(found)
     }
 }
@@ -129,8 +185,25 @@ impl Detector for YarnClassic {
         let evidence = "It holds packages with their checksums, as the cache of Yarn 1 does.";
         let mut found = cache("Yarn cache", evidence, Some("yarn cache clean"));
         found.shares_blocks = true;
+        // Each package is unpacked into a `node_modules` of its own.
+        found.review = others(directory, "Yarn", |entry| {
+            is_one_of(entry, &[".tmp/"])
+                || is_one_of(entry, &["npm-*/", "yarn-*/"])
+                    && entry.child("node_modules".as_ref()).is_some()
+        });
         Some(found)
     }
+}
+
+/// Whether it is named as Yarn names an archive: a zip with ten digits of a hash between hyphens.
+fn is_archive_of_yarn(entry: NodeRef<'_>) -> bool {
+    let name = entry.name().to_str();
+    let stem = name.and_then(|name| name.strip_suffix(".zip"));
+    entry.kind() == Kind::File
+        && stem.is_some_and(|stem| {
+            stem.split('-')
+                .any(|part| part.len() == 10 && part.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        })
 }
 
 /// The archives of Yarn 2 and newer, for all projects or in one.
@@ -165,7 +238,57 @@ impl Detector for YarnBerry {
         } else {
             "yarn cache clean"
         };
-        Some(cache("Yarn cache", evidence, Some(command)))
+        let mut found = cache("Yarn cache", evidence, Some(command));
+        found.review = others(directory, "Yarn", |entry| {
+            is_one_of(entry, &[".gitignore", "*.zip-*.tmp", "*.flock"]) || is_archive_of_yarn(entry)
+        });
+        Some(found)
+    }
+}
+
+/// Whether Bun made it: a manifest, a package, or a folder that only links to packages.
+fn is_of_bun(entry: NodeRef<'_>) -> bool {
+    let Some(name) = entry.name().to_str() else {
+        return false;
+    };
+    let is_index = |folder: NodeRef<'_>| folder.children().all(|one| one.kind() == Kind::Symlink);
+    let is_package = |folder: NodeRef<'_>, name: &str| {
+        name.contains("@@@")
+            || ["@G@", "@GH@", "@T@"]
+                .iter()
+                .any(|start| name.starts_with(start))
+            || is_index(folder)
+    };
+    match entry.kind() {
+        Kind::File => name.strip_suffix(".npm").is_some_and(|hash| {
+            hash.bytes()
+                .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+        }),
+        Kind::Symlink | Kind::Other => false,
+        // What Bun compiled from TypeScript.
+        Kind::Directory if name == "@t@" => entry.children().all(|one| {
+            Path::new(one.name())
+                .extension()
+                .is_some_and(|end| end == "pile")
+        }),
+        // Where it unpacks.
+        Kind::Directory if name == ".tmp" => true,
+        // A download that did not finish.
+        Kind::Directory if name.starts_with('.') => name
+            .bytes()
+            .skip(1)
+            .take(8)
+            .all(|byte| byte.is_ascii_hexdigit()),
+        Kind::Directory if name.starts_with('@') && !is_package(entry, name) => {
+            entry.children().all(|inner| {
+                inner.kind() == Kind::Directory
+                    && inner
+                        .name()
+                        .to_str()
+                        .is_some_and(|name| is_package(inner, name))
+            })
+        }
+        Kind::Directory => is_package(entry, name),
     }
 }
 
@@ -192,7 +315,9 @@ impl Detector for Bun {
             return None;
         }
         let evidence = "It holds packages and manifests named as Bun names them.";
-        Some(cache("Bun cache", evidence, Some("bun pm cache rm")))
+        let mut found = cache("Bun cache", evidence, Some("bun pm cache rm"));
+        found.review = others(directory, "Bun", is_of_bun);
+        Some(found)
     }
 }
 
@@ -219,6 +344,29 @@ impl Detector for Deno {
         }
         let evidence = "It holds the analysis caches that Deno writes.";
         let mut found = cache("Deno cache", evidence, Some("deno clean"));
+        let own = [
+            "deps/",
+            "dl/",
+            "gen/",
+            "location_data/",
+            "lsp/",
+            "npm/",
+            "origin_data/",
+            "registries/",
+            "remote/",
+            "canary.txt",
+            "deno_history.txt",
+            "latest.txt",
+        ];
+        found.review = others(directory, "Deno", |entry| {
+            // Its databases, such as `v8_code_cache_v2` and what SQLite puts next to it.
+            entry.kind() == Kind::File
+                && entry
+                    .name()
+                    .to_str()
+                    .is_some_and(|n| n.contains("_cache_v"))
+                || is_one_of(entry, &own)
+        });
         if directory.child("location_data").is_some() {
             let reason = "It holds data that programs stored with Deno, which does not come back.";
             found.review.push(reason.into());
@@ -246,6 +394,35 @@ impl Detector for NodeGyp {
             return None;
         }
         let evidence = "Its folders hold installVersion, which node-gyp writes.";
-        Some(cache("node-gyp headers", evidence, None))
+        let mut found = cache("node-gyp headers", evidence, None);
+        let mut foreign: Vec<String> = directory
+            .node()
+            .children()
+            .filter(|entry| entry.kind() != Kind::Directory)
+            .map(|entry| entry.name().display().to_string())
+            .collect();
+        let own = [
+            "include/",
+            "lib/",
+            "Debug/",
+            "Release/",
+            "ia32/",
+            "x64/",
+            "arm64/",
+            "installVersion",
+            "*.gypi",
+        ];
+        for version in directory.directories() {
+            foreign.extend(
+                version
+                    .node()
+                    .children()
+                    .filter(|entry| !is_one_of(*entry, &own))
+                    .map(|entry| format!("{}/{}", version.name(), entry.name().display())),
+            );
+        }
+        foreign.sort_unstable();
+        found.review.extend(also_holds(&foreign, "node-gyp"));
+        Some(found)
     }
 }

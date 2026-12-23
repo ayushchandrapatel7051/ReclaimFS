@@ -9,6 +9,7 @@ mod history;
 mod large;
 mod projects;
 mod scan;
+mod shipped;
 mod size;
 mod snapshots;
 mod summary;
@@ -19,7 +20,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use reclaimfs_cleanup::CleanupError;
 use reclaimfs_core::duplicates::{SMALLEST_LIMIT, SearchError};
 use reclaimfs_core::scan::ScanError;
@@ -58,6 +59,9 @@ Exit codes:
 /// Every finished scan is remembered, to see later what has grown: the names of folders and large
 /// files, sizes and dates, never contents. --no-snapshot leaves one scan out, and `snapshots = false`
 /// in the settings file all of them.
+///
+/// If a folder reclaimfs-data lies next to the program, the settings and what is remembered are kept
+/// in it.
 #[derive(Debug, Parser)]
 #[command(name = "reclaimfs", version, arg_required_else_help = true, after_help = ALL_EXIT_CODES)]
 struct Cli {
@@ -108,6 +112,16 @@ enum Command {
     Snapshots(snapshots::SnapshotsArgs),
     /// Show what has changed between two scans of a folder
     Compare(compare::CompareArgs),
+    /// Print the completions for a shell, for those who build reclaimfs themselves
+    ///
+    /// The packages install them already.
+    Completions {
+        #[arg(value_name = "SHELL")]
+        shell: shipped::CompletionShell,
+    },
+    /// Print the man page. The script that builds the packages calls this
+    #[command(hide = true)]
+    Man,
 }
 
 #[derive(Debug, Error)]
@@ -214,6 +228,14 @@ fn run(command: &Command) -> Result<ExitCode, CliError> {
         Command::Purge(args) => history::purge(args),
         Command::Snapshots(args) => snapshots::run(args),
         Command::Compare(args) => compare::run(args).map(|()| ExitCode::SUCCESS),
+        Command::Completions { shell } => {
+            shipped::completions(Cli::command(), *shell)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Man => {
+            shipped::man_page(Cli::command(), ALL_EXIT_CODES)?;
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 

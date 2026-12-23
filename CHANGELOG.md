@@ -26,5 +26,23 @@ This file lists what changes for people who use ReclaimFS. It follows [Keep a Ch
 - A page with everything that ReclaimFS has moved to the trash, to put it back or to remove it for good. `reclaimfs history`, `reclaimfs restore` and `reclaimfs purge` do the same on the command line. Removing something for good needs its own approval, and says afterwards how much space came back. After a crash, ReclaimFS finds out what became of each item.
 - Amounts on Btrfs, XFS and ZFS say "up to", because these filesystems can compress files or share their space, and less may come back than the sizes say.
 - Settings for folders and names that scans leave out. They are saved in `~/.config/reclaimfs/config.toml`, which you can also edit by hand, and count for the window and the command line.
+- Packages for 64-bit Intel and AMD computers: a `.deb` for Ubuntu 24.04 and Debian 13 or newer, an `.rpm` for Fedora 44 or newer, an AppImage that runs without being installed, and an archive with only the command. They bring a manual page and completions for bash, zsh and fish.
+- Portable mode: with a folder `reclaimfs-data` next to the AppImage or the command, ReclaimFS keeps its settings, scans and records there and nothing in your home folder.
+- A [user guide](docs/GUIDE.md), with what ReclaimFS cannot see or do.
+
+### Fixed
+
+These concern everyone who built ReclaimFS from its source before.
+
+- Files of your own in packages, environments, build output and caches are noticed and named, and the folder then needs a look before it can go. Before, a folder could count as low risk although it held a result or a note that nothing brings back.
+- A Git repository inside an item protects it if it has commits or stashes that are nowhere else, or working trees that need it. Before, only uncommitted changes did. The URL of a remote alone does not count: Git has to have noted a clone, a fetch or a push.
+- Removing for good looks at every file once more. What was added or changed in the trash since the preview stays, and so does what a program is using, and what you take out of the trash or move away with it while the removal runs.
+- A preview leaves out what has changed since the scan.
+- After a crash during a removal, what you have put back by hand is no longer called removed. If nothing had been removed yet, it says so.
+- Programs in containers and sandboxes count as using a folder too, although they see it under another path.
+- Nothing is moved on drives that do not keep the numbers of their files, such as USB sticks with FAT or exFAT, because an item could not be found again with certainty.
+- A copy in a folder that is emptied at a restart, such as `/tmp`, no longer counts as the one that stays.
+- The first cleanup of a user who has no `~/.local/share` yet no longer fails.
+- The page behind a dialog no longer scrolls.
 
 [Unreleased]: https://github.com/ayushchandrapatel7051/ReclaimFS/commits/main

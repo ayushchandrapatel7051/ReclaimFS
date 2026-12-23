@@ -1,6 +1,7 @@
 //! Recognises what Dart and Flutter build and download, and the Flutter SDK.
 
 use super::finding::{Ecosystem, Group, Installed, Issue, IssueKind, Recognised, Restoration};
+use super::strangers::{Verdict, also_holds, foreign_below, is_hex, is_one_of, strangers, text};
 use super::view::DirView;
 use super::{Clue, Detector};
 use crate::tree::Kind;
@@ -50,6 +51,9 @@ impl Detector for Build {
             downloads: true,
         };
         found.cleanup = Some("flutter clean".into());
+        found
+            .review
+            .extend(also_holds(&not_in_build(directory), "Flutter"));
         Some(found)
     }
 }
@@ -95,6 +99,7 @@ impl Detector for DartTool {
             "pubspec.yaml is next to it.".into(),
         ];
         found.issues = missing_lockfile(project);
+        found.review.extend(not_in_dart_tool(directory));
         Some(found)
     }
 }
@@ -127,8 +132,126 @@ impl Detector for PubCache {
         }
         found.restoration.downloads = true;
         found.cleanup = Some("dart pub cache clean".into());
+        found
+            .review
+            .extend(also_holds(&not_in_pub_cache(directory), "pub"));
         Some(found)
     }
+}
+
+/// What does not belong into the top of `build`. A plugin for Android gets a directory of its own
+/// there, which Gradle builds into.
+fn not_in_build(build: DirView<'_>) -> Vec<String> {
+    const OWN: [&str; 21] = [
+        "app/",
+        "web/",
+        "linux/",
+        "windows/",
+        "macos/",
+        "ios/",
+        "flutter_assets/",
+        "native_assets/",
+        "unit_test_assets/",
+        "test_cache/",
+        "kotlin/",
+        "native_hooks/",
+        "hooks_runner/",
+        "flutter_build/",
+        "intermediates/",
+        "host/",
+        ".cxx/",
+        ".last_build_id",
+        ".filecache",
+        "*.dill",
+        "*.stamp",
+    ];
+    foreign_below(build, false, |is_report, entry| {
+        if is_report {
+            // Reports of the build for Android are pages and what they need.
+            let kinds = ["*.html", "*.css", "*.js", "*.json", "*.xml", "*.txt"];
+            return match entry.kind() {
+                Kind::Directory => Verdict::Look(true),
+                _ if is_one_of(entry, &kinds) => Verdict::Own,
+                _ => Verdict::Foreign,
+            };
+        }
+        if is_one_of(entry, &["reports/"]) {
+            return Verdict::Look(true);
+        }
+        let is_directory = entry.kind() == Kind::Directory;
+        let is_gradle_module = is_directory
+            && ["intermediates", ".transforms"]
+                .iter()
+                .any(|name| entry.child(name.as_ref()).is_some());
+        let name = text(entry);
+        if is_one_of(entry, &OWN) || is_gradle_module || is_directory && is_hex(name, 32) {
+            Verdict::Own
+        } else {
+            Verdict::Foreign
+        }
+    })
+}
+
+/// What does not belong into the top of `.dart_tool`. Packages put directories of their own there,
+/// some of which hold the database of the app while it is developed, so those are named as well.
+fn not_in_dart_tool(tool: DirView<'_>) -> Option<String> {
+    const OWN: [&str; 16] = [
+        "package_config.json",
+        "package_config_subset",
+        "package_graph.json",
+        "version",
+        "build/",
+        "pub/",
+        "flutter_build/",
+        "flutter_gen/",
+        "dartpad/",
+        "hooks_runner/",
+        "native_assets/",
+        "chrome-device/",
+        "extension_discovery/",
+        "test/",
+        "build_resolvers/",
+        "widget_preview_scaffold/",
+    ];
+    strangers(tool, "Dart", |entry| is_one_of(entry, &OWN))
+}
+
+/// What does not belong into the pub cache. Old versions of pub kept `credentials.json` in it, which
+/// is therefore named.
+fn not_in_pub_cache(cache: DirView<'_>) -> Vec<String> {
+    #[derive(Clone, Copy)]
+    enum Part {
+        Top,
+        Hosted,
+        Host,
+    }
+    foreign_below(cache, Part::Top, |part, entry| {
+        let is_directory = entry.kind() == Kind::Directory;
+        match part {
+            Part::Top if is_one_of(entry, &["hosted/"]) => Verdict::Look(Part::Hosted),
+            Part::Top
+                if is_one_of(
+                    entry,
+                    &[
+                        "hosted-hashes/",
+                        "git/",
+                        "global_packages/",
+                        "bin/",
+                        "log/",
+                        "_temp/",
+                        "temp/",
+                        "active_roots/",
+                        "README.md",
+                    ],
+                ) =>
+            {
+                Verdict::Own
+            }
+            Part::Hosted if is_directory => Verdict::Look(Part::Host),
+            Part::Host if is_directory => Verdict::Own,
+            Part::Top | Part::Hosted | Part::Host => Verdict::Foreign,
+        }
+    })
 }
 
 /// An installed Flutter SDK. It is a Git clone, so local changes in it protect it.
@@ -257,5 +380,31 @@ mod tests {
         assert_eq!(found["new"].group, Group::Toolchain);
         assert_eq!(found["new"].installed[0].version, "3.24.0");
         assert_eq!(found["old"].installed[0].version, "3.0.0");
+    }
+
+    #[test]
+    fn what_flutter_dart_and_pub_do_not_write_is_named() {
+        let sample = Sample::new(&[
+            ("app/pubspec.yaml", ""),
+            ("app/pubspec.lock", ""),
+            ("app/build/.last_build_id", ""),
+            ("app/build/app/outputs/a.apk", ""),
+            ("app/build/camera/intermediates/a", ""),
+            ("app/build/0123456789abcdef0123456789abcdef/a", ""),
+            ("app/build/screens/1.png", ""),
+            ("app/.dart_tool/package_config.json", "{}"),
+            ("app/.dart_tool/sqflite_common_ffi/databases/app.db", ""),
+            (".pub-cache/hosted/pub.dev/a-1.0.0/pubspec.yaml", ""),
+            (".pub-cache/credentials.json", "{}"),
+        ]);
+        let found = sample.recognise(DETECTORS);
+        for (path, said) in [
+            ("app/build", "screens, which Flutter"),
+            ("app/.dart_tool", "sqflite_common_ffi, which Dart"),
+            (".pub-cache", "credentials.json, which pub"),
+        ] {
+            let expected = format!("It also holds {said} did not put there.");
+            assert_eq!(found[path].review, [expected], "{path}");
+        }
     }
 }

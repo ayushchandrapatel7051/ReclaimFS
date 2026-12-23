@@ -37,6 +37,7 @@ skip() { # <label> <reason>
 
 check_rust() {
   run 'Lint exemptions' scripts/check-exemptions.sh
+  run 'Lint exemption checker tests' scripts/test-check-exemptions.sh
   if ! have cargo; then
     skip 'Rust checks' 'cargo is not installed, run scripts/setup.sh'
     return
@@ -47,6 +48,7 @@ check_rust() {
   run 'Rust tests' cargo test
   if have bwrap; then
     run 'Mount tests' cargo test -p reclaimfs-cli -p reclaimfs-cleanup --test mounts -- --ignored
+    run 'Container tests' cargo test -p reclaimfs-core --lib detect::in_use -- --ignored
   else
     skip 'Mount tests' 'bwrap is not installed: sudo apt install bubblewrap'
   fi

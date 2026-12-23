@@ -1,13 +1,15 @@
 //! Hashes over everything in an item, to notice any change after the preview.
 
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::fd::AsFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
+use reclaimfs_core::plan::Contents;
 use reclaimfs_core::scan::CancelToken;
-use rustix::fs::{Dir, OFlags};
+use rustix::fs::{Dir, FileType, OFlags};
 
 use crate::handles::{Identity, open_in, open_in_tree};
 
@@ -41,6 +43,19 @@ pub(crate) fn fingerprint(
     identity: &Identity,
     cancel: &CancelToken,
 ) -> io::Result<Fingerprint> {
+    look_through(parent, name, identity, cancel).map(|(fingerprint, _)| fingerprint)
+}
+
+/// The same, and how much is in it.
+pub(crate) fn look_through(
+    parent: impl AsFd,
+    name: &OsStr,
+    identity: &Identity,
+    cancel: &CancelToken,
+) -> io::Result<(Fingerprint, Contents)> {
+    let mut contents = Contents::default();
+    let mut linked = HashSet::new();
+    count(&mut contents, &mut linked, identity);
     let mut hashes = Hashes::default();
     // Records are collected and hashed a directory at a time. Many small pieces are far slower.
     let mut records = b"reclaimfs item 1".to_vec();
@@ -48,7 +63,7 @@ pub(crate) fn fingerprint(
     add(&mut records, b"", identity);
     hashes.update(&records, &times);
     if !identity.is_directory() {
-        return Ok(hashes.finish());
+        return Ok((hashes.finish(), contents));
     }
     let changed = || io::Error::other("it changed while it was being looked at");
     let top = open_in(parent, name, OFlags::DIRECTORY)?;
@@ -77,6 +92,7 @@ pub(crate) fn fingerprint(
             if found.mount != identity.mount || found.device != identity.device {
                 return Err(io::Error::other("another volume is mounted in it"));
             }
+            count(&mut contents, &mut linked, &found);
             add(&mut records, entry.as_bytes(), &found);
             let has_several_names = !found.is_directory() && found.names > 1;
             let changed = if has_several_names {
@@ -91,7 +107,16 @@ pub(crate) fn fingerprint(
         }
         hashes.update(&records, &times);
     }
-    Ok(hashes.finish())
+    Ok((hashes.finish(), contents))
+}
+
+/// Counts as the scan does for a plan, so that the two can be compared. `linked` holds the inodes of the
+/// files with several names that were counted.
+fn count(contents: &mut Contents, linked: &mut HashSet<u64>, found: &Identity) {
+    contents.entries += 1;
+    if found.kind == FileType::RegularFile && (found.names == 1 || linked.insert(found.inode)) {
+        contents.length_bytes = contents.length_bytes.saturating_add(found.length);
+    }
 }
 
 /// One hash over the entries, and one over the times of their last change in the same order.

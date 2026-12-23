@@ -1,0 +1,17 @@
+Package: reclaimfs
+Version: @VERSION@
+Architecture: amd64
+Maintainer: ayushchandrapatel7051 <ayushchandrapatel7051@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: @DEPENDS@
+Recommends: git
+Section: utils
+Priority: optional
+Homepage: https://github.com/ayushchandrapatel7051/ReclaimFS
+Description: Understand where your storage goes
+ ReclaimFS shows where disk space went and what can be recovered. It measures
+ folders, finds large files and files with the same content, recognises projects
+ with what can be built or downloaded again, and says what has grown.
+ .
+ It works offline. Cleaning up moves things to the trash, after a preview that
+ you approve. The package holds the desktop app and the command "reclaimfs".

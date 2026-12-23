@@ -54,8 +54,7 @@ pub struct CleanedItem {
 pub enum Whereabouts {
     /// In the trash, as it was. It can be put back or removed for good.
     InTrash,
-    /// It was moved to the trash, but is not there any more, or not as it was. Perhaps somebody emptied
-    /// the trash.
+    /// It was moved to the trash, but is not there any more. Perhaps somebody emptied the trash.
     Gone,
     /// `ReclaimFS` put it back.
     Restored,
@@ -65,6 +64,8 @@ pub enum Whereabouts {
     PartlyPurged,
     /// Its volume is not mounted, so nobody can tell whether it is still there.
     Unreachable,
+    /// It was cleaned up on another computer or by another user, so nothing can be told about it here.
+    Elsewhere,
     /// It was never moved, because a check failed.
     NotMoved,
     /// After a crash it was found at neither place.
@@ -76,8 +77,8 @@ pub enum Whereabouts {
 pub(crate) enum Left {
     /// Nothing was removed.
     Whole,
-    /// A removal stopped before the end, at this time in Unix seconds at the latest.
-    Partly { until: i64 },
+    /// A removal stopped before the end.
+    Partly,
     /// A removal has started, and the journal does not say how it ended.
     UnderWay,
     /// It was put back.
@@ -98,9 +99,7 @@ pub(crate) fn left<'a>(later: impl IntoIterator<Item = &'a Item>) -> Left {
                 left = Left::UnderWay;
             }
             (Action::Purge, ItemState::Failed | ItemState::Lost) if row.trash_path.is_some() => {
-                left = Left::Partly {
-                    until: row.changed_at,
-                };
+                left = Left::Partly;
             }
             _ => {}
         }
@@ -164,13 +163,17 @@ impl Looker {
             .info
             .as_ref()
             .is_some_and(|info| Identity::of(info, &crate::trash::info_name(name)).is_ok());
-        if is_listed {
-            (Whereabouts::InTrash, None)
-        } else {
-            let detail = "The trash no longer lists it.".to_owned();
-            (Whereabouts::Gone, Some(detail))
-        }
+        let detail =
+            "The trash of your desktop does not list it. You can put it back from ReclaimFS.";
+        (
+            Whereabouts::InTrash,
+            (!is_listed).then(|| detail.to_owned()),
+        )
     }
+}
+
+fn elsewhere() -> (Whereabouts, Option<String>) {
+    (Whereabouts::Elsewhere, Some(crate::ELSEWHERE.to_owned()))
 }
 
 fn unreachable() -> (Whereabouts, Option<String>) {
@@ -211,12 +214,14 @@ pub(crate) fn read(cleaner: &Cleaner) -> Result<CleanupHistory, CleanupError> {
             ItemState::Done => match left(after.iter().copied()) {
                 Left::Restored => (Whereabouts::Restored, None),
                 Left::Purged => (Whereabouts::Purged, None),
+                _ if item.is_from_elsewhere => elsewhere(),
                 Left::Whole => looker.look(item),
-                Left::Partly { .. } | Left::UnderWay => match looker.look(item) {
+                Left::Partly | Left::UnderWay => match looker.look(item) {
                     (Whereabouts::InTrash, detail) => (Whereabouts::PartlyPurged, detail),
                     other => other,
                 },
             },
+            ItemState::Started if item.is_from_elsewhere => elsewhere(),
             // Under way, unless it could not be looked for: then it may have been moved.
             ItemState::Started
                 if item.trash_path.as_deref().is_some_and(|path| {

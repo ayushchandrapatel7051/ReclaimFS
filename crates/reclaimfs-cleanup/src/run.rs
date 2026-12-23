@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::checks::{Held, hold};
 use crate::fingerprint::fingerprint;
 use crate::handles::{Identity, Mounts};
-use crate::preview::{Approved, Prepared, Way, lossy};
+use crate::preview::{Approved, Prepared, Preview, Way, lossy, total_of_rest};
 use crate::trash::{self, Place, Trash};
 use crate::{
     Checked, Cleaner, CleanupError, act, compare, lock, purge, recover, restore, unix_seconds, verb,
@@ -251,21 +251,40 @@ pub(crate) fn carry_out(
     close(&mut tools.journal, run, measured_bytes, &mut stopped);
     Ok(RunReport {
         action: preview.action,
+        expected: expected_of(&preview, expected, &results),
         items: results,
         stopped,
-        expected,
         measured_bytes,
     })
 }
 
-/// Whether an item counts as skipped or failed depends on what the journal already says: without
-/// `started` nothing was touched, and with it something was tried.
+/// What should have come back by now. What was skipped gives nothing back.
+fn expected_of(preview: &Preview, of_all: Reclaimable, results: &[ItemResult]) -> Reclaimable {
+    let is_done = |result: &ItemResult| result.state == ItemState::Done;
+    if preview.action != Action::Purge || results.iter().all(is_done) {
+        return of_all;
+    }
+    let items = preview.items.iter().zip(results);
+    let done: Vec<_> = items
+        .filter(|(_, result)| is_done(result))
+        .map(|(item, _)| item)
+        .collect();
+    // Of these, nobody knows how much has gone.
+    let is_partly =
+        |result: &ItemResult| matches!(result.state, ItemState::Failed | ItemState::Started);
+    let of_part = results
+        .iter()
+        .any(is_partly)
+        .then_some(Reclaimable::Unknown);
+    Reclaimable::total(std::iter::once(total_of_rest(&done)).chain(of_part))
+}
+
+/// Without `started` in the journal nothing was touched, so the item counts as skipped.
 pub(crate) fn fits_the_journal(journal: &Store, id: ItemId, state: ItemState) -> ItemState {
     match (journal.journal_item(id), state) {
         (Ok(Some(row)), ItemState::Failed) if row.state == ItemState::Approved => {
             ItemState::Skipped
         }
-        (Ok(Some(row)), ItemState::Skipped) if row.state == ItemState::Started => ItemState::Failed,
         _ => state,
     }
 }
@@ -276,7 +295,7 @@ fn close(journal: &mut Store, run: RunId, measured: Option<u64>, stopped: &mut O
     }
 }
 
-fn journal_failed(error: &StoreError) -> String {
+pub(crate) fn journal_failed(error: &StoreError) -> String {
     format!("The journal could not be written: {error}.")
 }
 

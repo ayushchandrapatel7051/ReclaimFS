@@ -50,7 +50,10 @@ impl Sample {
                 "package-lock.json",
                 r#"{"lockfileVersion": 3, "packages": {}}"#,
             );
-            write("node_modules/.package-lock.json", r#"{"packages": {}}"#);
+            write(
+                "node_modules/.package-lock.json",
+                r#"{"packages": {"node_modules/b": {}}}"#,
+            );
             write("node_modules/b/package.json", r#"{"name": "b"}"#);
             write("node_modules/b/index.js", &"0".repeat(20_000));
         }

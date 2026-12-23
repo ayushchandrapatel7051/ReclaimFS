@@ -323,3 +323,349 @@ fn a_deno_cache_with_stored_data_needs_a_look() {
     ]);
     assert_eq!(sample.recognise(DETECTORS)["deno"].review.len(), 1);
 }
+
+/// Why the only `node_modules` of these files needs a look.
+fn reasons(sample: &Sample) -> Vec<String> {
+    let mut found = sample.recognise(DETECTORS);
+    found.remove("web-app/node_modules").unwrap().review
+}
+
+fn not_put_there(name: &str) -> String {
+    format!("It also holds {name}, which the package manager did not put there.")
+}
+
+/// npm's list of one package and one in a scope.
+const NPM_LIST: (&str, &str) = (
+    "web-app/node_modules/.package-lock.json",
+    r#"{"packages":{"node_modules/react":{},"node_modules/@types/node":{},
+        "node_modules/react/node_modules/inner":{},"packages/ui":{}}}"#,
+);
+const TYPES: (&str, &str) = ("web-app/node_modules/@types/node/package.json", "{}");
+
+#[test]
+fn what_no_list_names_is_said_and_what_tools_write_is_not() {
+    let sample = Sample::new(&[
+        MANIFEST,
+        NPM_LIST,
+        REACT,
+        TYPES,
+        ("web-app/node_modules/.bin/", ""),
+        ("web-app/node_modules/.cache/babel/a", ""),
+        ("web-app/node_modules/.vite-e2e/a", ""),
+        ("web-app/node_modules/.react-Ab12Cd34/package.json", "{}"),
+        ("web-app/node_modules/@empty/", ""),
+    ]);
+    symlink(
+        "../react/tsc.js",
+        sample.path().join("web-app/node_modules/.bin/tsc"),
+    )
+    .unwrap();
+    symlink(
+        "../../ui",
+        sample.path().join("web-app/node_modules/linked"),
+    )
+    .unwrap();
+    assert_eq!(reasons(&sample), [""; 0]);
+
+    // A package by hand in a scope, one inside of a package only, a hidden folder and a file.
+    for (path, name) in [
+        ("@types/mine/package.json", "@types/mine"),
+        ("inner/package.json", "inner"),
+        (".notes/todo.txt", ".notes"),
+        ("@types/todo.txt", "@types/todo.txt"),
+        (".env", ".env"),
+    ] {
+        let sample = Sample::new(&[MANIFEST, NPM_LIST, REACT, TYPES]);
+        sample.add(&format!("web-app/node_modules/{path}"), "mine");
+        assert_eq!(reasons(&sample), [not_put_there(name)]);
+    }
+}
+
+#[test]
+fn a_list_that_cannot_be_read_is_no_list() {
+    let sample = Sample::new(&[
+        MANIFEST,
+        ("web-app/node_modules/.package-lock.json", "{"),
+        REACT,
+    ]);
+    assert_eq!(
+        reasons(&sample),
+        [
+            "The list of what was installed in it cannot be read, so what you added cannot be told \
+          apart."
+        ]
+    );
+}
+
+#[test]
+fn every_lockfile_names_what_may_be_there() {
+    for (mark, lockfile, text) in [
+        (
+            ".yarn-integrity",
+            "yarn.lock",
+            "# yarn lockfile v1\n\n\"react@^19\", react@^18:\n  version \"19.1.0\"\n\n\
+             \"@types/node@*\":\n  version \"22.0.0\"\n",
+        ),
+        (
+            ".yarn-state.yml",
+            "yarn.lock",
+            "__metadata:\n  version: 8\n",
+        ),
+        (
+            ".modules.yaml",
+            "pnpm-lock.yaml",
+            "packages:\n\n  '@types/node@22.0.0':\n    a: 1\n\n  react@19.1.0:\n    a: 1\n",
+        ),
+        (
+            ".bun/",
+            "bun.lock",
+            "{\n  \"packages\": {\n    \"react\": [\"react@19.1.0\", \"\", {}],\n    \
+             \"@types/node\": [\"@types/node@22.0.0\", \"\", {}],\n  }\n}\n",
+        ),
+        (
+            ".deno/",
+            "package-lock.json",
+            r#"{"dependencies":{"react":{"dependencies":{"@types/node":{}}}}}"#,
+        ),
+    ] {
+        let mark = format!("web-app/node_modules/{mark}");
+        let lock = format!("web-app/{lockfile}");
+        // Yarn 2 and newer say in their own state where each package is.
+        let state = "\"react@npm:19.1.0\":\n  locations:\n    - \"node_modules/react\"\n\
+             \"@types/node@npm:22.0.0\":\n  locations:\n    - \"node_modules/@types/node\"\n";
+        let state = if mark.contains(".yarn-state") {
+            state
+        } else {
+            ""
+        };
+        let sample = Sample::new(&[MANIFEST, REACT, TYPES, (&mark, state), (&lock, text)]);
+        if mark.contains(".deno") {
+            // Deno does not install from the file of npm.
+            continue;
+        }
+        assert_eq!(reasons(&sample), [""; 0], "{lockfile} {mark}");
+        sample.add("web-app/node_modules/mine/index.js", "0");
+        assert_eq!(reasons(&sample), [not_put_there("mine")], "{lockfile}");
+    }
+}
+
+#[test]
+fn a_member_of_a_workspace_is_listed_at_the_root() {
+    let list = r#"{"packages":{"packages/ui/node_modules/react":{}}}"#;
+    let sample = Sample::new(&[
+        ("web-app/package-lock.json", "{}"),
+        ("web-app/node_modules/.package-lock.json", list),
+        ("web-app/packages/ui/package.json", "{}"),
+        ("web-app/packages/ui/node_modules/react/package.json", "{}"),
+    ]);
+    let found = |sample: &Sample| {
+        let mut found = sample.recognise(DETECTORS);
+        let member = found.remove("web-app/packages/ui/node_modules");
+        member.unwrap().review
+    };
+    assert_eq!(found(&sample), [""; 0]);
+    sample.add("web-app/packages/ui/node_modules/mine/index.js", "0");
+    assert_eq!(found(&sample), [not_put_there("mine")]);
+}
+
+/// Adds a file of `node_modules` that was written an hour after everything else.
+fn add_later(sample: &Sample, path: &str, contents: &str) {
+    add_after(sample, 3600, path, contents);
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "dates a file that this test made"
+)]
+fn add_after(sample: &Sample, seconds: u64, path: &str, contents: &str) {
+    let path = format!("web-app/node_modules/{path}");
+    sample.add(&path, contents);
+    let then = std::time::SystemTime::now() + std::time::Duration::from_secs(seconds);
+    let file = std::fs::File::open(sample.path().join(path)).unwrap();
+    file.set_modified(then).unwrap();
+}
+
+#[test]
+fn a_file_of_a_package_that_was_changed_after_the_install_is_named() {
+    let sample = Sample::new(&[MANIFEST, NPM_LIST, TYPES]);
+    for later in [
+        ".cache/a",
+        ".vite/deps/a.js",
+        "react/.cache/a",
+        "react/build/Release/a.node",
+    ] {
+        add_later(&sample, later, "0");
+    }
+    sample.add("web-app/node_modules/react/binding.gyp", "");
+    assert_eq!(reasons(&sample), [""; 0]);
+    add_later(&sample, "react/index.js", "patched by hand");
+    assert_eq!(
+        reasons(&sample),
+        ["react/index.js was changed after its package was installed."]
+    );
+}
+
+#[test]
+fn what_patch_package_brings_back_is_not_named() {
+    let manifest = (
+        "web-app/package.json",
+        r#"{"devDependencies":{"patch-package":"8"}}"#,
+    );
+    let list = (
+        "web-app/node_modules/.package-lock.json",
+        r#"{"packages":{"node_modules/react":{}}}"#,
+    );
+    let patch = (
+        "web-app/patches/react+19.1.0.patch",
+        "--- a/node_modules/react/index.js\n+++ b/node_modules/react/index.js\n",
+    );
+    let sample = Sample::new(&[manifest, list, patch]);
+    add_later(&sample, "react/index.js", "patched");
+    assert_eq!(reasons(&sample), [""; 0]);
+    add_later(&sample, "react/by-hand.js", "not saved yet");
+    assert_eq!(
+        reasons(&sample),
+        ["react/by-hand.js was changed after its package was installed."]
+    );
+}
+
+#[test]
+fn what_does_not_fit_a_cache_is_said() {
+    let sample = Sample::new(&[
+        ("npm/_cacache/content-v2/a", ""),
+        ("npm/_cacache/index-v5/a", ""),
+        ("npm/_cacache/tmp/a", ""),
+        ("npm/_npx/0123456789abcdef/package.json", "{}"),
+        (
+            "npm/_npx/0123456789abcdef/node_modules/.package-lock.json",
+            "{}",
+        ),
+        ("npm/_npx/0123456789abcdef/results.csv", "1"),
+        ("pnpm/store/v10/files/0a/1b", ""),
+        ("pnpm/store/v10/index/0a/1b", ""),
+        ("pnpm/store/v10/notes.txt", ""),
+        (
+            "cache/yarn/v6/npm-a-1.0.0-0a-integrity/node_modules/a/i.js",
+            "",
+        ),
+        ("cache/yarn/v6/npm-notes/todo.txt", ""),
+        ("cache/yarn/v6/.tmp/a", ""),
+        ("cache/yarn/v6/thesis/chapter", ""),
+        ("yarn/berry/cache/a-npm-1.0.0-0a1b2c3d4e-10c0.zip", ""),
+        ("yarn/berry/cache/photos.zip", ""),
+        ("bun/install/cache/a@1.0.0@@@1/package.json", ""),
+        ("bun/install/cache/0123456789abcdef.npm", ""),
+        ("bun/install/cache/@t@/0a.pile", ""),
+        ("bun/install/cache/@scope/b@1.0.0@@@1/package.json", ""),
+        ("bun/install/cache/thesis/chapter", ""),
+        ("cache/deno/npm/a", ""),
+        ("cache/deno/dep_analysis_cache_v2-wal", ""),
+        ("cache/deno/results.csv", ""),
+        ("cache/node-gyp/22.0.0/installVersion", ""),
+        ("cache/node-gyp/22.0.0/include/a", ""),
+        ("cache/node-gyp/22.0.0/results.csv", ""),
+    ]);
+    symlink(
+        "../a@1.0.0@@@1",
+        sample.path().join("bun/install/cache/@scope/link"),
+    )
+    .unwrap();
+    let found = sample.recognise(DETECTORS);
+    let said = |path: &str| found[path].review.join(" ");
+    for (path, name, tool) in [
+        ("npm/_npx", "0123456789abcdef/results.csv", "npx"),
+        ("pnpm/store/v10", "notes.txt", "pnpm"),
+        ("cache/yarn/v6", "npm-notes and 1 more", "Yarn"),
+        ("yarn/berry/cache", "photos.zip", "Yarn"),
+        ("cache/deno", "results.csv", "Deno"),
+        ("cache/node-gyp", "22.0.0/results.csv", "node-gyp"),
+    ] {
+        let expected = format!("It also holds {name}, which {tool} did not put there.");
+        assert_eq!(said(path), expected);
+    }
+    assert_eq!(said("npm/_cacache"), "");
+    // The scope holds a link that is no package.
+    assert_eq!(
+        said("bun/install/cache"),
+        "It also holds @scope and 1 more, which Bun did not put there."
+    );
+}
+
+#[test]
+fn packages_installed_for_all_projects_are_named() {
+    let sample = Sample::new(&[
+        ("nvm/versions/node/v22.1.0/bin/node", ""),
+        ("nvm/versions/node/v22.1.0/include/node/node_version.h", ""),
+        ("nvm/versions/node/v22.1.0/lib/node_modules/npm/a", ""),
+        ("nvm/versions/node/v22.1.0/lib/node_modules/pnpm/a", ""),
+    ]);
+    assert_eq!(
+        sample.recognise(DETECTORS)["nvm/versions/node/v22.1.0"].review,
+        ["pnpm is installed in it for all projects and would go too."]
+    );
+}
+
+#[test]
+fn an_edit_is_seen_also_after_a_later_install() {
+    let list = r#"{"packages":{"node_modules/b":{},"node_modules/@s/c":{},
+        "node_modules/b/node_modules/d":{}}}"#;
+    for edited in [
+        "b/package.json",
+        "b/lib/deep.js",
+        "@s/c/index.js",
+        "b/node_modules/d/index.js",
+    ] {
+        let sample = Sample::new(&[MANIFEST]);
+        for file in [
+            "b/package.json",
+            "b/lib/deep.js",
+            "b/node_modules/d/package.json",
+            "b/node_modules/d/index.js",
+            "@s/c/package.json",
+            "@s/c/index.js",
+        ] {
+            // The edited one is written an hour after the others, and the list after all of them.
+            let path = format!("web-app/node_modules/{file}");
+            if file == edited {
+                add_later(&sample, file, "by hand");
+            } else {
+                sample.add(&path, "0");
+            }
+        }
+        add_later(&sample, ".package-lock.json", list);
+        let expected = format!("{edited} was changed after its package was installed.");
+        assert_eq!(reasons(&sample), [expected]);
+    }
+}
+
+#[test]
+fn a_package_that_took_minutes_to_download_was_not_changed() {
+    let sample = Sample::new(&[MANIFEST, REACT]);
+    add_after(&sample, 300, "react/dist/large.wasm", "0");
+    let list = r#"{"packages":{"node_modules/react":{}}}"#;
+    add_after(&sample, 400, ".package-lock.json", list);
+    assert_eq!(reasons(&sample), [""; 0]);
+}
+
+#[test]
+fn the_folders_of_tools_hold_only_what_the_tools_write_there() {
+    let sample = Sample::new(&[MANIFEST, NPM_LIST, REACT, TYPES]);
+    for file in [
+        ".tmp/tsconfig.app.tsbuildinfo",
+        ".bin/tsc",
+        ".bin/tsc.cmd",
+        ".bin/tsc.ps1",
+    ] {
+        sample.add(&format!("web-app/node_modules/{file}"), "0");
+    }
+    assert_eq!(reasons(&sample), [""; 0]);
+    for (file, said) in [
+        (".tmp/results.csv", ".tmp/results.csv"),
+        (".bin/deploy.sh", ".bin/deploy.sh"),
+        (".temp/draft.txt", ".temp"),
+    ] {
+        let sample = Sample::new(&[MANIFEST, NPM_LIST, REACT, TYPES]);
+        sample.add(&format!("web-app/node_modules/{file}"), "mine");
+        assert_eq!(reasons(&sample), [not_put_there(said)]);
+    }
+}

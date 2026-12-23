@@ -74,6 +74,12 @@ pub enum CleanupError {
     NoHome,
 }
 
+/// Said of an item that another computer or user cleaned up, see [`Item::is_from_elsewhere`].
+///
+/// [`Item::is_from_elsewhere`]: reclaimfs_core::store::journal::Item::is_from_elsewhere
+const ELSEWHERE: &str = "It was cleaned up on another computer or by another user. Nothing can be told \
+                         about it here.";
+
 /// Whether to go on, and with what. A refusal is a sentence for the user.
 pub(crate) type Checked<T> = Result<T, String>;
 

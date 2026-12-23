@@ -622,6 +622,15 @@ fn a_change_in_a_repository_inside_an_item_speaks_against_it() {
     let sample = web_app();
     sample.add("web-app/node_modules/b/readme", "text");
     repository(&sample, "web-app/node_modules/b");
+    // As if it had been pushed to a server. Without that it is the only copy, which speaks against it too.
+    let package = sample.path().join("web-app/node_modules/b");
+    git(
+        &package,
+        &["remote", "add", "origin", "https://example.com/b.git"],
+    );
+    let pushed = ["update-ref", "-m", "update by push"];
+    let tracking = ["refs/remotes/origin/main", "HEAD"];
+    git(&package, &[&pushed[..], &tracking[..]].concat());
     let looked = Looked::at(&sample);
     let choices = [Choice::Finding(looked.id("web-app/node_modules"))];
     let (plan, check) = planned(&looked, &choices);

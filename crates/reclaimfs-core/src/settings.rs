@@ -22,6 +22,7 @@ use std::sync::{Mutex, PoisonError};
 use thiserror::Error;
 use toml_edit::{Array, DocumentMut, Item, Value};
 
+use crate::portable::{self, PortableError};
 use crate::scan::{NamePattern, PatternError, ScanOptions};
 
 const EXCLUDE: &str = "exclude";
@@ -183,6 +184,9 @@ pub enum SettingsError {
     /// Neither `XDG_CONFIG_HOME` nor `HOME` says where they are, so there are none.
     #[error("could not find the home directory")]
     NoHome,
+    /// There is a folder `reclaimfs-data` next to the program that must not be used.
+    #[error(transparent)]
+    Portable(#[from] PortableError),
     /// The file exists but cannot be read.
     #[error("could not read {}", path.display())]
     Read {
@@ -226,12 +230,14 @@ pub struct SettingsFile {
 }
 
 impl SettingsFile {
-    /// The file of the user who runs this process: `reclaimfs/config.toml` in `$XDG_CONFIG_HOME`, or in
-    /// `~/.config` if that is not set to an absolute path.
+    /// The file of the user who runs this process: `config.toml` in the
+    /// [portable folder](crate::portable) if there is one. Otherwise `reclaimfs/config.toml` in
+    /// `$XDG_CONFIG_HOME`, or in `~/.config` if that is not set to an absolute path.
     ///
     /// # Errors
     ///
-    /// Returns [`SettingsError::NoHome`] if the environment does not say where it is.
+    /// Returns [`SettingsError::NoHome`] if the environment does not say where it is, and
+    /// [`SettingsError::Portable`] if the portable folder must not be used.
     pub fn of_current_user() -> Result<Self, SettingsError> {
         let absolute = |name| {
             env::var_os(name)
@@ -239,6 +245,10 @@ impl SettingsFile {
                 .filter(|path| path.is_absolute())
         };
         let home = absolute("HOME");
+        if let Some(folder) = portable::folder()? {
+            let path = folder.join("config.toml");
+            return Ok(Self { path, home });
+        }
         let configuration = absolute("XDG_CONFIG_HOME")
             .or_else(|| Some(home.as_ref()?.join(".config")))
             .ok_or(SettingsError::NoHome)?;

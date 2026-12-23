@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Starts the program inside the AppImage.
+#
+# The AppRun of AppImageKit, which this replaces, points LD_LIBRARY_PATH, PATH and more into the
+# AppImage. Programs of the system that ReclaimFS starts would inherit that. Git would then load the
+# libraries of the AppImage, fail, and every project would count as changed. The libraries are found
+# by the RUNPATH of each file instead.
+set -e
+
+here=$(dirname "$(readlink -f "$0")")
+
+# The hook forces a GTK theme, decided once at the start. Without one the app follows the system, as
+# the installed program does. APPIMAGE_GTK_THEME still forces one.
+theme_set=${GTK_THEME+yes} theme=${GTK_THEME-} forced=${APPIMAGE_GTK_THEME-}
+# shellcheck source=/dev/null
+source "$here/apprun-hooks/linuxdeploy-plugin-gtk.sh"
+if [[ -z $forced ]]; then
+  if [[ $theme_set ]]; then export GTK_THEME=$theme; else unset GTK_THEME; fi
+fi
+
+# WebKit inside finds its helper programs relative to this folder.
+cd "$here/usr"
+exec "$here/usr/bin/reclaimfs-desktop" "$@"

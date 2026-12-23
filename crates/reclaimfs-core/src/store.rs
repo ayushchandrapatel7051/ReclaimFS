@@ -18,6 +18,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use thiserror::Error;
 
+use crate::portable::{self, PortableError};
+
 /// How long a row stays that no search has needed, in seconds.
 const UNUSED_FOR: i64 = 90 * 24 * 60 * 60;
 
@@ -59,6 +61,10 @@ pub struct Store {
     connection: Connection,
     /// Of the database, for messages.
     path: PathBuf,
+    /// The mark of this computer and user, see [`journal`].
+    computer: [u8; 32],
+    /// Whether the database is in a portable folder, which goes from computer to computer.
+    is_portable: bool,
     /// Whether old rows were removed since it was opened.
     is_cleaned: bool,
 }
@@ -70,6 +76,9 @@ pub enum StoreError {
     /// Neither `XDG_DATA_HOME` nor `HOME` says where it is.
     #[error("could not find the home directory")]
     NoHome,
+    /// There is a folder `reclaimfs-data` next to the program that must not be used.
+    #[error(transparent)]
+    Portable(#[from] PortableError),
     /// The directory for it could not be created.
     #[error("could not create {}", path.display())]
     Directory {
@@ -138,13 +147,18 @@ fn one_line(text: &str) -> String {
 
 impl Store {
     /// Where the database of the user who runs this process is, whether it exists or not:
+    /// `reclaimfs.db` in the [portable folder](crate::portable) if there is one. Otherwise
     /// `reclaimfs/reclaimfs.db` in `$XDG_DATA_HOME`, or in `~/.local/share` if that is not set to an
     /// absolute path.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NoHome`] if the environment does not say where it is.
+    /// Returns [`StoreError::NoHome`] if the environment does not say where it is, and
+    /// [`StoreError::Portable`] if the portable folder must not be used.
     pub fn path_of_current_user() -> Result<PathBuf, StoreError> {
+        if let Some(folder) = portable::folder()? {
+            return Ok(folder.join("reclaimfs.db"));
+        }
         let absolute = |name| {
             env::var_os(name)
                 .map(PathBuf::from)
@@ -168,8 +182,11 @@ impl Store {
     /// The same with other migrations, for tests.
     fn open_with(path: &Path, migrations: &[&str]) -> Result<Self, StoreError> {
         let (connection, path) = database::open(path, migrations)?;
+        let folder = path.parent().and_then(Path::file_name);
         Ok(Self {
             connection,
+            computer: portable::computer(),
+            is_portable: folder.is_some_and(|name| name == portable::FOLDER),
             path,
             is_cleaned: false,
         })

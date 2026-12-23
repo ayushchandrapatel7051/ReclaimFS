@@ -21,6 +21,7 @@ use rustix::fs::OFlags;
 
 use crate::fingerprint::fingerprint;
 use crate::handles::{Identity, Mounts, open_directory, open_in};
+use crate::purge::{Known, is_something_else};
 use crate::{Cleaner, CleanupError, act, run, trash};
 
 /// Info files that are longer are not of our making.
@@ -46,13 +47,17 @@ pub(crate) fn recover(cleaner: &Cleaner) -> Result<usize, CleanupError> {
     let mounts = Mounts::read()?;
     let mut count = 0;
     for item in journal.journal()? {
+        // What is on the disks here says nothing about them, so their rows stay as they are.
+        if item.is_from_elsewhere {
+            continue;
+        }
         let end = match item.state {
             // The journal says `started` before anything happens, so this one was never touched.
             ItemState::Approved => Some((
                 ItemState::Skipped,
                 Some("ReclaimFS was stopped before it got to this, so it was not touched."),
             )),
-            ItemState::Started => resolve(&mounts, &item).map(|end| {
+            ItemState::Started => resolve(&mounts, &journal, &item).map(|end| {
                 // Before the row is closed: after another crash it is then done again.
                 tidy(cleaner, &mounts, &journal, &item, end)
             }),
@@ -61,48 +66,36 @@ pub(crate) fn recover(cleaner: &Cleaner) -> Result<usize, CleanupError> {
         if let Some((state, detail)) = end {
             journal.set_item_state(item.id, state, None, detail, run::now())?;
             count += 1;
+            if let Some(origin) = item.entry.origin
+                && state == ItemState::Done
+            {
+                let _ = journal.forget_contents(origin);
+            }
         }
     }
     Ok(count)
 }
 
 /// Says what became of an item that was under way, or `None` if that cannot be told now.
-fn resolve(mounts: &Mounts, item: &Item) -> Option<End> {
+fn resolve(mounts: &Mounts, journal: &Store, item: &Item) -> Option<End> {
     let in_trash = item.trash_path.as_deref()?;
     let (from, to) = match item.action {
-        Action::Trash => (item.entry.path.as_path(), Some(in_trash)),
-        Action::Restore => (in_trash, Some(item.entry.path.as_path())),
-        Action::Purge => (in_trash, None),
+        Action::Trash => (item.entry.path.as_path(), in_trash),
+        Action::Restore => (in_trash, item.entry.path.as_path()),
+        Action::Purge => return resolve_purge(mounts, journal, item, in_trash),
     };
     let from = look(mounts, from, &item.entry);
-    let Some(to) = to else {
-        return match &from {
-            Look::There(directory, found) => {
-                sync(&[directory])?;
-                let is_whole = is_whole(directory, in_trash, found, &item.entry);
-                Some((
-                    ItemState::Failed,
-                    Some(if is_whole {
-                        "ReclaimFS was stopped before it removed this. It is still in the trash."
-                    } else {
-                        "ReclaimFS was stopped while it removed this. Only a part of it may be left \
-                         in the trash."
-                    }),
-                ))
-            }
-            Look::NotThere(directory) => {
-                sync(&[directory])?;
-                Some((ItemState::Done, None))
-            }
-            Look::Unknown => None,
-        };
-    };
     let destination = look(mounts, to, &item.entry);
     match (&destination, &from) {
+        // The same file at both places has two names, and the move has not taken the first one away.
+        (Look::There(target, _), Look::There(source, _)) => {
+            sync(&[source, target])?;
+            Some((ItemState::Failed, Some(not_moved(item.action))))
+        }
         (Look::There(directory, found), other) => {
             // The move has to be on the disk before the journal may say that it is done.
             sync(&[directory])?;
-            if let Look::There(source, _) | Look::NotThere(source) = other {
+            if let Look::NotThere(source) = other {
                 sync(&[source])?;
             }
             let whole = is_whole(directory, to, found, &item.entry);
@@ -123,12 +116,7 @@ fn resolve(mounts: &Mounts, item: &Item) -> Option<End> {
             if let Look::NotThere(target) = other {
                 sync(&[target])?;
             }
-            let detail = if item.action == Action::Trash {
-                "ReclaimFS was stopped before it moved this. It is still at its place."
-            } else {
-                "ReclaimFS was stopped before it put this back. It is still in the trash."
-            };
-            Some((ItemState::Failed, Some(detail)))
+            Some((ItemState::Failed, Some(not_moved(item.action))))
         }
         (Look::NotThere(first), Look::NotThere(second)) => {
             sync(&[first, second])?;
@@ -141,6 +129,82 @@ fn resolve(mounts: &Mounts, item: &Item) -> Option<End> {
             ))
         }
         _ => None,
+    }
+}
+
+/// The same for a removal, which has no destination.
+fn resolve_purge(mounts: &Mounts, journal: &Store, item: &Item, in_trash: &Path) -> Option<End> {
+    match look_for_rest(mounts, journal, in_trash, item) {
+        (Look::There(directory, _), is_whole) => {
+            sync(&[&directory])?;
+            Some(if is_whole {
+                (
+                    ItemState::Skipped,
+                    Some("ReclaimFS was stopped before it removed this. It is still in the trash."),
+                )
+            } else {
+                (
+                    ItemState::Failed,
+                    Some(
+                        "ReclaimFS was stopped while it removed this. Only a part of it may be left \
+                         in the trash.",
+                    ),
+                )
+            })
+        }
+        // Somebody can have put back what was left of it, without `ReclaimFS`.
+        (Look::NotThere(files), _) => {
+            match look_for_rest(mounts, journal, &item.entry.path, item).0 {
+                Look::There(directory, _) => {
+                    sync(&[&files, &directory])?;
+                    Some((
+                        ItemState::Failed,
+                        Some(
+                            "ReclaimFS was stopped while it removed this. What was left of it is at \
+                             its old place again.",
+                        ),
+                    ))
+                }
+                Look::NotThere(_) => {
+                    sync(&[&files])?;
+                    Some((ItemState::Done, None))
+                }
+                Look::Unknown => None,
+            }
+        }
+        (Look::Unknown, _) => None,
+    }
+}
+
+/// Looks for what a removal has left at one place, and says whether that is the whole item. The number
+/// of a folder is free once it is removed, and a new one of the same name soon gets it, for example when
+/// packages are installed again. So there is also a look at what is in it.
+fn look_for_rest(mounts: &Mounts, journal: &Store, path: &Path, item: &Item) -> (Look, bool) {
+    let found = look(mounts, path, &item.entry);
+    let Look::There(directory, identity) = &found else {
+        return (found, false);
+    };
+    if is_whole(directory, path, identity, &item.entry) {
+        return (found, true);
+    }
+    // Without the note about the contents nothing says that it is something else.
+    let noted = item.entry.origin.and_then(|origin| {
+        let entries = journal.contents(origin).ok().flatten()?;
+        Known::read(&entries)
+    });
+    match (found, noted) {
+        (Look::There(directory, _), Some(known)) if is_something_else(mounts, path, &known) => {
+            (Look::NotThere(directory), false)
+        }
+        (found, _) => (found, false),
+    }
+}
+
+fn not_moved(action: Action) -> &'static str {
+    if action == Action::Trash {
+        "ReclaimFS was stopped before it moved this. It is still at its place."
+    } else {
+        "ReclaimFS was stopped before it put this back. It is still in the trash."
     }
 }
 

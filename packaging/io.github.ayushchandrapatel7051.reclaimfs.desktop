@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=ReclaimFS
+GenericName=Storage analyser
+Comment=Understand where your storage goes
+Exec=reclaimfs-desktop
+Icon=io.github.ayushchandrapatel7051.reclaimfs
+Terminal=false
+Categories=System;Filesystem;
+Keywords=disk;space;storage;usage;duplicates;cleanup;folder size;large files;
+# The window carries the name of the program, on X11 as its class and on Wayland as its id.
+StartupWMClass=reclaimfs-desktop

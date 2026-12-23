@@ -1,6 +1,7 @@
 //! Recognises the packages, caches and tools of Node.js, npm, pnpm, Yarn, Bun and Deno.
 
 mod caches;
+mod installed;
 mod tools;
 
 use std::collections::BTreeSet;
@@ -204,6 +205,9 @@ impl Detector for NodeModules {
         found
             .issues
             .extend(local_packages(directory, project, &root, &manifest));
+        found.review.extend(installed::foreign(
+            directory, project, marked, locked, &manifest,
+        ));
         found.installed = frameworks(directory);
         found.shares_blocks = manager.is_some_and(Manager::shares_blocks);
         found.restoration = Restoration {

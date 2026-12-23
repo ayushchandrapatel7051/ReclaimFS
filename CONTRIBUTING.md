@@ -1,6 +1,6 @@
 # Contributing to ReclaimFS
 
-ReclaimFS is pre-alpha. The contributions that help most fit the current phase in [PLAN.md](PLAN.md). For anything larger than a fix, open an issue first, so that nobody builds the same thing twice.
+ReclaimFS is young: its first release, v0.1, is being prepared. The contributions that help most fit the current phase in [PLAN.md](PLAN.md). For anything larger than a fix, open an issue first, so that nobody builds the same thing twice.
 
 This project follows a [code of conduct](CODE_OF_CONDUCT.md).
 
@@ -43,6 +43,8 @@ A check that cannot run on your machine is listed as skipped, and the script exi
 The UI also runs in a normal browser, with an invented disk in place of the Rust side, so you need neither Rust nor the WebKitGTK headers. In `apps/desktop`, run `npm ci` and `npm run dev`, then open <http://localhost:1420/src/test/index.html>. The parameters in [`src/test/browser.ts`](apps/desktop/src/test/browser.ts) change the disk, for example to make a scan slow or a command fail.
 
 `npm run test:e2e` runs the flow tests in [`e2e/`](apps/desktop/e2e) against that page, with Playwright and axe. They use the Google Chrome on your system and start their own server on port 1434. After a failure, `npx playwright show-report` shows what happened.
+
+The pictures in the README and the guide come from the same invented disk. After a change that they show, run `PICTURES=1 npx playwright test pictures` and look at each file in [`docs/images/`](docs/images).
 
 ## Rules that protect people's files
 

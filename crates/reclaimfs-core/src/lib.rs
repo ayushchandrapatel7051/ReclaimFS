@@ -14,6 +14,7 @@ pub mod explore;
 mod lossy;
 mod open;
 pub mod plan;
+pub mod portable;
 pub mod scan;
 pub mod settings;
 pub mod snapshots;

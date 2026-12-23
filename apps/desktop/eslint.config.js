@@ -28,4 +28,9 @@ export default defineConfig([
       ],
     },
   },
+  {
+    // The client of the driver, which listens on this computer. No part of the program.
+    files: ["e2e-app/**/*.ts"],
+    rules: { "no-restricted-globals": "off" },
+  },
 ]);

@@ -8,11 +8,12 @@ use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;
 
+use reclaimfs_core::plan::Contents;
 use reclaimfs_core::scan::CancelToken;
 use rustix::fs::{FileType, OFlags};
 
 use crate::Checked;
-use crate::fingerprint::{Fingerprint, fingerprint};
+use crate::fingerprint::{Fingerprint, look_through};
 use crate::handles::{Identity, Mounts, open_in, open_parent};
 
 /// An item whose directory is open and that was just looked at.
@@ -22,6 +23,7 @@ pub(crate) struct Held {
     pub(crate) parent: OwnedFd,
     pub(crate) identity: Identity,
     pub(crate) fingerprint: Fingerprint,
+    pub(crate) contents: Contents,
 }
 
 /// Looks at the item at this path, or says why it must not be touched. This does not know what was there
@@ -44,17 +46,19 @@ pub(crate) fn hold(mounts: &Mounts, path: &Path, cancel: &CancelToken) -> Checke
         return Err("It belongs to another user.".to_owned());
     }
     check_item(&parent, name, &identity)?;
-    let fingerprint = fingerprint(&parent, name, &identity, cancel).map_err(|error| {
-        if cancel.is_cancelled() {
-            "It was cancelled.".to_owned()
-        } else {
-            format!("Not everything in it can be read: {error}.")
-        }
-    })?;
+    let (fingerprint, contents) =
+        look_through(&parent, name, &identity, cancel).map_err(|error| {
+            if cancel.is_cancelled() {
+                "It was cancelled.".to_owned()
+            } else {
+                format!("Not everything in it can be read: {error}.")
+            }
+        })?;
     Ok(Held {
         parent,
         identity,
         fingerprint,
+        contents,
     })
 }
 

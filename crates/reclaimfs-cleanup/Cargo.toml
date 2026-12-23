@@ -24,6 +24,8 @@ typescript = ["dep:ts-rs", "reclaimfs-core/typescript"]
 
 # The tests with mounts make some of them between the preview and the run.
 [dev-dependencies]
+# A test changes the journal as another computer would have written it.
+rusqlite.workspace = true
 rustix = { workspace = true, features = ["mount"] }
 
 [lints]

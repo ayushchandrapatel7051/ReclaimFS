@@ -101,7 +101,12 @@ describe("settings", () => {
     ]);
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 
-    mockIPC(() => ({ file: "/home/user/config.toml", exclude: [], keep: [] }));
+    mockIPC(() => ({
+      file: "/home/user/config.toml",
+      exclude: [],
+      keep: [],
+      portableFolder: null,
+    }));
     await userEvent.click(button("Try again"));
     expect(await screen.findByText("Nothing is left out.")).toBeInTheDocument();
   });
@@ -110,10 +115,26 @@ describe("settings", () => {
     installBackend();
     render(<App />);
     await screen.findByRole("list", { name: "Volumes" });
-    mockIPC(() => ({ file: "", exclude: [], keep: [] }));
+    mockIPC(() => ({ file: "", exclude: [], keep: [], portableFolder: null }));
     await userEvent.click(button("Settings"));
     await screen.findByText("Nothing is left out.");
     expect(screen.queryByText(/These settings are in/)).not.toBeInTheDocument();
+  });
+
+  it("says that the app is portable and where its data is", async () => {
+    installBackend();
+    render(<App />);
+    await screen.findByRole("list", { name: "Volumes" });
+    mockIPC(() => ({
+      file: "/data/reclaimfs-data/config.toml",
+      portableFolder: "/data/reclaimfs-data",
+      exclude: [],
+      keep: [],
+    }));
+    await userEvent.click(button("Settings"));
+    expect(await screen.findByText(/is portable here/)).toHaveTextContent(
+      "are in /data/reclaimfs-data, next to the program",
+    );
   });
 
   it("stops offering changes when one finds the file invalid", async () => {

@@ -3,10 +3,10 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use reclaimfs_core::detect::{Reclaimable, Restoration, Risk};
-use reclaimfs_core::plan::{LeftOut, Plan, PlanItem, Subject};
+use reclaimfs_core::plan::{Contents, LeftOut, Plan, PlanItem, Subject};
 use reclaimfs_core::scan::CancelToken;
 use reclaimfs_core::store::journal::{Action, ItemId, NewItem};
 use serde::Serialize;
@@ -16,7 +16,7 @@ use crate::checks::hold;
 use crate::fingerprint::{Digest, Fingerprint};
 use crate::handles::{Identity, Mounts, volume_key};
 use crate::trash::{self, Place};
-use crate::{Cleaner, CleanupError, unix_seconds};
+use crate::{Checked, Cleaner, CleanupError, unix_seconds};
 
 /// How long an approval can be given after the preview was made (S2).
 const VALID_FOR: Duration = Duration::from_mins(15);
@@ -29,6 +29,8 @@ const CODE_ALPHABET: &[u8; 32] = b"abcdefghjkmnpqrstuvwxyz234567899";
 pub struct Preview {
     pub(crate) action: Action,
     pub(crate) made_at: SystemTime,
+    /// The same by a clock that nobody can set back.
+    pub(crate) made: Instant,
     pub(crate) items: Vec<Prepared>,
     pub(crate) left_out: Vec<LeftOut>,
     /// What the filesystem gets back once all of it is gone for good.
@@ -159,6 +161,7 @@ impl Preview {
         if now
             .duration_since(self.made_at)
             .map_or(true, |age| age > VALID_FOR)
+            || self.made.elapsed() > VALID_FOR
         {
             return Err(ApprovalError::Expired);
         }
@@ -229,8 +232,9 @@ pub(crate) fn of_plan(
         if cancel.is_cancelled() {
             return Err(CleanupError::Cancelled);
         }
-        let prepare = || -> crate::Checked<Prepared> {
+        let prepare = || -> Checked<Prepared> {
             let held = hold(&mounts, &item.path, cancel)?;
+            check_contents(item.contents, held.contents)?;
             let place = trash::choose(&mounts, &cleaner.data_home, &item.path)?;
             let stays = match &item.subject {
                 Subject::Copy { stays } => Some(stays.clone()),
@@ -285,16 +289,29 @@ pub(crate) fn of_plan(
     let reclaimable = if items.len() == plan.items().len() {
         plan.reclaimable()
     } else {
-        total_of_rest(&items)
+        total_of_rest(&items.iter().collect::<Vec<_>>())
     };
     Ok(Preview {
         action: Action::Trash,
         made_at: SystemTime::now(),
+        made: Instant::now(),
         items,
         left_out,
         reclaimable,
         plan: Some(plan),
     })
+}
+
+/// The size, the risk and the reasons in a preview are those of the scan, which can be hours old. So what
+/// is there now has to be what the scan saw.
+fn check_contents(seen: Option<Contents>, found: Contents) -> Checked<()> {
+    match seen {
+        None => Err("The scan could not read all of it, so it is not known what would go.".into()),
+        Some(seen) if seen != found => {
+            Err("It has changed since the scan. Scan again to see what is in it now.".into())
+        }
+        Some(_) => Ok(()),
+    }
 }
 
 /// Leaves out the names of a file that still has another one. Moving them would free nothing.
@@ -318,7 +335,7 @@ fn keep_names_together(items: &mut Vec<Prepared>, left_out: &mut Vec<LeftOut>) {
 }
 
 /// What comes back for a part of a plan, of which only the amount of each item is known.
-fn total_of_rest(items: &[Prepared]) -> Reclaimable {
+pub(crate) fn total_of_rest(items: &[&Prepared]) -> Reclaimable {
     let amounts = || items.iter().map(|item| item.shown.reclaimable);
     match Reclaimable::total(amounts()) {
         // Files that have a name in two of the items come back as well, and no item counts them.

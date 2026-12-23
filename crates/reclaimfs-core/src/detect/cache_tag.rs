@@ -2,6 +2,7 @@
 //! and tools that check Python code.
 
 use super::finding::{Confidence, Ecosystem, Group, Recognised};
+use super::strangers::{Verdict, also_holds, foreign_below, is_one_of, is_version, text};
 use super::survey::is_manifest;
 use super::view::DirView;
 use super::{Clue, Detector};
@@ -126,6 +127,9 @@ impl Detector for Bazel {
             vec!["It holds execroot and action_cache, in the folders where Bazel builds.".into()];
         found.cleanup = Some("bazel clean --expunge".into());
         found.restoration.downloads = true;
+        found
+            .review
+            .extend(also_holds(&not_in_output_base(directory), "Bazel"));
         Some(found)
     }
 }
@@ -160,8 +164,69 @@ impl Detector for PythonTools {
         read_tag(directory)?;
         let mut found = Recognised::new(title, Group::Cache, Ecosystem::Python);
         found.evidence = vec![format!("It is called {name} and tagged as a cache.")];
+        let tool = title.strip_suffix(" cache").unwrap_or(title);
+        found
+            .review
+            .extend(also_holds(&not_in_tool_cache(directory, name), tool));
         Some(found)
     }
+}
+
+/// What does not belong into the top of the cache of mypy, pytest or Ruff.
+fn not_in_tool_cache(cache: DirView<'_>, tool: &str) -> Vec<String> {
+    foreign_below(cache, (), |(), entry| {
+        let is_version_directory = entry.kind() == Kind::Directory && is_version(text(entry));
+        let own: &[&str] = match tool {
+            ".pytest_cache" => &["README.md", "v/"],
+            ".mypy_cache" => &[
+                "cache.db*",
+                "cache*.db",
+                "missing_stubs",
+                "@plugins_snapshot.json",
+            ],
+            _ => &["content/"],
+        };
+        if is_one_of(entry, &["CACHEDIR.TAG", ".gitignore"])
+            || is_one_of(entry, own)
+            || tool != ".pytest_cache" && is_version_directory
+        {
+            Verdict::Own
+        } else {
+            Verdict::Foreign
+        }
+    })
+}
+
+/// What does not belong into an output base of Bazel.
+fn not_in_output_base(base: DirView<'_>) -> Vec<String> {
+    const OWN: [&str; 19] = [
+        "execroot/",
+        "action_cache/",
+        "external/",
+        "server/",
+        "sandbox/",
+        "bazel-workers/",
+        "outputservice/",
+        "javatmp/",
+        "_tmp/",
+        "install",
+        "lock",
+        "DO_NOT_BUILD_HERE",
+        "README",
+        "command*.log",
+        "command*.gz",
+        "java.log*",
+        "java.log",
+        "rule_classes",
+        "makeprof",
+    ];
+    foreign_below(base, (), |(), entry| {
+        if is_one_of(entry, &OWN) {
+            Verdict::Own
+        } else {
+            Verdict::Foreign
+        }
+    })
 }
 
 /// A directory that is tagged as a cache.

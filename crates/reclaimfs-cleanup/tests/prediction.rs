@@ -251,7 +251,7 @@ fn packages_that_share_blocks_promise_no_more_than_comes_back(file_system: &str)
     copy(
         &folder,
         "tree/store/file",
-        "tree/site/node_modules/file",
+        "tree/site/node_modules/.pnpm/file",
         reflink,
     );
     let plan = folder.plan(&folder.tree(), &["site/node_modules"], &[]);

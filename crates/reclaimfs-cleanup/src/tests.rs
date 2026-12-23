@@ -5,6 +5,8 @@
     reason = "the tests change files that they created"
 )]
 
+mod elsewhere;
+
 use std::cell::RefCell;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -20,7 +22,7 @@ use reclaimfs_core::store::journal::{Action, ItemId, ItemState, NewItem};
 use crate::checks::hold;
 use crate::handles::{Mounts, volume_key};
 use crate::run::Step;
-use crate::testing::{MODULES, MORE_MODULES, World};
+use crate::testing::{MODULES, MORE_MODULES, World, point_at};
 use crate::{ApprovalError, CleanupError, Whereabouts, check_user};
 
 fn states(report: &crate::RunReport) -> Vec<ItemState> {
@@ -448,13 +450,25 @@ fn a_purge_removes_read_only_folders_and_follows_no_symlink() {
 fn a_purge_manages_a_tree_that_is_deeper_than_a_path_can_be_long() {
     use rustix::fs::{Mode, OFlags, mkdirat, openat};
     let world = World::new();
+    let mut preview = world.preview(&[MODULES]);
     let mut folder = std::os::fd::OwnedFd::from(fs::File::open(world.path(MODULES)).unwrap());
     for _ in 0..5_000 {
         mkdirat(&folder, "d", Mode::from_raw_mode(0o700)).unwrap();
         folder = openat(&folder, "d", OFlags::DIRECTORY, Mode::empty()).unwrap();
     }
     drop(folder);
-    let (id, trashed) = trashed(&world);
+    // A scan does not get that deep, so a plan would leave it out.
+    let cancel = CancelToken::default();
+    let too_deep = world.cleaner.preview(world.plan(&[MODULES]), &cancel);
+    let left_out = too_deep.unwrap().describe().left_out;
+    assert!(
+        left_out[0].reasons[0].contains("could not read all"),
+        "{left_out:?}"
+    );
+    point_at(&mut preview, &world.path(MODULES));
+    let id = world.run_with(preview, &|_| {}).items[0].item;
+    let trashed = world.path("home/.local/share/Trash/files/node_modules");
+    assert!(trashed.exists());
     let report = purge(&world, &[id]);
     assert_eq!(states(&report), [ItemState::Done], "{report:?}");
     assert!(!trashed.exists());
@@ -488,6 +502,13 @@ fn what_is_left_of_a_removal_that_stopped_can_be_removed_again() {
     assert!(history.in_trash_bytes > 0);
     assert!(history.in_trash_bytes < history.items[0].allocated_bytes);
 
+    // What stopped it was not there before, so it does not go either.
+    let preview = world.cleaner.preview_purge(&[id]).unwrap().describe();
+    assert_eq!(preview.items, [], "{preview:?}");
+    let reason = &preview.left_out[0].reasons[0];
+    assert!(reason.contains("late came into it"), "{reason}");
+
+    fs::remove_file(trashed.join("late")).unwrap();
     let preview = world.cleaner.preview_purge(&[id]).unwrap().describe();
     assert_eq!(preview.items.len(), 1, "{preview:?}");
     assert_ne!(preview.items[0].reasons, [""; 0]);
@@ -498,15 +519,85 @@ fn what_is_left_of_a_removal_that_stopped_can_be_removed_again() {
 }
 
 #[test]
-fn what_is_left_is_not_removed_again_if_something_in_it_is_newer() {
+fn a_file_that_changes_while_its_folder_is_removed_stays() {
+    let world = World::new();
+    for number in 0..20 {
+        world.write(&format!("{MODULES}/b/{number}.txt"), b"theirs");
+    }
+    let (id, trashed) = trashed(&world);
+    // The same length and the same names, right after the first of them has gone.
+    let report = purge_partly(&world, id, &|| {
+        for number in 0..20 {
+            let file = trashed.join(format!("b/{number}.txt"));
+            if file.exists() {
+                fs::write(file, "mine!!").unwrap();
+            }
+        }
+    });
+    assert_eq!(states(&report), [ItemState::Failed], "{report:?}");
+    let detail = report.items[0].detail.as_deref().unwrap();
+    assert!(detail.contains("is new in it or has changed"), "{detail}");
+    assert!(fs::read_dir(trashed.join("b")).unwrap().count() >= 19);
+    let preview = world.cleaner.preview_purge(&[id]).unwrap().describe();
+    assert_eq!(preview.items, [], "{preview:?}");
+}
+
+#[test]
+fn other_names_of_a_removed_file_are_still_known_when_it_is_tried_again() {
+    let world = World::new();
+    let modules = world.path(MODULES);
+    // Whichever comes first, the other names change with it.
+    for folder in ["a", "b", "c", "d"] {
+        fs::create_dir_all(modules.join(folder)).unwrap();
+        for number in 0..3 {
+            let name = modules.join(format!("{folder}/{number}.bin"));
+            match fs::hard_link(modules.join(format!("a/{number}.bin")), &name) {
+                Ok(()) => {}
+                Err(_) => fs::write(&name, vec![b'1'; 5_000]).unwrap(),
+            }
+        }
+    }
+    let (id, trashed) = trashed(&world);
+    let report = purge_partly(&world, id, &|| add_late(&trashed));
+    assert_eq!(states(&report), [ItemState::Failed], "{report:?}");
+    assert!(world.journal().contents(id).unwrap().is_some());
+    fs::remove_file(trashed.join("late")).unwrap();
+    assert_eq!(states(&purge(&world, &[id])), [ItemState::Done]);
+    assert!(!trashed.exists());
+    assert_eq!(world.journal().contents(id).unwrap(), None);
+}
+
+#[test]
+fn what_an_earlier_version_removed_a_part_of_is_left_to_the_desktop() {
     let world = World::new();
     let (id, trashed) = trashed(&world);
     purge_partly(&world, id, &|| add_late(&trashed));
-    // Times are compared by the second.
-    std::thread::sleep(Duration::from_millis(1100));
-    fs::write(trashed.join("letter.txt"), "mine").unwrap();
+    fs::remove_file(trashed.join("late")).unwrap();
+    world.journal().forget_contents(id).unwrap();
     let preview = world.cleaner.preview_purge(&[id]).unwrap().describe();
     assert_eq!(preview.items, [], "{preview:?}");
+}
+
+#[test]
+fn what_a_program_uses_in_the_trash_is_not_removed() {
+    let world = World::new();
+    let (id, trashed) = trashed(&world);
+    let preview = world.cleaner.preview_purge(&[id]).unwrap();
+    let mut program = Command::new("sleep")
+        .arg("60")
+        .current_dir(trashed.join("b"))
+        .spawn()
+        .unwrap();
+    let report = world.run(preview);
+    program.kill().unwrap();
+    program.wait().unwrap();
+    assert_eq!(states(&report), [ItemState::Skipped], "{report:?}");
+    let detail = report.items[0].detail.as_deref().unwrap();
+    assert!(
+        detail.contains("A running program uses it: sleep"),
+        "{detail}"
+    );
+    assert_eq!(states(&purge(&world, &[id])), [ItemState::Done]);
 }
 
 #[test]
@@ -755,6 +846,10 @@ fn the_history_looks_at_the_item_and_its_info_file_only() {
 
     let info = world.path("home/.local/share/Trash/info/node_modules.trashinfo");
     fs::remove_file(info).unwrap();
+    let item = world.cleaner.history().unwrap().items.remove(0);
+    assert_eq!(item.whereabouts, Whereabouts::InTrash);
+    assert!(item.detail.unwrap().contains("does not list it"));
+    fs::rename(&trashed, world.path("data/taken-out")).unwrap();
     assert_eq!(whereabouts(&world), Whereabouts::Gone);
 }
 
@@ -799,4 +894,197 @@ fn a_history_of_a_thousand_items_is_read_quickly() {
     assert_eq!((history.items.len(), gone.count()), (1_000, 500));
     // Far above what it takes, for a busy machine.
     assert!(taken < Duration::from_secs(2), "{taken:?}");
+}
+
+// ---- What a review of the crate found ----
+
+#[test]
+fn a_purge_leaves_what_came_into_the_item_after_the_last_check() {
+    let world = World::new();
+    let (id, trashed) = trashed(&world);
+    let preview = world.cleaner.preview_purge(&[id]).unwrap();
+    let report = world.run_with(preview, &|step| {
+        if step == Step::Journaled {
+            fs::write(trashed.join("b/letter.txt"), "mine").unwrap();
+        }
+    });
+    assert!(trashed.join("b/letter.txt").exists(), "{report:?}");
+}
+
+#[test]
+fn what_is_left_is_not_removed_again_if_a_folder_was_moved_into_it() {
+    let world = World::new();
+    world.write("data/letters/letter.txt", b"mine");
+    let (id, trashed) = trashed(&world);
+    purge_partly(&world, id, &|| add_late(&trashed));
+    fs::remove_file(trashed.join("late")).unwrap();
+    assert_eq!(world.cleaner.preview_purge(&[id]).unwrap().items.len(), 1);
+    fs::rename(world.path("data/letters"), trashed.join("letters")).unwrap();
+    let preview = world.cleaner.preview_purge(&[id]).unwrap().describe();
+    assert_eq!(preview.items, [], "{preview:?}");
+    let reason = &preview.left_out[0].reasons[0];
+    assert!(reason.contains("letters came into it"), "{reason}");
+}
+
+#[test]
+fn a_preview_does_not_show_less_than_what_goes() {
+    let world = World::new();
+    let plan = world.plan(&[MODULES]);
+    world.write(&format!("{MODULES}/b/results.csv"), &vec![b'1'; 1_000_000]);
+    let preview = world.cleaner.preview(plan, &CancelToken::default());
+    let preview = preview.unwrap().describe();
+    assert_eq!(preview.items, [], "{preview:?}");
+    let reason = &preview.left_out[0].reasons[0];
+    assert!(reason.contains("Scan again"), "{reason}");
+    assert_eq!(world.preview(&[MODULES]).items.len(), 1);
+}
+
+#[test]
+fn the_amount_that_is_expected_back_leaves_out_what_was_not_removed() {
+    let world = World::new();
+    let ids: Vec<_> = world
+        .run(world.preview(&[MODULES, MORE_MODULES]))
+        .items
+        .iter()
+        .map(|item| item.item)
+        .collect();
+    let preview = world.cleaner.preview_purge(&ids).unwrap();
+    let all = preview.describe().freed_now;
+    // The first one is not as it was, so it stays.
+    let first = world.path("home/.local/share/Trash/files/node_modules");
+    fs::write(first.join("new.js"), "1").unwrap();
+    let report = world.run(preview);
+    let mut found = states(&report);
+    found.sort_by_key(|state| format!("{state:?}"));
+    assert_eq!(found, [ItemState::Done, ItemState::Skipped], "{report:?}");
+    assert_ne!(report.expected, all);
+}
+
+#[test]
+fn what_can_be_put_back_is_not_called_gone() {
+    let world = World::new();
+    let (id, _) = trashed(&world);
+    let info = world.path("home/.local/share/Trash/info/node_modules.trashinfo");
+    fs::remove_file(info).unwrap();
+    let back = world.cleaner.preview_restore(&[id], false, false).unwrap();
+    assert_eq!(back.describe().items.len(), 1);
+    assert_ne!(whereabouts(&world), Whereabouts::Gone);
+}
+
+#[test]
+fn a_folder_that_is_taken_out_during_a_purge_is_left_alone() {
+    let world = World::new();
+    for number in 0..20 {
+        world.write(&format!("{MODULES}/b/{number}.txt"), b"wanted after all");
+    }
+    let (id, trashed) = trashed(&world);
+    let saved = world.path("data/saved");
+    let left = std::cell::Cell::new(0);
+    let count = || fs::read_dir(&saved).unwrap().count();
+    let report = purge_partly(&world, id, &|| {
+        fs::rename(trashed.join("b"), &saved).unwrap();
+        left.set(count());
+    });
+    assert!(left.get() > 10, "{report:?}");
+    assert_eq!(count(), left.get(), "{report:?}");
+    let detail = report.items[0].detail.as_deref().unwrap();
+    assert!(detail.contains("was taken out while"), "{detail}");
+    // What is still in the trash can go.
+    let preview = world.cleaner.preview_purge(&[id]).unwrap();
+    assert_eq!(world.run(preview).items[0].state, ItemState::Done);
+    assert_eq!(count(), left.get());
+}
+
+#[test]
+fn an_item_that_is_taken_out_during_a_purge_is_left_alone() {
+    // From the item itself, from a folder far below it, and with a name between the two.
+    for inside in ["", "b/", "b/c/d/e/"] {
+        let world = World::new();
+        for number in 0..20 {
+            world.write(
+                &format!("{MODULES}/{inside}{number}.txt"),
+                b"wanted after all",
+            );
+        }
+        let (id, trashed) = trashed(&world);
+        let saved = world.path("data/saved");
+        let before = std::cell::RefCell::new(None);
+        let report = purge_partly(&world, id, &|| {
+            fs::rename(&trashed, &saved).unwrap();
+            before.replace(Some(world.tree("data/saved")));
+        });
+        assert_eq!(Some(world.tree("data/saved")), before.take(), "{report:?}");
+        assert_eq!(report.items[0].state, ItemState::Failed, "{report:?}");
+        assert_eq!(whereabouts(&world), Whereabouts::Gone);
+    }
+}
+
+#[test]
+fn after_a_stop_it_says_what_has_to_be_taken_out_first() {
+    let world = World::new();
+    let (id, trashed) = trashed(&world);
+    let report = purge_partly(&world, id, &|| add_late(&trashed));
+    let detail = report.items[0].detail.as_deref().unwrap();
+    let preview = world.cleaner.preview_purge(&[id]).unwrap().describe();
+    let is_possible = !preview.items.is_empty();
+    assert_eq!(
+        detail.contains("You can remove it again"),
+        is_possible,
+        "{detail}"
+    );
+}
+
+#[test]
+fn a_preview_notices_a_larger_file_with_several_names() {
+    let world = World::new();
+    world.write(&format!("{MODULES}/b/results"), b"1");
+    let first = world.path(MODULES).join("b/results");
+    fs::hard_link(&first, world.path(MODULES).join("b/again")).unwrap();
+    let plan = world.plan(&[MODULES]);
+    fs::write(&first, vec![b'1'; 1_000_000]).unwrap();
+    let preview = world.cleaner.preview(plan, &CancelToken::default());
+    let preview = preview.unwrap().describe();
+    assert_eq!(preview.items, [], "{preview:?}");
+}
+
+#[test]
+fn a_removal_that_stopped_before_the_first_file_removed_nothing() {
+    let world = World::new();
+    let (id, _) = trashed(&world);
+    let files = "home/.local/share/Trash/files";
+    let preview = world.cleaner.preview_purge(&[id]).unwrap();
+    let report = world.run_with(preview, &|step| {
+        if step == Step::Journaled {
+            for path in world.tree(files).into_keys() {
+                let path = world.path(files).join(path);
+                if path.is_file() {
+                    fs::write(path, "changed").unwrap();
+                }
+            }
+        }
+    });
+    assert_eq!(states(&report), [ItemState::Skipped]);
+    let detail = report.items[0].detail.as_deref().unwrap();
+    assert!(detail.contains("Could not remove it"), "{detail}");
+    assert_eq!(whereabouts(&world), Whereabouts::InTrash);
+    let back = world.cleaner.preview_restore(&[id], false, false).unwrap();
+    let reason = &back.describe().left_out[0].reasons[0];
+    assert!(!reason.contains("A part of it was removed"), "{reason}");
+}
+
+#[test]
+fn what_is_moved_with_the_whole_trash_during_a_purge_is_left_alone() {
+    for moved in ["home/.local/share/Trash/files", "home/.local/share/Trash"] {
+        let world = World::new();
+        for number in 0..20 {
+            world.write(&format!("{MODULES}/b/{number}.txt"), b"wanted after all");
+        }
+        let (id, _) = trashed(&world);
+        let before = std::cell::RefCell::new(None);
+        let report = purge_partly(&world, id, &|| {
+            fs::rename(world.path(moved), world.path("data/saved")).unwrap();
+            before.replace(Some(world.tree("data/saved")));
+        });
+        assert_eq!(Some(world.tree("data/saved")), before.take(), "{report:?}");
+    }
 }

@@ -110,6 +110,47 @@ fn a_folder_deeper_than_the_longest_path_is_reached() {
 }
 
 #[test]
+fn the_way_up_leads_to_where_a_folder_is_now() {
+    let world = World::new();
+    world.write("data/one/two/three/file", b"1");
+    let mounts = Mounts::read().unwrap();
+    let at = |path: &str| {
+        let open = open_directory(&mounts, &world.path(path)).unwrap();
+        Identity::of_open(open).unwrap()
+    };
+    let open = open_directory(&mounts, &world.path("data/one/two/three")).unwrap();
+    let above = |levels| Identity::above(&open, levels).unwrap();
+    assert!(above(0).is_same_place(&at("data/one/two/three")));
+    assert!(above(1).is_same_place(&at("data/one/two")));
+    assert!(above(3).is_same_place(&at("data")));
+    fs::rename(world.path("data/one/two"), world.path("two")).unwrap();
+    assert!(above(1).is_same_place(&at("two")));
+    assert!(!above(3).is_same_place(&at("data")));
+}
+
+#[test]
+fn the_way_up_can_be_longer_than_a_path() {
+    let world = World::new();
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY;
+    let top = openat(rustix::fs::CWD, world.path("data"), flags, Mode::empty()).unwrap();
+    let mut directory = top.try_clone().unwrap();
+    for _ in 0..3_000 {
+        mkdirat(&directory, "d", Mode::from_raw_mode(0o700)).unwrap();
+        directory = openat(&directory, "d", flags, Mode::empty()).unwrap();
+    }
+    let top = Identity::of_open(top).unwrap();
+    for (levels, is_top) in [
+        (2_666, false),
+        (2_999, false),
+        (3_000, true),
+        (3_001, false),
+    ] {
+        let found = Identity::above(&directory, levels).unwrap();
+        assert_eq!(found.is_same_place(&top), is_top, "{levels}");
+    }
+}
+
+#[test]
 fn a_system_without_the_calls_is_told_what_it_needs() {
     let old = explain(Errno::NOSYS);
     assert_eq!(old.kind(), io::ErrorKind::Unsupported);

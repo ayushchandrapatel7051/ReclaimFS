@@ -5,7 +5,8 @@ allow-panic-in-tests = true
 # Only the crate `reclaimfs-cleanup` may change a user's file, and in it only the module `act.rs` opts out
 # of this list. Everything else only reads.
 #
-# The list catches accidents. It is not a sandbox: a subprocess, for example, is not covered. When a
+# The list catches accidents. It is not a sandbox: a subprocess, for example, is not covered, so
+# scripts/check-exemptions.sh lists the places that start one. It also checks the paths below. When a
 # new dependency can modify files, add its functions here.
 #
 # Three other places may opt out, with `expect(clippy::disallowed_methods, reason = "...")`: a test that

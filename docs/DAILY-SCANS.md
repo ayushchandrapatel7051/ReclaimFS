@@ -4,7 +4,7 @@ ReclaimFS remembers every finished scan, so that you can see later what has grow
 
 ## Set it up
 
-You need the `reclaimfs` command. The service below expects it in `~/.cargo/bin`. If `command -v reclaimfs` names another place, change the path in `ExecStart`.
+You need the `reclaimfs` command; the AppImage does not install it. The service below expects it in `/usr/bin`, where the packages put it. If `command -v reclaimfs` names another place, change the path in `ExecStart`.
 
 Save these two files in `~/.config/systemd/user/`. Create the folder if it is not there.
 
@@ -17,7 +17,7 @@ Description=Scan the home folder with ReclaimFS
 [Service]
 Type=oneshot
 # %h is your home folder. --top 0 leaves out the table, so that the journal stays short.
-ExecStart=%h/.cargo/bin/reclaimfs scan --top 0 %h
+ExecStart=/usr/bin/reclaimfs scan --top 0 %h
 # The scan finished, but some folders could not be read.
 SuccessExitStatus=3
 # Give way to everything else.
