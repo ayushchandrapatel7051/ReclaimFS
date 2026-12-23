@@ -86,3 +86,18 @@ export function formatTime(date: Date): string {
 export function lastPart(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1) || path;
 }
+
+/**
+ * Control characters, and characters that take no space, break the line or turn the text around. The two
+ * joiners (U+200C and U+200D) are not among them, because several scripts and emoji need them.
+ */
+const MISLEADING =
+  /[\p{Cc}\u{61c}\u{200b}\u{200e}\u{200f}\u{2028}-\u{202e}\u{2060}\u{2066}-\u{2069}\u{feff}]/gu;
+
+/** Shows the characters of a name that would hide what it is, as `\\u{202e}`. The terminal does the same. */
+export function visible(name: string): string {
+  return name.replace(MISLEADING, (character) => {
+    const code = character.codePointAt(0) ?? 0;
+    return `\\u{${code.toString(16)}}`;
+  });
+}

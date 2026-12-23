@@ -1,8 +1,8 @@
 //! Opens the file of the database and brings its tables up to date.
 
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
-use std::io;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior};
+use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior, ffi};
 
 use super::{StoreError, one_line};
 
@@ -28,6 +28,7 @@ const HEADER_BYTES: u64 = 100;
 pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("1-hashes.sql"),
     include_str!("2-snapshots.sql"),
+    include_str!("3-cleanup.sql"),
 ];
 
 /// Opens the database at `path` and returns it with the path that it was opened by.
@@ -98,11 +99,35 @@ fn look_at(path: &Path, known_version: usize) -> Result<(), StoreError> {
             let (connection, _) = connect(path, Access::Read)?;
             let fail = |error| failed("open", path, &error);
             connection.busy_timeout(BUSY_TIMEOUT).map_err(fail)?;
-            patiently(|| Header::read(&connection))
-                .map_err(fail)?
-                .check(path, known_version)
+            match patiently(|| Header::read(&connection)) {
+                Ok(header) => header.check(path, known_version),
+                // A crash while the database was made leaves a change that only a connection that may
+                // write can take back. It is looked at again after that.
+                Err(error) if needs_rollback(&error) && is_marked_ours(path) => Ok(()),
+                Err(error) => Err(fail(error)),
+            }
         }
     }
+}
+
+fn needs_rollback(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(failure, _)
+            if failure.extended_code.get() == ffi::SQLITE_READONLY_ROLLBACK
+    )
+}
+
+/// Whether the header of the file itself names `ReclaimFS`.
+fn is_marked_ours(path: &Path) -> bool {
+    // The header of SQLite has the application id here, see https://sqlite.org/fileformat.html.
+    let mut header = [0; 72];
+    File::open(path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .is_ok()
+        && i64::from(u32::from_be_bytes([
+            header[68], header[69], header[70], header[71],
+        ])) == APPLICATION_ID
 }
 
 /// What says whose database it is.

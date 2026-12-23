@@ -12,9 +12,9 @@ ReclaimFS is an open source storage analyser for developers, AI engineers and an
 
 ## Status
 
-**Pre-alpha.** Today ReclaimFS lists your volumes, measures a folder of your choice, finds its largest files and files with the same content, and recognises projects with what can be rebuilt, such as `node_modules` and build output. It remembers every scan and shows what has grown since. It does so in the terminal and in a desktop window, which also shows what fills the folder as a list next to a treemap. The totals match GNU `du` to the byte. Next it learns to remove what you approve, with a preview and a way back.
+**Pre-alpha.** Today ReclaimFS lists your volumes, measures a folder of your choice, finds its largest files and files with the same content, and recognises projects with what can be rebuilt, such as `node_modules` and build output. It remembers every scan and shows what has grown since. It does so in the terminal and in a desktop window, which also shows what fills the folder as a list next to a treemap. The totals match GNU `du` to the byte. What you no longer need goes to the trash, and from there back to its place or away for good.
 
-It cannot delete anything. Cleanup arrives later, and it will always show a preview and ask first. [docs/SAFETY.md](docs/SAFETY.md) has the rules.
+Nothing is touched without a preview that you approve. ReclaimFS never cleans up by itself, never copies between disks to do so, and leaves everything alone that changed since the preview. [docs/SAFETY.md](docs/SAFETY.md) has the rules.
 
 ## Planned for v0.1 on Linux
 
@@ -40,6 +40,7 @@ cargo run --release -p reclaimfs-cli -- large ~ --min-size 500M
 cargo run --release -p reclaimfs-cli -- projects ~
 cargo run --release -p reclaimfs-cli -- duplicates ~
 cargo run --release -p reclaimfs-cli -- snapshots
+cargo run --release -p reclaimfs-cli -- clean ~/projects --dry-run
 ```
 
 The desktop app also needs Node.js 22 (22.22.2 or later), 24 (24.15 or later), or 26 and newer, plus the WebKitGTK headers. On Debian or Ubuntu:
@@ -61,6 +62,7 @@ npm run tauri dev
 | Path | Contents |
 |---|---|
 | `crates/reclaimfs-core` | Analysis library, independent of any user interface |
+| `crates/reclaimfs-cleanup` | The only part that moves or removes files |
 | `crates/reclaimfs-cli` | The `reclaimfs` command |
 | `apps/desktop` | Tauri 2 desktop app with a React interface |
 | `docs` | Specification, architecture, safety rules and decisions |

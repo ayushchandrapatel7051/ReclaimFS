@@ -507,7 +507,7 @@ mod tests {
             allocated_bytes: tally.add(node),
             complete: true,
             modified: node.modified(),
-            reclaimable: tally.freed(),
+            reclaimable: tally.listed(),
             confidence: Confidence::Confirmed,
             risk: Risk::Low,
             reasons: Vec::new(),

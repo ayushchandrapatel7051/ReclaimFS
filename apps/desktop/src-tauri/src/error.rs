@@ -2,6 +2,7 @@
 
 use std::error::Error;
 
+use reclaimfs_cleanup::{ApprovalError, CleanupError};
 use reclaimfs_core::duplicates::SearchError;
 use reclaimfs_core::scan::ScanError;
 use reclaimfs_core::settings::SettingsError;
@@ -34,6 +35,14 @@ pub(crate) enum ErrorCode {
     SettingsNotSaved,
     /// The path or name cannot be entered in the settings.
     InvalidEntry,
+    /// The preview is too old, was used, or a newer one took its place. A new one is needed.
+    // Also after the folder was scanned again, and after the preview was cancelled.
+    PreviewOutdated,
+    /// Another window or command is cleaning up.
+    CleanupRunning,
+    /// Nothing was touched.
+    // Except after a cleanup that stopped unexpectedly. Its message points to the history.
+    CleanupFailed,
 }
 
 /// An error as the UI receives it.
@@ -105,6 +114,28 @@ impl From<SettingsError> for CommandError {
     }
 }
 
+impl From<CleanupError> for CommandError {
+    fn from(error: CleanupError) -> Self {
+        let code = match error {
+            CleanupError::Busy => ErrorCode::CleanupRunning,
+            CleanupError::Settings(error) => return error.into(),
+            _ => ErrorCode::CleanupFailed,
+        };
+        Self::new(code, describe(&error))
+    }
+}
+
+impl From<ApprovalError> for CommandError {
+    fn from(error: ApprovalError) -> Self {
+        let code = match error {
+            // A new preview of the same would be empty again.
+            ApprovalError::Empty => ErrorCode::CleanupFailed,
+            _ => ErrorCode::PreviewOutdated,
+        };
+        Self::new(code, describe(&error))
+    }
+}
+
 /// Joins an error and everything that caused it, for display.
 pub(crate) fn describe(error: &dyn Error) -> String {
     let mut message = error.to_string();
@@ -122,6 +153,7 @@ mod tests {
     use std::io;
     use std::path::PathBuf;
 
+    use reclaimfs_core::plan::RecheckError;
     use reclaimfs_core::scan::PatternError;
     use serde_json::json;
 
@@ -154,6 +186,9 @@ mod tests {
             ErrorCode::SettingsUnreadable,
             ErrorCode::SettingsNotSaved,
             ErrorCode::InvalidEntry,
+            ErrorCode::PreviewOutdated,
+            ErrorCode::CleanupRunning,
+            ErrorCode::CleanupFailed,
         ];
         assert_eq!(
             serde_json::to_value(codes).unwrap(),
@@ -170,6 +205,9 @@ mod tests {
                 "settings_unreadable",
                 "settings_not_saved",
                 "invalid_entry",
+                "preview_outdated",
+                "cleanup_running",
+                "cleanup_failed",
             ]),
         );
     }
@@ -210,6 +248,50 @@ mod tests {
         for (error, code) in errors {
             let shown = error.to_string();
             assert_eq!(CommandError::from(error).code, code, "{shown}");
+        }
+    }
+
+    #[test]
+    fn every_error_of_the_cleanup_has_a_code() {
+        let source = || io::Error::other("gone");
+        let errors = [
+            (CleanupError::Root, ErrorCode::CleanupFailed),
+            (CleanupError::Busy, ErrorCode::CleanupRunning),
+            (CleanupError::Lock(source()), ErrorCode::CleanupFailed),
+            (
+                CleanupError::Journal(StoreError::NoHome),
+                ErrorCode::CleanupFailed,
+            ),
+            (
+                CleanupError::Settings(SettingsError::Read {
+                    path: "/data/config.toml".into(),
+                    source: source(),
+                }),
+                ErrorCode::SettingsUnreadable,
+            ),
+            (
+                CleanupError::Recheck(RecheckError::Scan(ScanError::TooManyEntries)),
+                ErrorCode::CleanupFailed,
+            ),
+            (CleanupError::Mounts(source()), ErrorCode::CleanupFailed),
+            (CleanupError::Cancelled, ErrorCode::CleanupFailed),
+            (CleanupError::NoHome, ErrorCode::CleanupFailed),
+        ];
+        for (error, code) in errors {
+            let shown = error.to_string();
+            assert_eq!(CommandError::from(error).code, code, "{shown}");
+        }
+    }
+
+    #[test]
+    fn every_refusal_of_an_approval_has_a_code() {
+        let errors = [
+            (ApprovalError::OtherPreview, ErrorCode::PreviewOutdated),
+            (ApprovalError::Expired, ErrorCode::PreviewOutdated),
+            (ApprovalError::Empty, ErrorCode::CleanupFailed),
+        ];
+        for (error, code) in errors {
+            assert_eq!(CommandError::from(error).code, code, "{error}");
         }
     }
 

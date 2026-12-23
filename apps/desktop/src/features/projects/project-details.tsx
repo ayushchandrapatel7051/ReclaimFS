@@ -1,6 +1,7 @@
 import { FolderOpen } from "lucide-react";
 import { useState, type MouseEvent } from "react";
 import type { Finding, Project } from "@/bindings";
+import { Name } from "@/components/name";
 import { Notice } from "@/components/notice";
 import { Button } from "@/components/ui/button";
 import type { Location } from "@/features/explore/location";
@@ -48,12 +49,7 @@ export function ProjectDetails(props: ProjectDetailsProps) {
       {findings.length > 0 ? (
         <ul aria-label={`Found in ${project.name}`} className="mt-2 border-t">
           {findings.map((finding) => (
-            <FindingItem
-              key={finding.id}
-              finding={finding}
-              projectPath={project.path}
-              onShow={onShow}
-            />
+            <FindingItem key={finding.id} finding={finding} project={project} onShow={onShow} />
           ))}
         </ul>
       ) : (
@@ -112,7 +108,7 @@ function Actions({ scanId, project, loading, onChanged, onShow }: ProjectDetails
             "You chose to keep this folder, so nothing in it is suggested."
           ) : (
             <>
-              Nothing in it is suggested, because you chose to keep <bdi>{keptBy}</bdi>.
+              Nothing in it is suggested, because you chose to keep <Name text={keptBy} />.
             </>
           )}
         </p>

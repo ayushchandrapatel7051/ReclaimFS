@@ -18,25 +18,57 @@ pub enum Reclaimable {
     Exact(u64),
     /// This many bytes or more, because a part could not be measured.
     AtLeast(u64),
+    /// This many bytes or less. The filesystem may compress files, keep small ones with its records, or
+    /// share their blocks with files elsewhere, and the sizes show none of that.
+    AtMost(u64),
     /// Nobody can tell.
     Unknown,
 }
 
 impl Reclaimable {
-    /// The bytes that are certain, if any are known.
+    /// The number in it, to sort by it. What the number means depends on the kind.
     #[must_use]
     pub fn bytes(self) -> Option<u64> {
         match self {
-            Self::Exact(bytes) | Self::AtLeast(bytes) => Some(bytes),
+            Self::Exact(bytes) | Self::AtLeast(bytes) | Self::AtMost(bytes) => Some(bytes),
             Self::Unknown => None,
         }
     }
 
-    /// The same amount as a lower limit.
-    pub(super) fn at_least(self) -> Self {
+    /// The bytes that come back for certain, if that can be told.
+    #[must_use]
+    pub fn certain_bytes(self) -> Option<u64> {
         match self {
-            Self::Exact(bytes) => Self::AtLeast(bytes),
-            other => other,
+            Self::Exact(bytes) | Self::AtLeast(bytes) => Some(bytes),
+            Self::AtMost(_) | Self::Unknown => None,
+        }
+    }
+
+    /// The same amount as an upper limit. Nothing stays nothing.
+    #[must_use]
+    pub fn at_most(self) -> Self {
+        match self {
+            Self::Exact(0) => self,
+            Self::Exact(bytes) | Self::AtMost(bytes) => Self::AtMost(bytes),
+            Self::AtLeast(_) | Self::Unknown => Self::Unknown,
+        }
+    }
+
+    /// All of them together, if no file is part of two.
+    #[must_use]
+    pub fn total(amounts: impl IntoIterator<Item = Self>) -> Self {
+        let (mut bytes, mut can_be_more, mut can_be_less) = (0_u64, false, false);
+        for amount in amounts {
+            can_be_more |= matches!(amount, Self::AtLeast(_) | Self::Unknown);
+            can_be_less |= matches!(amount, Self::AtMost(_));
+            bytes = bytes.saturating_add(amount.bytes().unwrap_or(0));
+        }
+        match (can_be_more, can_be_less) {
+            (false, false) => Self::Exact(bytes),
+            (false, true) => Self::AtMost(bytes),
+            // "At least nothing" would say as little.
+            (true, false) if bytes > 0 => Self::AtLeast(bytes),
+            (true, _) => Self::Unknown,
         }
     }
 }
@@ -55,7 +87,7 @@ pub fn reclaimable(scan: &Scan, selection: impl IntoIterator<Item = NodeId>) -> 
             tally.add(node);
         }
     }
-    tally.freed()
+    tally.freed(scan)
 }
 
 /// Adds up entries that do not lie in each other.
@@ -126,8 +158,17 @@ impl Tally {
         self.single.saturating_add(self.linked_bytes)
     }
 
-    /// The part of it that comes back when all of it is removed.
-    pub(super) fn freed(&self) -> Reclaimable {
+    /// The part of it that comes back when all of it is removed from the filesystem of this scan.
+    pub(super) fn freed(&self, scan: &Scan) -> Reclaimable {
+        if scan.can_share_blocks() {
+            self.listed().at_most()
+        } else {
+            self.listed()
+        }
+    }
+
+    /// The same as the sizes say, which is right if every file has blocks of its own.
+    pub(super) fn listed(&self) -> Reclaimable {
         let linked = self
             .linked
             .values()
@@ -237,7 +278,7 @@ mod tests {
         assert_eq!(add(&mut both, "web-app/node_modules"), directory + 2 * file);
         assert_eq!(add(&mut both, "ml-lab/node_modules"), directory);
         assert_eq!(both.used(), 2 * directory + 2 * file);
-        assert_eq!(both.freed(), Reclaimable::Exact(2 * directory + file));
+        assert_eq!(both.freed(&scan), Reclaimable::Exact(2 * directory + file));
     }
 
     #[test]
@@ -249,7 +290,10 @@ mod tests {
         let cache = at(&scan.tree, &sample, "cache");
         let mut tally = Tally::default();
         assert_eq!(tally.add(cache), cache.allocated_bytes());
-        assert_eq!(tally.freed(), Reclaimable::Exact(cache.allocated_bytes()));
+        assert_eq!(
+            tally.freed(&scan),
+            Reclaimable::Exact(cache.allocated_bytes())
+        );
     }
 
     #[test]
@@ -263,14 +307,48 @@ mod tests {
             .map(|node| tally.add_entry(node))
             .sum();
         assert_eq!(each, root.allocated_bytes());
-        assert_eq!(tally.freed(), Reclaimable::Exact(root.allocated_bytes()));
+        assert_eq!(
+            tally.freed(&scan),
+            Reclaimable::Exact(root.allocated_bytes())
+        );
+    }
+
+    #[test]
+    fn where_blocks_can_be_shared_or_compressed_the_size_is_an_upper_limit() {
+        let sample = linked_packages();
+        let mut scan = sample.scan();
+        let id = at(&scan.tree, &sample, "web-app/node_modules").id();
+        let nothing = at(&scan.tree, &sample, "store/shared").id();
+        let Reclaimable::Exact(bytes) = reclaimable(&scan, [id]) else {
+            panic!("the sample is on a filesystem of which the sizes are true");
+        };
+        scan.file_system = Some("btrfs".to_owned());
+        assert_eq!(reclaimable(&scan, [id]), Reclaimable::AtMost(bytes));
+        assert_eq!(reclaimable(&scan, [nothing]), Reclaimable::Exact(0));
+    }
+
+    #[test]
+    fn a_total_says_no_more_than_its_parts() {
+        use Reclaimable::{AtLeast, AtMost, Exact, Unknown};
+        for (parts, total) in [
+            (vec![], Exact(0)),
+            (vec![Exact(2), Exact(3)], Exact(5)),
+            (vec![Exact(2), AtLeast(3)], AtLeast(5)),
+            (vec![Exact(2), Unknown], AtLeast(2)),
+            (vec![Exact(0), Unknown], Unknown),
+            (vec![Exact(2), AtMost(3)], AtMost(5)),
+            (vec![AtLeast(2), AtMost(3)], Unknown),
+            (vec![AtMost(2), Unknown], Unknown),
+        ] {
+            assert_eq!(Reclaimable::total(parts.clone()), total, "{parts:?}");
+        }
+        assert_eq!(AtMost(3).certain_bytes(), None);
+        assert_eq!(AtLeast(3).at_most(), Unknown);
     }
 
     #[test]
     fn an_unknown_amount_is_not_zero() {
         assert_eq!(Reclaimable::Unknown.bytes(), None);
-        assert_eq!(Reclaimable::Exact(5).at_least(), Reclaimable::AtLeast(5));
-        assert_eq!(Reclaimable::Unknown.at_least(), Reclaimable::Unknown);
         let json = |amount| serde_json::to_string(&amount).unwrap();
         assert_eq!(
             json(Reclaimable::AtLeast(5)),

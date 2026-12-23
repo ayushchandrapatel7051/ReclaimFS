@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use super::Draft;
 use super::finding::Confidence;
@@ -131,23 +132,7 @@ impl Repositories {
             .map(|draft| scan.tree.node(draft.id).path())
             .collect();
         for repository in &mut self.list {
-            repository.state = match &repository.status {
-                Err(reason) => GitState::Unknown {
-                    reason: reason.clone(),
-                },
-                Ok(status) => {
-                    let untracked = status
-                        .untracked
-                        .iter()
-                        .filter(|path| !MARKS.iter().any(|mark| path.as_os_str() == *mark))
-                        .filter(|path| !made_by_tools.contains(&repository.path.join(path)))
-                        .count();
-                    match status.changed + untracked as u64 {
-                        0 => GitState::Clean,
-                        count => GitState::Changed { count },
-                    }
-                }
-            };
+            repository.state = state(&repository.path, &repository.status, &made_by_tools);
         }
         self.settle_submodules();
     }
@@ -217,6 +202,109 @@ impl Repositories {
             let reason = objection(&repository.state, "A repository in it")?;
             Some((repository.node?, reason))
         })
+    }
+}
+
+/// What Git's answer about the working tree at `root` means. A directory that a tool made is no work
+/// of the user.
+fn state(
+    root: &Path,
+    status: &Result<Status, String>,
+    made_by_tools: &HashSet<PathBuf>,
+) -> GitState {
+    match status {
+        Err(reason) => GitState::Unknown {
+            reason: reason.clone(),
+        },
+        Ok(status) => {
+            let untracked = status
+                .untracked
+                .iter()
+                .filter(|path| !MARKS.iter().any(|mark| path.as_os_str() == *mark))
+                .filter(|path| !made_by_tools.contains(&root.join(path)))
+                .count();
+            match status.changed + untracked as u64 {
+                0 => GitState::Clean,
+                count => GitState::Changed { count },
+            }
+        }
+    }
+}
+
+/// What Git says about one working tree at this moment, for a check right before a removal.
+#[derive(Debug)]
+pub(crate) struct RepositoryNow {
+    root: PathBuf,
+    state: GitState,
+    /// See [`Repository::is_too_wide`].
+    is_too_wide: bool,
+    /// Directories with something that Git tracks, relative to the working tree.
+    directories: HashSet<PathBuf>,
+    /// The tracked files. Only asked for when a single file is looked at.
+    files: OnceLock<Result<HashSet<PathBuf>, String>>,
+}
+
+impl RepositoryNow {
+    /// Asks Git about the working tree at `root` and about its submodules.
+    pub(crate) fn ask(root: &Path, places: &Places, made_by_tools: &HashSet<PathBuf>) -> Self {
+        let cancel = CancelToken::default();
+        let status = git::inspect(&[root.to_path_buf()], &cancel)
+            .pop()
+            .unwrap_or_else(|| Err("it was not inspected".into()));
+        let mut state = state(root, &status, made_by_tools);
+        let status = status.unwrap_or_default();
+        // A change in a submodule is a change in the repository around it.
+        for submodule in &status.submodules {
+            let path = root.join(submodule);
+            if !git::is_root(&path) {
+                continue;
+            }
+            let inner = Self::ask(&path, places, made_by_tools).state;
+            match (&mut state, inner) {
+                (_, GitState::Clean) | (GitState::Unknown { .. }, _) => {}
+                (_, unknown @ GitState::Unknown { .. }) => state = unknown,
+                (GitState::Clean, changed) => state = changed,
+                (GitState::Changed { count: all }, GitState::Changed { count }) => *all += count,
+            }
+        }
+        Self {
+            root: root.to_path_buf(),
+            state,
+            is_too_wide: places.is_too_wide(root),
+            directories: status.tracked,
+            files: OnceLock::new(),
+        }
+    }
+
+    /// Why `path`, which lies in this working tree, may not be removed.
+    pub(crate) fn objection_around(&self, path: &Path, is_file: bool) -> Option<String> {
+        let counts = !self.is_too_wide || matches!(self.state, GitState::Unknown { .. });
+        if counts && let Some(reason) = objection(&self.state, "The repository around it") {
+            return Some(reason);
+        }
+        let Ok(inside) = path.strip_prefix(&self.root) else {
+            return Some("The repository around it could not be checked.".into());
+        };
+        if !is_file {
+            return self
+                .directories
+                .contains(inside)
+                .then(|| "Git tracks files in it.".into());
+        }
+        let files = self
+            .files
+            .get_or_init(|| git::tracked_files(&self.root, &CancelToken::default()));
+        match files {
+            Ok(files) => files.contains(inside).then(|| "Git tracks it.".into()),
+            Err(reason) => Some(format!(
+                "Git may track it, because Git could not be asked: {reason}."
+            )),
+        }
+    }
+
+    /// Why something that holds this working tree may not be removed.
+    pub(crate) fn objection_inside(&self) -> Option<String> {
+        objection(&self.state, "A repository in it")
     }
 }
 

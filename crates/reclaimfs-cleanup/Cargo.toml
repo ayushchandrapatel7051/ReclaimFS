@@ -1,0 +1,30 @@
+[package]
+name = "reclaimfs-cleanup"
+description = "Carries out an approved cleanup plan. The only part of ReclaimFS that moves or removes files."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+blake3.workspace = true
+jiff.workspace = true
+reclaimfs-core.workspace = true
+rustix.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+ts-rs = { workspace = true, optional = true }
+
+[features]
+# Declares the types for TypeScript. Only the tests of the desktop app use it.
+typescript = ["dep:ts-rs", "reclaimfs-core/typescript"]
+
+# The tests with mounts make some of them between the preview and the run.
+[dev-dependencies]
+rustix = { workspace = true, features = ["mount"] }
+
+[lints]
+workspace = true

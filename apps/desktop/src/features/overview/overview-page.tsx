@@ -1,9 +1,10 @@
 import { cn } from "cn";
-import { FolderSearch, RefreshCw, Settings } from "lucide-react";
+import { FolderSearch, RefreshCw, Settings, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef } from "react";
 import type { ScanRoot, Volume } from "@/bindings";
 import { Notice } from "@/components/notice";
 import { Button } from "@/components/ui/button";
+import { TrashNotice } from "@/features/cleanup/history-notice";
 import { PickError } from "@/features/scan/pick-error";
 import type { ResultTab } from "@/features/scan/result-page";
 import type { FinishedScan } from "@/features/scan/scan";
@@ -22,26 +23,30 @@ interface OverviewPageProps {
   /** Opens the last result, on a certain tab if one is given. */
   onOpenResult: (tab?: ResultTab) => void;
   onOpenSettings: () => void;
-  /**
-   * Set when the user comes back from another view, whose focused control is gone: to the heading, or
-   * to the button that led to the settings.
-   */
-  focus: "heading" | "settings" | null;
+  onOpenCleanups: () => void;
+  /** Set when the user comes back from another view, whose focused control is gone. */
+  focus: OverviewFocus | null;
 }
+
+/** The heading, or the button that led to the other view. */
+export type OverviewFocus = "heading" | "settings" | "cleanups";
 
 export function OverviewPage({
   lastScan,
   onScan,
   onOpenResult,
   onOpenSettings,
+  onOpenCleanups,
   focus,
 }: OverviewPageProps) {
   const { pick, error: pickError } = usePickRoot(onScan);
   const heading = useRef<HTMLHeadingElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
+  const cleanupsButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (focus === "heading") heading.current?.focus();
     if (focus === "settings") settingsButton.current?.focus();
+    if (focus === "cleanups") cleanupsButton.current?.focus();
   }, [focus]);
   const { reading, error, loading, refresh } = useVolumes();
   const volumes = reading?.volumes ?? [];
@@ -91,6 +96,10 @@ export function OverviewPage({
             <RefreshCw aria-hidden />
             Refresh
           </Button>
+          <Button ref={cleanupsButton} variant="outline" onClick={onOpenCleanups}>
+            <Trash2 aria-hidden />
+            Cleanups
+          </Button>
           <Button ref={settingsButton} variant="outline" onClick={onOpenSettings}>
             <Settings aria-hidden />
             Settings
@@ -99,6 +108,8 @@ export function OverviewPage({
       </header>
 
       {pickError !== null && <PickError message={pickError} />}
+
+      <TrashNotice onOpen={onOpenCleanups} />
 
       {/* Hidden while a new attempt runs, so that a second failure is announced again. */}
       {error !== null && !loading && (
@@ -148,8 +159,8 @@ export function OverviewPage({
               />
             ) : (
               <p className="max-w-prose text-pretty">
-                Scan a folder to see which folders and files take up its space. Nothing is changed
-                or deleted.
+                Scan a folder to see which folders and files take up its space. Scanning changes and
+                deletes nothing.
               </p>
             )}
           </section>

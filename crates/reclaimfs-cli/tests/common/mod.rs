@@ -18,7 +18,10 @@ pub(crate) struct Fixture(PathBuf);
 
 impl Fixture {
     pub(crate) fn new(name: &str) -> Self {
-        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", process::id()));
+        // CI names a folder on each filesystem in turn.
+        let parent = std::env::var_os("RECLAIMFS_TEST_TREES")
+            .map_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")), PathBuf::from);
+        let path = parent.join(format!("{name}-{}", process::id()));
         fs::create_dir(&path).unwrap();
         // The binary reports canonical paths.
         Self(fs::canonicalize(path).unwrap())

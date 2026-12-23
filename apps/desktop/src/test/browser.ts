@@ -13,6 +13,9 @@
  * - `folders`: how many folders were scanned before, at most 6, in place of the one of the disk
  * - `problem`: why a scan could not be saved for later comparisons
  * - `snapshots`: `off` if the settings say that scans are not saved
+ * - `cleanup`: how long a cleanup takes, in milliseconds
+ * - `changed`: a path that a cleanup finds changed since its preview
+ * - `cleaned`: how many things were cleaned up before
  * - `volumes`: `none` or `error`
  * - `fail`: a command that rejects every call, for example `get_children`
  * - `code`: the error code of that rejection, for example `unknown_scan`
@@ -47,6 +50,7 @@ function failing(): BackendOptions["failing"] {
 
 const kept = parameters.get("keep");
 const folders = parameters.get("folders");
+const changed = parameters.get("changed");
 
 installBackend({
   settings: {
@@ -62,6 +66,9 @@ installBackend({
   scanMs: number("scan", 800),
   searchMs: number("search", 2000),
   latencyMs: number("latency", 10),
+  cleanupMs: number("cleanup", 1500),
+  changed: changed === null ? [] : [changed],
+  cleaned: number("cleaned", 0),
   failing: failing(),
 });
 await import("@/main");

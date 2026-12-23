@@ -18,6 +18,7 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use reclaimfs_core::detect::{self, AnalysisOptions, Places};
+use reclaimfs_core::plan::{self, Choice, Plan};
 use reclaimfs_core::scan::{self, CancelToken, Progress, Scan, ScanError, ScanReport};
 use reclaimfs_core::tree::NodeId;
 use serde::Serialize;
@@ -75,6 +76,8 @@ pub(crate) struct Scans {
     /// Where the database is. `None` without a home directory, and in the default, so that no test
     /// opens the database of the user by chance.
     store: Option<PathBuf>,
+    /// Where the things of the user are, if not where they are for the current user.
+    places: Option<Places>,
 }
 
 #[derive(Debug, Default)]
@@ -113,6 +116,17 @@ impl Scans {
         }
     }
 
+    fn places(&self) -> Places {
+        self.places.clone().unwrap_or_else(Places::current)
+    }
+
+    /// Takes these places instead of those of the current user.
+    #[cfg(test)]
+    pub(crate) fn in_places(mut self, places: Places) -> Self {
+        self.places = Some(places);
+        self
+    }
+
     pub(crate) fn settings(&self) -> &UserSettings {
         &self.settings
     }
@@ -131,14 +145,48 @@ impl Scans {
     /// computed once for each result, and again when the folders to keep have changed. This blocks.
     pub(crate) fn analysis(&self, scan_id: u64) -> Result<AnalysisReport, CommandError> {
         let keep = self.settings.load()?.kept_folders();
+        self.analysis_keeping(scan_id, keep)
+    }
+
+    fn analysis_keeping(
+        &self,
+        scan_id: u64,
+        keep: Vec<PathBuf>,
+    ) -> Result<AnalysisReport, CommandError> {
         self.results.analysis(scan_id, keep, |scan, keep, cancel| {
             let options = AnalysisOptions {
-                places: Places::current(),
+                places: self.places(),
                 keep: keep.to_vec(),
                 now: unix_seconds(),
             };
             detect::analyse(scan, &options, cancel)
         })
+    }
+
+    /// A plan of what the user picked in a result. This blocks, and holds no lock while it does.
+    ///
+    /// It looks at the analysis that the UI got, which is cut to the 2,000 findings that free the
+    /// most. What is not in it cannot be shown, so it cannot have been picked. A choice of it would be
+    /// left out.
+    pub(crate) fn plan(&self, scan_id: u64, choices: &[Choice]) -> Result<Plan, CommandError> {
+        // Read once, so that the analysis and the plan keep the same folders.
+        let keep = self.settings.load()?.kept_folders();
+        let report = self.analysis_keeping(scan_id, keep.clone())?;
+        let found = self.results.found(scan_id)?;
+        let scan = self.results.scan(scan_id)?;
+        let options = AnalysisOptions {
+            places: self.places(),
+            keep,
+            now: unix_seconds(),
+        };
+        let duplicates = found.as_ref().map(|(_, found)| found.duplicates());
+        Ok(plan::propose(
+            &scan,
+            &report.analysis,
+            duplicates,
+            choices,
+            &options,
+        ))
     }
 
     /// Never suggests anything in a folder of the scan for removal.

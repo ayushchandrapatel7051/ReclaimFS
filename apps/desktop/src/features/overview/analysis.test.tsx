@@ -32,7 +32,7 @@ describe("the analysis on the overview", () => {
     expect(suggestions).toHaveLength(5);
     for (const item of suggestions) expect(item).not.toHaveTextContent("Protected");
     expect(screen.getByRole("region", { name: "What can be freed" })).toHaveTextContent(
-      "ReclaimFS only shows this. It removes nothing.",
+      "Nothing is removed until you have seen a preview and agreed to it.",
     );
   });
 

@@ -17,7 +17,8 @@ const NOT_LASTING: [&str; 14] = [
 
 /// The key of the filesystem that holds `path`, for what is remembered of its files by their inode
 /// numbers. `None` if the filesystem has nothing that tells it from others after a restart.
-pub(crate) fn key(path: &Path) -> Option<String> {
+#[must_use]
+pub fn key(path: &Path) -> Option<String> {
     key_in(path, Path::new(BY_UUID))
 }
 

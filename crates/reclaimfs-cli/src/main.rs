@@ -1,8 +1,11 @@
 //! Command line interface for `ReclaimFS`.
 
+mod approve;
+mod clean;
 mod compare;
 mod duplicates;
 mod format;
+mod history;
 mod large;
 mod projects;
 mod scan;
@@ -13,10 +16,12 @@ mod table;
 
 use std::ffi::OsStr;
 use std::io::{self, BufWriter, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use reclaimfs_core::duplicates::SearchError;
+use reclaimfs_cleanup::CleanupError;
+use reclaimfs_core::duplicates::{SMALLEST_LIMIT, SearchError};
 use reclaimfs_core::scan::ScanError;
 use reclaimfs_core::settings::SettingsError;
 use reclaimfs_core::snapshots::{Difference, SnapshotError, SnapshotId};
@@ -33,13 +38,28 @@ Exit codes:
   3  The scan finished, but some directories could not be read
   130  The scan was cancelled with Ctrl-C";
 
-/// Understand where your storage goes. Your files are only read, never changed or removed
+/// The same for all commands together.
+const ALL_EXIT_CODES: &str = "\
+Exit codes:
+  0  Success
+  1  The command failed
+  2  The arguments are not valid
+  3  The scan finished, but some directories could not be read
+  4  clean, restore, purge: something that was picked was left out, skipped or failed
+  5  clean, restore, purge: refused, nothing was changed
+  130  The scan was cancelled with Ctrl-C, or nothing was approved";
+
+/// Understand where your storage goes, and get some of it back
+///
+/// Only clean, restore and purge change your files. They show everything first and ask you to type
+/// a code. clean moves things to the trash, restore puts them back, and purge removes them from the
+/// trash for good. All other commands only read your files.
 ///
 /// Every finished scan is remembered, to see later what has grown: the names of folders and large
 /// files, sizes and dates, never contents. --no-snapshot leaves one scan out, and `snapshots = false`
 /// in the settings file all of them.
 #[derive(Debug, Parser)]
-#[command(name = "reclaimfs", version, arg_required_else_help = true, after_help = EXIT_CODES)]
+#[command(name = "reclaimfs", version, arg_required_else_help = true, after_help = ALL_EXIT_CODES)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -70,6 +90,20 @@ enum Command {
     /// left behind, for the caches of developer tools and for installed compilers and SDKs. Says how
     /// much removing each would free and what speaks against it. Nothing is changed.
     Projects(projects::ProjectsArgs),
+    /// Move packages, build output, caches or extra copies to the trash. Asks first
+    ///
+    /// Scans a folder, shows everything that would be moved to the trash, and asks you to type a
+    /// code before anything happens. Without --item and --copy it takes everything of low risk.
+    /// Moving to the trash frees no disk space until you remove it from there.
+    Clean(clean::CleanArgs),
+    /// List what was cleaned up, and where it is now
+    History(history::HistoryArgs),
+    /// Put things back from the trash. Asks first
+    Restore(history::RestoreArgs),
+    /// Remove things from the trash for good, which cannot be undone. Asks first
+    ///
+    /// Only what was moved to the trash from here can be removed. This is what frees the disk space.
+    Purge(history::PurgeArgs),
     /// List earlier scans, and keep or forget them
     Snapshots(snapshots::SnapshotsArgs),
     /// Show what has changed between two scans of a folder
@@ -102,6 +136,25 @@ enum CliError {
     NewestScan(SnapshotId, SnapshotId),
     #[error(transparent)]
     Snapshot(SnapshotError),
+    #[error(transparent)]
+    Cleanup(#[from] CleanupError),
+    #[error("{} was not found in {}", .path.display(), .folder.display())]
+    NotInScan { path: PathBuf, folder: PathBuf },
+    #[error("could not look up {}", .0.display())]
+    Lookup(PathBuf, #[source] io::Error),
+    #[error(
+        "{} is not something that can be cleaned up. reclaimfs projects {} lists what can: packages, \
+         build output, caches and tools",
+        .path.display(),
+        .folder.display()
+    )]
+    NotAFinding { path: PathBuf, folder: PathBuf },
+    #[error("{} is not a file, so it cannot be a duplicate", .0.display())]
+    NotAFile(PathBuf),
+    #[error("{} is smaller than {}, the smallest size that can be compared", .0.display(), format::iec(SMALLEST_LIMIT))]
+    TooSmall(PathBuf),
+    #[error("there is no item {0} in the history. reclaimfs history lists them")]
+    UnknownItem(i64),
     #[error("could not listen for Ctrl-C")]
     Signal(#[source] io::Error),
     #[error("could not write the output")]
@@ -135,9 +188,15 @@ fn main() -> ExitCode {
         Err(CliError::Output(error)) if error.kind() == io::ErrorKind::BrokenPipe => {
             ExitCode::SUCCESS
         }
+        Err(CliError::Cleanup(CleanupError::Cancelled)) => approve::cancelled(),
         Err(error) => {
             report(&error);
-            ExitCode::FAILURE
+            match error {
+                CliError::Cleanup(CleanupError::Root | CleanupError::Busy) => {
+                    ExitCode::from(approve::REFUSED)
+                }
+                _ => ExitCode::FAILURE,
+            }
         }
     }
 }
@@ -149,6 +208,10 @@ fn run(command: &Command) -> Result<ExitCode, CliError> {
         Command::Large(args) => large::run(args),
         Command::Duplicates(args) => duplicates::run(args),
         Command::Projects(args) => projects::run(args),
+        Command::Clean(args) => clean::run(args),
+        Command::History(args) => history::list(args).map(|()| ExitCode::SUCCESS),
+        Command::Restore(args) => history::restore(args),
+        Command::Purge(args) => history::purge(args),
         Command::Snapshots(args) => snapshots::run(args),
         Command::Compare(args) => compare::run(args).map(|()| ExitCode::SUCCESS),
     }

@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod bindings;
+mod cleanup;
 mod error;
 #[cfg(test)]
 mod permissions;
@@ -11,17 +12,23 @@ mod scans;
 mod settings;
 
 use std::io;
+use std::thread;
+use std::time::Duration;
 
+use reclaimfs_cleanup::{CleanupHistory, CleanupPreview};
 use reclaimfs_core::duplicates::DuplicateReport;
 use reclaimfs_core::explore::{DirectoryPage, LargeFiles, Sort, Tile};
+use reclaimfs_core::plan::Choice;
 use reclaimfs_core::snapshots::SnapshotId;
 use reclaimfs_core::store::Store;
+use reclaimfs_core::store::journal::ItemId;
 use reclaimfs_core::tree::NodeId;
 use reclaimfs_core::volumes::{self, Volume};
 use tauri::ipc::Channel;
-use tauri::{State, WebviewWindow};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::cleanup::{CleanupEvent, Cleanups};
 use crate::error::{CommandError, ErrorCode};
 use crate::scans::{
     AnalysisReport, ComparisonReport, DuplicateEvent, History, ScanEvent, ScanRoot, ScannedFolder,
@@ -29,20 +36,33 @@ use crate::scans::{
 };
 use crate::settings::{SettingsReport, UserSettings};
 
+/// How long closing the window waits for the item that a cleanup is at. After that the process ends
+/// anyway, and the journal finds out later what became of the item.
+const LONGEST_WAIT_AT_EXIT: Duration = Duration::from_mins(5);
+
 fn main() -> tauri::Result<()> {
     tracing_subscriber::fmt()
         .with_writer(io::stderr)
         .with_target(false)
         .init();
 
-    tauri::Builder::default()
+    let database = Store::path_of_current_user();
+    let cleanups = Cleanups::of_current_user();
+    // So that the history is true before the first cleanup. The window does not wait for it.
+    if let Ok(database) = database.as_ref() {
+        let (cleanups, database) = (cleanups.clone(), database.clone());
+        thread::spawn(move || cleanups.recover(&database));
+    }
+
+    let app = tauri::Builder::default()
         // Used from Rust only. No capability lets the web page call the plugin.
         .plugin(tauri_plugin_dialog::init())
         .manage(Scans::new(
             UserSettings::of_current_user(),
             // The only error is that there is no home directory.
-            Store::path_of_current_user().ok(),
+            database.ok(),
         ))
+        .manage(cleanups)
         .invoke_handler(tauri::generate_handler![
             list_volumes,
             pick_root,
@@ -67,9 +87,44 @@ fn main() -> tauri::Result<()> {
             stop_excluding,
             keep_folder,
             stop_keeping,
-            save_snapshots
+            save_snapshots,
+            preview_cleanup,
+            preview_restore,
+            preview_purge,
+            run_cleanup,
+            cancel_cleanup,
+            get_cleanup_history
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())?;
+    app.run(|app, event| {
+        // Without a code it is the user who closes the last window. With one it is `finish_then_exit`.
+        if let RunEvent::ExitRequested {
+            code: None, api, ..
+        } = event
+            && finish_then_exit(app)
+        {
+            api.prevent_exit();
+        }
+    });
+    Ok(())
+}
+
+/// If a cleanup is under way, asks it to stop and ends the process once its current item is finished.
+/// The window is gone by then, so nothing keeps the user waiting.
+fn finish_then_exit(app: &AppHandle) -> bool {
+    let cleanups = app.state::<Cleanups>().inner().clone();
+    if !cleanups.stop_for_exit() {
+        return false;
+    }
+    let app = app.clone();
+    thread::Builder::new()
+        .name("exit".into())
+        .spawn(move || {
+            cleanups.wait_until_idle(LONGEST_WAIT_AT_EXIT);
+            app.exit(0);
+        })
+        // Without a thread to end it, the process must end now.
+        .is_ok()
 }
 
 /// Runs off the main thread, because a disk that stopped responding can block the call.
@@ -116,8 +171,12 @@ fn start_scan(
     root_id: usize,
     on_event: Channel<ScanEvent>,
     scans: State<'_, Scans>,
+    cleanups: State<'_, Cleanups>,
 ) -> Result<u64, CommandError> {
-    scans.start(root_id, move |event| on_event.send(event).is_ok())
+    let emit = cleanups.watching(scans.inner().clone(), move |event| {
+        on_event.send(event).is_ok()
+    });
+    scans.start(root_id, emit)
 }
 
 #[tauri::command]
@@ -425,4 +484,94 @@ fn keep_folder(
 )]
 fn stop_keeping(entry: String, scans: State<'_, Scans>) -> Result<SettingsReport, CommandError> {
     Ok(scans.settings().change(|file| file.stop_keeping(&entry))?)
+}
+
+/// Runs on a thread for blocking work: it looks at every file of what was picked.
+async fn with_cleanups<T: Send + 'static>(
+    cleanups: State<'_, Cleanups>,
+    work: impl FnOnce(&Cleanups) -> Result<T, CommandError> + Send + 'static,
+) -> Result<T, CommandError> {
+    let cleanups = cleanups.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || work(&cleanups))
+        .await
+        .map_err(|error| {
+            let message = format!("the cleanup did not finish: {error}");
+            CommandError::new(ErrorCode::CleanupFailed, message)
+        })?
+}
+
+/// What moving these to the trash would do. Nothing is changed. A newer preview takes its place, and
+/// stops this one if it is still being made.
+#[tauri::command]
+async fn preview_cleanup(
+    scan_id: u64,
+    choices: Vec<Choice>,
+    scans: State<'_, Scans>,
+    cleanups: State<'_, Cleanups>,
+) -> Result<CleanupPreview, CommandError> {
+    let scans = scans.inner().clone();
+    with_cleanups(cleanups, move |cleanups| {
+        cleanups.preview(&scans, scan_id, &choices)
+    })
+    .await
+}
+
+/// What putting these back would do.
+#[tauri::command]
+async fn preview_restore(
+    items: Vec<ItemId>,
+    beside: bool,
+    create_folders: bool,
+    cleanups: State<'_, Cleanups>,
+) -> Result<CleanupPreview, CommandError> {
+    with_cleanups(cleanups, move |cleanups| {
+        cleanups.preview_restore(&items, beside, create_folders)
+    })
+    .await
+}
+
+/// What removing these from the trash for good would do.
+#[tauri::command]
+async fn preview_purge(
+    items: Vec<ItemId>,
+    cleanups: State<'_, Cleanups>,
+) -> Result<CleanupPreview, CommandError> {
+    with_cleanups(cleanups, move |cleanups| cleanups.preview_purge(&items)).await
+}
+
+/// Carries out the last preview, once. `code` says which one the user has seen.
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn run_cleanup(
+    code: String,
+    on_event: Channel<CleanupEvent>,
+    scans: State<'_, Scans>,
+    cleanups: State<'_, Cleanups>,
+) -> Result<(), CommandError> {
+    cleanups.run(&scans, &code, move |event| {
+        // The run goes on without a window. What it did is in the journal.
+        let _ = on_event.send(event);
+    })
+}
+
+/// Stops the running cleanup before its next item. Also stops a preview that is being made, and the
+/// one that waits can no longer be approved, so the UI calls this when its dialog is closed.
+#[tauri::command]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn cancel_cleanup(cleanups: State<'_, Cleanups>) {
+    cleanups.cancel();
+}
+
+/// Everything that was moved to the trash, and where it is now.
+#[tauri::command]
+async fn get_cleanup_history(
+    cleanups: State<'_, Cleanups>,
+) -> Result<CleanupHistory, CommandError> {
+    with_cleanups(cleanups, Cleanups::history).await
 }

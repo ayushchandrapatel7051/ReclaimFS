@@ -5,6 +5,8 @@ import type { ScanReport, ScanRoot, SnapshotId } from "@/bindings";
 import { PathLine } from "@/components/path-line";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { SelectionProvider } from "@/features/cleanup/selection";
+import { SelectionBar } from "@/features/cleanup/selection-bar";
 import { DuplicatesView } from "@/features/duplicates/duplicates-view";
 import { ExploreView } from "@/features/explore/explore-view";
 import { SCANNED_FOLDER, type Location } from "@/features/explore/location";
@@ -28,7 +30,16 @@ interface ResultPageProps {
   onClose: () => void;
 }
 
-export function ResultPage({ scan, initialTab = "folders", onScan, onClose }: ResultPageProps) {
+/** One result with everything that is picked in it. */
+export function ResultPage(props: ResultPageProps) {
+  return (
+    <SelectionProvider key={props.scan.scanId}>
+      <Result {...props} />
+    </SelectionProvider>
+  );
+}
+
+function Result({ scan, initialTab = "folders", onScan, onClose }: ResultPageProps) {
   const { scanId, root, report } = scan;
   const { pick, error: pickError } = usePickRoot(onScan);
   const [tab, setTab] = useState(initialTab);
@@ -246,6 +257,12 @@ export function ResultPage({ scan, initialTab = "folders", onScan, onClose }: Re
           <AboutScan scan={scan} />
         </TabsContent>
       </Tabs>
+      <SelectionBar
+        scanId={scanId}
+        onChanged={() => {
+          onScan(root);
+        }}
+      />
     </main>
   );
 }

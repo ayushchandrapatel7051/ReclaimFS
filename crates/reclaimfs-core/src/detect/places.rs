@@ -7,11 +7,12 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 /// The user directories: their name in the settings, their English default and what they hold.
-const USER_DIRECTORIES: [(&str, &str, Holds); 7] = [
+const USER_DIRECTORIES: [(&str, &str, Holds); 8] = [
     ("XDG_DOWNLOAD_DIR", "Downloads", Holds::Downloads),
     ("XDG_DOCUMENTS_DIR", "Documents", Holds::Documents),
     ("XDG_DESKTOP_DIR", "Desktop", Holds::Documents),
     ("XDG_TEMPLATES_DIR", "Templates", Holds::Documents),
+    ("XDG_PUBLICSHARE_DIR", "Public", Holds::Documents),
     ("XDG_PICTURES_DIR", "Pictures", Holds::Media),
     ("XDG_MUSIC_DIR", "Music", Holds::Media),
     ("XDG_VIDEOS_DIR", "Videos", Holds::Media),
@@ -31,6 +32,8 @@ pub struct Places {
     pub home: Option<PathBuf>,
     /// Data that programs can create again, usually `~/.cache`.
     pub cache: Option<PathBuf>,
+    /// Settings of programs, usually `~/.config`.
+    pub config: Option<PathBuf>,
     /// Data that programs keep, usually `~/.local/share`.
     pub data: Option<PathBuf>,
     /// Downloaded files.
@@ -45,7 +48,7 @@ impl Places {
     /// Whether a directory is the home directory, one around it, or `/`. Some people keep their settings
     /// in a repository there. That says nothing about what else is below it, and neither does a stray
     /// manifest.
-    pub(super) fn is_too_wide(&self, directory: &Path) -> bool {
+    pub(crate) fn is_too_wide(&self, directory: &Path) -> bool {
         directory == Path::new("/")
             || self
                 .home
@@ -54,7 +57,7 @@ impl Places {
     }
 
     /// Whether a directory is one of these places, or holds one.
-    pub(super) fn are_in(&self, directory: &Path) -> bool {
+    pub(crate) fn are_in(&self, directory: &Path) -> bool {
         [&self.home, &self.cache, &self.data, &self.downloads]
             .into_iter()
             .flatten()
@@ -81,6 +84,7 @@ impl Places {
         };
         let config = base("XDG_CONFIG_HOME", ".config");
         let settings = config
+            .as_ref()
             .map(|config| config.join("user-dirs.dirs"))
             .filter(|file| file.is_file())
             .and_then(|file| fs::read(file).ok());
@@ -88,6 +92,7 @@ impl Places {
         let resolve = |path: PathBuf| fs::canonicalize(&path).unwrap_or(path);
         let mut places = Self {
             cache: base("XDG_CACHE_HOME", ".cache").map(resolve),
+            config: config.clone().map(resolve),
             data: base("XDG_DATA_HOME", ".local/share").map(resolve),
             home: home.clone().map(resolve),
             ..Self::default()
@@ -231,6 +236,7 @@ mod tests {
             Places {
                 home: Some(home.clone()),
                 cache: Some(home.join(".cache")),
+                config: Some(home.join(".config")),
                 data: Some(home.join(".local/share")),
                 downloads: Some(home.join("Downloads")),
                 documents: vec![home.join("Desktop")],

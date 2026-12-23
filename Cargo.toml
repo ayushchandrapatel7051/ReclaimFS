@@ -13,6 +13,7 @@ repository = "https://github.com/ayushchandrapatel7051/ReclaimFS"
 publish = false
 
 [workspace.dependencies]
+reclaimfs-cleanup = { path = "crates/reclaimfs-cleanup" }
 reclaimfs-core = { path = "crates/reclaimfs-core" }
 
 blake3 = "1.8"

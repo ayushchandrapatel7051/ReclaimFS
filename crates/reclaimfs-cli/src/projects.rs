@@ -169,6 +169,7 @@ fn write_table(
     // What could not be read can hold more.
     let total = |amount: Reclaimable| match amount {
         Reclaimable::Exact(bytes) if !report.complete => Reclaimable::AtLeast(bytes),
+        Reclaimable::AtMost(_) if !report.complete => Reclaimable::Unknown,
         other => other,
     };
     let phrase = |total| match total {
@@ -190,7 +191,8 @@ fn write_table(
     )?;
     writeln!(
         out,
-        "ReclaimFS only shows this. --json has the reasons and the commands that bring things back."
+        "Nothing was changed. reclaimfs clean moves things to the trash and asks first. --json has the \
+         reasons and the commands that bring things back."
     )
 }
 
@@ -363,10 +365,11 @@ fn state(project: &Project) -> String {
     }
 }
 
-fn amount(amount: Reclaimable) -> String {
+pub(crate) fn amount(amount: Reclaimable) -> String {
     match amount {
         Reclaimable::Exact(bytes) => iec(bytes),
         Reclaimable::AtLeast(bytes) => format!("at least {}", iec(bytes)),
+        Reclaimable::AtMost(bytes) => format!("up to {}", iec(bytes)),
         Reclaimable::Unknown => "unknown".to_owned(),
     }
 }
@@ -377,7 +380,7 @@ fn size(bytes: u64, complete: bool) -> String {
     format!("{limit}{}", iec(bytes))
 }
 
-fn risk(risk: Risk) -> &'static str {
+pub(crate) fn risk(risk: Risk) -> &'static str {
     match risk {
         Risk::Low => "low",
         Risk::Review => "review",
@@ -555,7 +558,7 @@ mod tests {
 
     const CLOSING: &str = "\
 9.0 GiB can be freed at low risk, at least 12.0 GiB including what needs a look first.
-ReclaimFS only shows this. --json has the reasons and the commands that bring things back.
+Nothing was changed. reclaimfs clean moves things to the trash and asks first. --json has the reasons and the commands that bring things back.
 ";
 
     #[test]

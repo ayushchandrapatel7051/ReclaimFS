@@ -143,16 +143,20 @@ impl Scan {
         Some(self.inodes[position].1)
     }
 
-    /// Whether two files may share the same blocks on this filesystem. The sizes do not show it then.
-    ///
-    /// Only filesystems that are known not to do this are ruled out. A network or overlay filesystem
-    /// can have one below it that does.
+    /// See [`can_share_blocks`].
     pub(crate) fn can_share_blocks(&self) -> bool {
-        !self
-            .file_system
-            .as_deref()
-            .is_some_and(|name| NEVER_SHARE_BLOCKS.contains(&name))
+        can_share_blocks(self.file_system.as_deref())
     }
+}
+
+/// Whether two files may share the same blocks on a filesystem of this type, or whether it may be
+/// unknown. The sizes do not show it then, and most of these can compress files as well.
+///
+/// Only filesystems that are known not to do this are ruled out. A network or overlay filesystem can have
+/// one below it that does.
+#[must_use]
+pub fn can_share_blocks(file_system: Option<&str>) -> bool {
+    !file_system.is_some_and(|name| NEVER_SHARE_BLOCKS.contains(&name))
 }
 
 /// Why there is no result.

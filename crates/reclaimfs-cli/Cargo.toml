@@ -15,12 +15,17 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 jiff.workspace = true
+reclaimfs-cleanup.workspace = true
 reclaimfs-core.workspace = true
 serde_json.workspace = true
 signal-hook.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+# A pseudo terminal, to type the code that approves a cleanup.
+rustix = { workspace = true, features = ["pty"] }
 
 [lints]
 workspace = true

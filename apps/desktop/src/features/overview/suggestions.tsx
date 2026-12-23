@@ -2,7 +2,7 @@ import { useId } from "react";
 import type { AnalysisReport, Finding, Reclaimable } from "@/bindings";
 import { PathLine } from "@/components/path-line";
 import { Button } from "@/components/ui/button";
-import { certainBytes, formatReclaimable } from "@/features/projects/describe";
+import { bytesOf, formatReclaimable } from "@/features/projects/describe";
 import { RiskLabel } from "@/features/projects/risk-label";
 
 const SHOWN = 5;
@@ -21,7 +21,7 @@ export function Suggestions({
   const projects = new Map(analysis.projects.map((project) => [project.id, project.name]));
   const best = analysis.findings
     .filter((finding) => finding.risk !== "protected" && mayGain(finding.reclaimable))
-    .toSorted((a, b) => certainBytes(b.reclaimable) - certainBytes(a.reclaimable))
+    .toSorted((a, b) => bytesOf(b.reclaimable) - bytesOf(a.reclaimable))
     .slice(0, SHOWN);
 
   return (
@@ -52,7 +52,7 @@ export function Suggestions({
         </>
       )}
       <p className="mt-2 text-sm text-muted-foreground">
-        ReclaimFS only shows this. It removes nothing.
+        Nothing is removed until you have seen a preview and agreed to it.
       </p>
       {(projectCount > 0 || findingCount > 0) && (
         <Button variant="outline" className="mt-3" onClick={onShowProjects}>

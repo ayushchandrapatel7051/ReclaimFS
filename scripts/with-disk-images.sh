@@ -92,12 +92,13 @@ if ! $is_root; then
 fi
 
 # The files are sparse: they take only the space that is written. XFS needs at least 300 MB.
-for entry in ext4:256M xfs:512M btrfs:1G; do
+for entry in ext4:1G xfs:1G btrfs:1G; do
   type=${entry%:*}
   image=$work/$type.img
   directory=$work/mounted/$type
   options=(-q)
-  [[ $type != ext4 ]] || options+=(-F)
+  # One test makes 100,000 files, more than ext4 has room for by default in an image of this size.
+  [[ $type != ext4 ]] || options+=(-F -N 200000)
   [[ $type != xfs ]] || options+=(-m reflink=1)
   mkdir "$directory" || exit 1
   truncate -s "${entry#*:}" "$image" || fail "Could not create the image for $type."

@@ -1,10 +1,13 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type {
   Change,
+  Choice,
+  CleanupEvent,
   CommandError,
   DirectoryPage,
   DuplicateEvent,
   History,
+  ItemId,
   LargeFiles,
   NodeId,
   ScanEvent,
@@ -18,6 +21,7 @@ import type {
   Volume,
 } from "@/bindings";
 import { analysisOf } from "./analysis";
+import { InventedCleanup } from "./cleanup";
 import { DAY, GIB, inventedDisk, NOW, pathOf, scanned, type Draft, type Entry } from "./disk";
 import { duplicatesOf } from "./duplicates";
 import { InventedHistory } from "./history";
@@ -46,6 +50,12 @@ export interface BackendOptions {
   problem?: string | null;
   /** The folder that is chosen to be left out. `null` closes the dialog. */
   excludedFolder?: string | null;
+  /** How long a cleanup takes, in milliseconds. */
+  cleanupMs?: number;
+  /** Paths that a cleanup finds changed since its preview. */
+  changed?: string[];
+  /** How many things were cleaned up before. */
+  cleaned?: number;
   /** Commands that reject every call, each with its error. */
   failing?: Partial<Record<string, CommandError>>;
 }
@@ -143,12 +153,16 @@ export function installBackend({
   scanned: scannedBefore,
   problem = null,
   excludedFolder = "/data/photos",
+  cleanupMs = 0,
+  changed = [],
+  cleaned = 0,
   failing = {},
 }: BackendOptions = {}): void {
   const entries = scanned(disk);
   const root = entries[0];
   if (!root) throw new Error("the disk has no entries");
   const history = new InventedHistory(entries, { earlier });
+  const cleanup = new InventedCleanup(entries, { runMs: cleanupMs, changed, earlier: cleaned });
   /** The snapshot of the finished scan. */
   let current: SnapshotId | null = null;
   const running = new Map<number, () => void>();
@@ -377,6 +391,27 @@ export function installBackend({
       case "stop_keeping":
         keep = keep.filter((entry) => entry !== args.entry);
         return settings();
+      case "preview_cleanup":
+        directory(args.scanId, 0);
+        return cleanup.previewCleanup(args.choices as Choice[], keep);
+      case "preview_restore":
+        return cleanup.previewRestore(args.items as ItemId[]);
+      case "preview_purge":
+        return cleanup.previewPurge(args.items as ItemId[]);
+      case "run_cleanup": {
+        const channel = args.onEvent as { onmessage: (event: CleanupEvent) => void };
+        const started = cleanup.run(args.code as string, (event) => {
+          channel.onmessage(event);
+        });
+        if (started) return null;
+        const message = "this preview is no longer valid. Make a new one";
+        throw new Rejection({ code: "preview_outdated", message });
+      }
+      case "cancel_cleanup":
+        cleanup.cancel();
+        return null;
+      case "get_cleanup_history":
+        return cleanup.history();
       default:
         throw new Error(`unexpected command ${command}`);
     }

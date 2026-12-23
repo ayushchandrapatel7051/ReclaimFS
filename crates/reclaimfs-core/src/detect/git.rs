@@ -65,6 +65,21 @@ pub(super) fn inspect(roots: &[PathBuf], cancel: &CancelToken) -> Vec<Result<Sta
     }
 }
 
+/// Every file that Git tracks in the working tree at `root`, relative to it. An error is a sentence
+/// without a full stop, as for [`inspect`].
+pub(super) fn tracked_files(root: &Path, cancel: &CancelToken) -> Result<HashSet<PathBuf>, String> {
+    let git = Git::find(env::var_os("PATH").as_deref(), cancel)?;
+    git.check_owner(root)?;
+    let mut list = git.in_tree(root, &[]);
+    list.args(["ls-files", "-z"]);
+    let answer = run(list, Instant::now() + git.limit, cancel, read_all)?.successful()?;
+    Ok(answer
+        .split(|&byte| byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| OsStr::from_bytes(path).into())
+        .collect())
+}
+
 /// The installed Git.
 #[derive(Debug)]
 struct Git {

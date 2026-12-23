@@ -8,6 +8,7 @@
 mod candidates;
 mod content;
 mod extents;
+mod lookup;
 mod pool;
 mod report;
 mod savings;

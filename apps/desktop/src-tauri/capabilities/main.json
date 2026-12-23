@@ -27,6 +27,12 @@
     "allow-stop-excluding",
     "allow-keep-folder",
     "allow-stop-keeping",
-    "allow-save-snapshots"
+    "allow-save-snapshots",
+    "allow-preview-cleanup",
+    "allow-preview-restore",
+    "allow-preview-purge",
+    "allow-run-cleanup",
+    "allow-cancel-cleanup",
+    "allow-get-cleanup-history"
   ]
 }

@@ -4,13 +4,13 @@ Each entry says what was decided, why, and what would change it. To change a dec
 
 ## Product
 
-### 1. Read-only until Phase 6
+### 1. One crate may touch the user's files
 
-No code may delete, move, truncate or change permissions of a user's file before then. A lint enforces it (`disallowed-methods` in `clippy.toml`). From Phase 6 on, only the crate `reclaimfs-cleanup` is exempt.
+Only `reclaimfs-cleanup` may delete, move, truncate or change permissions of a user's file. A lint enforces it (`disallowed-methods` in `clippy.toml`), and in that crate all such calls are in one module, `act.rs`. Until Phase 6 nothing was exempt.
 
 ReclaimFS's own files are not a user's files. One function in core may replace the settings, and it can write nothing but `reclaimfs/config.toml` in the configuration directory. Another one opens the database `reclaimfs/reclaimfs.db` in the data directory. It leaves a file alone that is not a database of ReclaimFS.
 
-**Why:** the analysis has to be proven right before anything acts on it.
+**Why:** the analysis had to be proven right before anything acted on it, and a small place is one that a person can check line by line.
 **Changes if:** it does not. The exemption for user files may move to another crate, but never to core or an interface.
 
 ### 2. Offline
@@ -183,7 +183,7 @@ ReclaimFS runs the `git` command instead of linking a library such as `libgit2` 
 
 ### 27. Equal hashes count as equal content
 
-Files with the same length and the same BLAKE3 hash are shown as duplicates without comparing them byte by byte. Before a removal (Phase 6) the bytes are compared.
+Files with the same length and the same BLAKE3 hash are shown as duplicates without comparing them byte by byte. Immediately before a copy is moved to the trash, the bytes are compared.
 
 **Why:** a comparison would read every copy a second time, and by the time somebody acts on the list the files can have changed anyway. An accidental collision of 256 bits is far less likely than a disk that returns wrong data. BLAKE3 is faster than reading from an SSD on one core, and unlike faster checksums nobody can build two different files with the same hash.
 **Changes if:** the hash is broken.
@@ -202,9 +202,16 @@ One SVG line with at most a few dozen points, written by hand. Apache ECharts wa
 **Why:** a series has about 40 snapshots and one value for each. ECharts would add about 1 MB of JavaScript to the start of the app, draws on a canvas that screen readers cannot read, and has its own idea of keyboard control and of light and dark. The SVG is about as much code as adapting it would be.
 **Changes if:** there are charts with several series, zooming or thousands of points. The forecast in Phase 9 is the next one to look at.
 
-### 30. Dates on the command line come from `jiff`
+### 30. Local dates come from `jiff`
 
-The crate `jiff`, only in the CLI, without its bundled time zones.
+The crate `jiff`, in the CLI for what it prints and in `reclaimfs-cleanup` for the date that the trash specification asks for, without its bundled time zones.
 
 **Why:** the standard library knows no time zones, and a scan "at 23:30 UTC" is on the wrong day for many people. `jiff` reads the time zone of the system and brings only its own two crates on Linux. The core and the JSON output keep Unix seconds, and the window formats dates itself.
 **Changes if:** the standard library learns about time zones.
+
+### 31. An amount can be an upper limit
+
+On filesystems that can share or compress blocks, what a finding frees is "up to" its size. Before Phase 6 it was given as exact.
+
+**Why:** tests that compare the promise with the free space of real filesystems failed on Btrfs. For 3,000 small files it gave back a quarter less than their sizes say, and `du` did not notice. Asking `FIEMAP` about every file, as the duplicate search does for a few, would take far too long for a cache with a million of them.
+**Changes if:** a filesystem can say cheaply what a whole directory would give back.

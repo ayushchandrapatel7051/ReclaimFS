@@ -449,6 +449,7 @@ mod tests {
         Places {
             home: Some("/home/user".into()),
             cache: Some(home(".cache")),
+            config: Some("/home/user/.config".into()),
             data: Some(home(".local/share")),
             downloads: Some(home("Downloads")),
             documents: vec![home("Documents")],
@@ -629,7 +630,8 @@ mod tests {
         let caches = totals
             .iter()
             .find(|total| total.category == Category::Caches);
-        assert_eq!(caches.unwrap().reclaimable, Reclaimable::AtLeast(0));
+        // Its size is the most that can come back.
+        assert_eq!(caches.unwrap().reclaimable, Reclaimable::AtMost(11));
     }
 
     #[test]

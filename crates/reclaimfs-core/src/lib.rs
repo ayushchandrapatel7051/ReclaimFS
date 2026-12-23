@@ -13,6 +13,7 @@ pub mod duplicates;
 pub mod explore;
 mod lossy;
 mod open;
+pub mod plan;
 pub mod scan;
 pub mod settings;
 pub mod snapshots;

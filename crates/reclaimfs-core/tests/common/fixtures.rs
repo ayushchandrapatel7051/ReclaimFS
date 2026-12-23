@@ -51,8 +51,11 @@ impl Tree {
     pub(crate) fn new(label: &str) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
 
-        // Not under /tmp, which is often a tmpfs, where directories occupy no blocks.
-        let parent = fs::canonicalize(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        // Not under /tmp, which is often a tmpfs, where directories occupy no blocks. CI names a folder on
+        // each filesystem in turn.
+        let parent = std::env::var_os("RECLAIMFS_TEST_TREES")
+            .map_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")), PathBuf::from);
+        let parent = fs::canonicalize(parent).unwrap();
         let directory = loop {
             let number = NEXT.fetch_add(1, Ordering::Relaxed);
             let directory = parent.join(format!("{label}-{}-{number}", process::id()));

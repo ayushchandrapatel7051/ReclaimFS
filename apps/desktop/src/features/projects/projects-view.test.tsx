@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { Analysis, AnalysisReport, Finding, Reclaimable } from "@/bindings";
+import { SelectionProvider } from "@/features/cleanup/selection";
 import type { Location } from "@/features/explore/location";
 import { startScan } from "@/features/scan/scan";
 import { analysisOf } from "@/test/analysis";
@@ -26,7 +27,11 @@ async function show(options: BackendOptions = {}) {
     });
   });
   const onShow = vi.fn<(location: Location) => void>();
-  render(<ProjectsView scanId={scanId} onShow={onShow} />);
+  render(
+    <SelectionProvider>
+      <ProjectsView scanId={scanId} onShow={onShow} />
+    </SelectionProvider>,
+  );
   return { onShow };
 }
 
@@ -35,7 +40,11 @@ function showReport(change: (report: AnalysisReport) => void) {
   const report = analysisOf(entries, []);
   change(report);
   mockIPC(() => report);
-  render(<ProjectsView scanId={1} onShow={vi.fn()} />);
+  render(
+    <SelectionProvider>
+      <ProjectsView scanId={1} onShow={vi.fn()} />
+    </SelectionProvider>,
+  );
 }
 
 const table = () => screen.findByRole("table", { name: "Projects" });
@@ -47,6 +56,7 @@ const open = async (name: string) => {
 
 const exact = (bytes: number): Reclaimable => ({ type: "exact", bytes });
 const atLeast = (bytes: number): Reclaimable => ({ type: "atLeast", bytes });
+const atMost = (bytes: number): Reclaimable => ({ type: "atMost", bytes });
 const unknown: Reclaimable = { type: "unknown" };
 
 describe("the summary", () => {
@@ -84,6 +94,18 @@ describe("the summary", () => {
       "At least 1.0 GiB can be freed at low risk: it can be built or downloaded again. Together with what needs a look first, at least 3.0 GiB can be freed.",
     ],
     [
+      "two upper limits",
+      atMost(GIB),
+      atMost(3 * GIB),
+      "Up to 1.0 GiB can be freed at low risk: it can be built or downloaded again. Together with what needs a look first, up to 3.0 GiB can be freed.",
+    ],
+    [
+      "an upper limit with nothing at low risk",
+      exact(0),
+      atMost(GIB),
+      "Nothing can be freed at low risk. Up to 1.0 GiB can be freed after a look.",
+    ],
+    [
       "unknown amounts",
       unknown,
       unknown,
@@ -111,11 +133,13 @@ describe("the summary", () => {
     expect(summarize(analysis)).toBe(sentences);
   });
 
-  it("is shown with a note that nothing is removed", async () => {
+  it("is shown with a note that nothing is removed unasked", async () => {
     await show();
     await table();
     expect(screen.getByRole("status")).toHaveTextContent("can be freed at low risk");
-    expect(screen.getByText("ReclaimFS does not remove anything yet.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Nothing is removed until you have seen a preview and agreed to it."),
+    ).toBeInTheDocument();
   });
 });
 
@@ -290,7 +314,11 @@ describe("the other lists", () => {
       }
       return analysisOf(entries, []);
     });
-    render(<ProjectsView scanId={1} onShow={vi.fn()} />);
+    render(
+      <SelectionProvider>
+        <ProjectsView scanId={1} onShow={vi.fn()} />
+      </SelectionProvider>,
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "The system reported: out of memory",
     );

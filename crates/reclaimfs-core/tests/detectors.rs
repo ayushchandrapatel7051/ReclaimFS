@@ -18,8 +18,9 @@ use std::process::Command;
 
 use common::{Tree, du};
 use reclaimfs_core::detect::{
-    Analysis, AnalysisOptions, Finding, GitState, Places, Risk, analyse, reclaimable,
+    Analysis, AnalysisOptions, Finding, GitState, Places, Reclaimable, Risk, analyse, reclaimable,
 };
+use reclaimfs_core::plan::protection_of_place;
 use reclaimfs_core::scan::{self, CancelToken, Scan, ScanOptions};
 use samples::SAMPLES;
 
@@ -54,6 +55,28 @@ fn found(tree: &Tree, analysis: &Analysis) -> BTreeMap<String, (&'static str, Ri
         .filter(|finding| finding.detector != "git-history")
         .map(|finding| (below(finding), (finding.detector, finding.risk)))
         .collect()
+}
+
+#[test]
+fn no_place_that_is_protected_holds_what_is_rightly_offered() {
+    let tree = Tree::new("places");
+    let home = tree.root().join("home");
+    let places = Places {
+        cache: Some(home.join(".cache")),
+        config: Some(home.join(".config")),
+        data: Some(home.join(".local/share")),
+        downloads: Some(home.join("Downloads")),
+        home: Some(home),
+        ..Places::default()
+    };
+    let refused: Vec<_> = SAMPLES
+        .iter()
+        .filter_map(|sample| {
+            let reason = protection_of_place(&tree.root().join(sample.path), &places)?;
+            Some((sample.path, reason))
+        })
+        .collect();
+    assert_eq!(refused, []);
 }
 
 /// Runs the real Git in a directory of the tree, without the settings of whoever runs the tests.
@@ -359,6 +382,11 @@ fn linked_projects() -> Tree {
     tree
 }
 
+/// ext4 is the one filesystem of the tests on which no two files share a block.
+fn is_ext4(path: &Path) -> bool {
+    rustix::fs::statfs(path).unwrap().f_type == 0xef53
+}
+
 /// What `du` reports less after these directories of the tree are gone.
 #[expect(
     clippy::disallowed_methods,
@@ -396,9 +424,18 @@ fn the_filesystem_gives_back_what_was_predicted() {
             })
             .collect();
         let together = reclaimable(&scan, selected.iter().map(|finding| finding.id));
-        if let [finding] = &selected[..] {
+        // Where files can share blocks, the sizes are upper limits, and nothing says what the packages of
+        // pnpm give back.
+        if let [finding] = &selected[..]
+            && (is_ext4(tree.root()) || finding.reclaimable != Reclaimable::Unknown)
+        {
             assert_eq!(finding.reclaimable, together);
         }
+        assert_eq!(
+            matches!(together, Reclaimable::Exact(_)),
+            is_ext4(tree.root()),
+            "{together:?}"
+        );
         if selected.len() == names.len() {
             assert_eq!(analysis.low_risk, together);
         }

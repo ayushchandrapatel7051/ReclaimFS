@@ -17,6 +17,7 @@ export function comesBack(amount: Reclaimable): string | null {
   if (amount.type === "unknown") return null;
   const { type, bytes } = amount;
   if (type === "exact") return bytes === 0 ? "Nothing" : formatBytes(bytes);
+  if (type === "atMost") return `Up to ${formatBytes(bytes)}`;
   // A lower limit of nothing says nothing.
   return bytes === 0 ? null : `At least ${formatBytes(bytes)}`;
 }

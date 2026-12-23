@@ -147,7 +147,7 @@ fn search(
 }
 
 /// The search works without the database, so this is no error.
-fn warn_about_store(problem: &str) {
+pub(crate) fn warn_about_store(problem: &str) {
     // Nothing useful is left to do when stderr is gone.
     let _ = writeln!(
         io::stderr(),
@@ -157,7 +157,7 @@ fn warn_about_store(problem: &str) {
 }
 
 /// Has no path in it, like the line of the scan.
-fn progress_line(progress: &SearchProgress) -> String {
+pub(crate) fn progress_line(progress: &SearchProgress) -> String {
     match progress.step {
         SearchStep::Comparing => format!(
             "Comparing files: {} of {}",
@@ -254,7 +254,7 @@ fn write_text(
     }
     writeln!(
         out,
-        "ReclaimFS only shows this. Nothing was removed or changed."
+        "Nothing was removed or changed. reclaimfs clean --copy can move an extra copy to the trash."
     )
 }
 
@@ -309,6 +309,7 @@ fn write_group(out: &mut impl Write, group: &DuplicateGroup) -> io::Result<()> {
         Reclaimable::Exact(0) => "nothing".to_owned(),
         Reclaimable::Exact(bytes) => iec(bytes),
         Reclaimable::AtLeast(bytes) => format!("at least {}", iec(bytes)),
+        Reclaimable::AtMost(bytes) => format!("up to {}", iec(bytes)),
         Reclaimable::Unknown => "an unknown amount".to_owned(),
     };
     writeln!(
@@ -532,7 +533,7 @@ mod tests {
         assert_eq!(
             render(true, 20, &found),
             "No two files of 1.0 MiB or more have the same content.\n\n\
-             ReclaimFS only shows this. Nothing was removed or changed.\n"
+             Nothing was removed or changed. reclaimfs clean --copy can move an extra copy to the trash.\n"
         );
         found.unreadable_count = 1;
         found.changed_count = 2;
@@ -543,7 +544,7 @@ mod tests {
              3.0 MiB in folders of programs was left out.\n\
              1 file could not be read. Copies of them can be missing here.\n\
              2 files changed meanwhile and were not compared.\n\
-             ReclaimFS only shows this. Nothing was removed or changed.\n"
+             Nothing was removed or changed. reclaimfs clean --copy can move an extra copy to the trash.\n"
         );
     }
 

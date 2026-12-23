@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { ScanRoot } from "@/bindings";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { OverviewPage } from "@/features/overview/overview-page";
+import { CleanupPage } from "@/features/cleanup/cleanup-page";
+import { OverviewPage, type OverviewFocus } from "@/features/overview/overview-page";
 import { ResultPage, type ResultTab } from "@/features/scan/result-page";
 import type { FinishedScan } from "@/features/scan/scan";
 import { ScanView } from "@/features/scan/scan-view";
@@ -13,13 +14,14 @@ type Page =
   /** `run` tells one scan from the next, also of the same folder. */
   | { name: "scan"; root: ScanRoot; run: number }
   | { name: "result"; tab?: ResultTab }
+  | { name: "cleanups" }
   | { name: "settings" };
 
 export function App() {
   const [page, setPage] = useState<Page>({ name: "overview" });
   const [lastScan, setLastScan] = useState<FinishedScan | null>(null);
   /** What the overview focuses when the user comes back to it. */
-  const [focus, setFocus] = useState<"heading" | "settings" | null>(null);
+  const [focus, setFocus] = useState<OverviewFocus | null>(null);
   const [announcement, setAnnouncement] = useState("");
 
   function start(root: ScanRoot) {
@@ -31,7 +33,7 @@ export function App() {
     }));
   }
 
-  function close(to: "heading" | "settings" = "heading") {
+  function close(to: OverviewFocus = "heading") {
     setPage({ name: "overview" });
     setFocus(to);
   }
@@ -59,6 +61,10 @@ export function App() {
             setAnnouncement("");
             setPage({ name: "settings" });
           }}
+          onOpenCleanups={() => {
+            setAnnouncement("");
+            setPage({ name: "cleanups" });
+          }}
           focus={focus}
         />
       )}
@@ -79,6 +85,13 @@ export function App() {
           }}
           onClose={() => {
             close();
+          }}
+        />
+      )}
+      {page.name === "cleanups" && (
+        <CleanupPage
+          onClose={() => {
+            close("cleanups");
           }}
         />
       )}

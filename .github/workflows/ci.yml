@@ -74,7 +74,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # What the duplicate search promises to free, on real filesystems. Only this job can mount them.
+  # Sizes, promises and the cleanup on real filesystems. Only this job can mount them.
   filesystems:
     name: Btrfs, XFS and ext4
     runs-on: ubuntu-26.04
@@ -83,16 +83,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the tools that make filesystems
+      - name: Install the tools that make filesystems, and bubblewrap
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends btrfs-progs e2fsprogs xfsprogs
+          sudo apt-get install -y --no-install-recommends btrfs-progs bubblewrap e2fsprogs xfsprogs
       - name: Install Rust from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: scripts/with-disk-images.sh cargo test -p reclaimfs-core --test filesystems -- --ignored
+      - name: What the duplicate search promises
+        run: scripts/with-disk-images.sh cargo test -p reclaimfs-core --test filesystems -- --ignored
+      - name: What a plan promises and the trash of each volume
+        run: >
+          scripts/with-disk-images.sh
+          cargo test -p reclaimfs-cleanup --test prediction --test filesystems -- --ignored
+      # A plain cargo test sees only the filesystem of the runner.
+      - name: Sizes and detectors on each filesystem
+        run: >
+          scripts/with-disk-images.sh scripts/on-each-filesystem.sh
+          cargo test -p reclaimfs-core --test accuracy --test detectors
+      - name: Mount points on each filesystem
+        run: >
+          scripts/with-disk-images.sh scripts/on-each-filesystem.sh
+          cargo test -p reclaimfs-cli -p reclaimfs-cleanup --test mounts -- --ignored
+      # bwrap cannot give the right to mount on Ubuntu, so these mounts need sudo.
+      - name: Mounts that appear during a cleanup
+        run: >
+          scripts/with-mount-rights.sh
+          cargo test -p reclaimfs-cleanup --test late_mounts -- --ignored
 
   dependencies:
     name: Dependency policy

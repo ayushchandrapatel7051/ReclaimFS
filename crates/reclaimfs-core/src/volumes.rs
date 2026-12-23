@@ -15,6 +15,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 use deadline::Measurements;
+pub use key::key as lasting_key;
 pub(crate) use key::key;
 pub(crate) use mountinfo::{DeviceNumber, Mount};
 
@@ -141,6 +142,36 @@ fn measure_all(
         .collect();
     volumes.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
     volumes
+}
+
+/// A place where something is mounted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountPoint {
+    /// The number that the kernel gave the mount. `statx` reports the same one.
+    pub id: u64,
+    /// The directory. It contains no symlinks.
+    pub target: PathBuf,
+    /// Filesystem type as the kernel names it, for example `ext4`.
+    pub file_system: String,
+    /// Whether nothing can be written there.
+    pub read_only: bool,
+}
+
+/// Every mount, whatever it is, in the order of the mount table. Of several at the same place, the last
+/// one covers the others.
+///
+/// # Errors
+///
+/// Returns an error if the mount table cannot be read.
+pub fn mount_points() -> Result<Vec<MountPoint>, VolumeError> {
+    let mounts = mounts()?.into_iter();
+    let points = mounts.map(|mount| MountPoint {
+        id: mount.id,
+        target: mount.target,
+        file_system: mount.file_system,
+        read_only: mount.read_only,
+    });
+    Ok(points.collect())
 }
 
 /// Every mount, whatever it is, in the order of the mount table.

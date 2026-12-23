@@ -1,6 +1,6 @@
 //! Which files and directories running programs use, as far as the user may know.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -31,6 +31,18 @@ pub(super) fn by_running_programs() -> Vec<InUse> {
         .into_iter()
         .map(|(path, program)| InUse { path, program })
         .collect()
+}
+
+/// The programs that use something at or below `path`, each once. `None` if nobody can tell.
+pub(crate) fn programs_using(path: &Path) -> Option<Vec<String>> {
+    // Where this cannot be read, an empty answer would say nothing.
+    fs::read_link("/proc/self/cwd").ok()?;
+    let programs: BTreeSet<String> = by_running_programs()
+        .into_iter()
+        .filter(|used| used.path.starts_with(path))
+        .map(|used| used.program)
+        .collect();
+    Some(programs.into_iter().collect())
 }
 
 /// Adds what one process uses. It can end at any moment, and most of it is closed to other users, so

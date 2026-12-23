@@ -4,6 +4,7 @@
 //! scans found, with the names of large files and folders.
 
 mod database;
+pub mod journal;
 mod retention;
 mod snapshots;
 

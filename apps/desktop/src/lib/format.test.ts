@@ -9,6 +9,7 @@ import {
   formatSize,
   formatTime,
   lastPart,
+  visible,
 } from "./format";
 
 const KIB = 1024;
@@ -126,4 +127,18 @@ describe("lastPart", () => {
   ])("shortens %s to %s", (path, expected) => {
     expect(lastPart(path)).toBe(expected);
   });
+});
+
+describe("visible", () => {
+  it("shows characters that would make a name look like another one", () => {
+    expect(visible("photo\u202egpj.sh")).toBe("photo\\u{202e}gpj.sh");
+    expect(visible("two\nlines\u200b")).toBe("two\\u{a}lines\\u{200b}");
+  });
+
+  it.each(["каталог", "मेरी\u200dफ़ाइल", "می\u200cخواهم", "👩\u200d💻", "a b.txt"])(
+    "leaves %s as it is",
+    (name) => {
+      expect(visible(name)).toBe(name);
+    },
+  );
 });

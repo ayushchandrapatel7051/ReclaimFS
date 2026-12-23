@@ -537,6 +537,8 @@ pub(super) const SAMPLES: &[Sample] = &[
                 "Signature: 8a477f597d28d172789f06886806bc55\n",
             ),
             ("home/.cache/uv/archive-v0/0a1b/a.py", "0"),
+            // uv makes this empty file itself. It is no repository.
+            ("home/.cache/uv/sdists-v10/.git", ""),
             ("home/.cache/uv/wheels-v5/a.msgpack", "0"),
         ],
     },

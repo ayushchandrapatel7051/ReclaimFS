@@ -17,6 +17,7 @@ mod go;
 mod in_use;
 mod java;
 mod known_folders;
+mod links;
 mod managed;
 mod measure;
 mod node;
@@ -29,7 +30,7 @@ mod rust;
 mod sensitive;
 mod survey;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 mod versions;
@@ -44,9 +45,13 @@ use thiserror::Error;
 
 pub use categories::{Category, CategoryTotal};
 pub use finding::{Confidence, Ecosystem, Finding, Group, Issue, IssueKind, Restoration, Risk};
+pub(crate) use in_use::programs_using;
 pub use measure::{Reclaimable, reclaimable};
 pub use places::Places;
 pub use projects::{GitState, Project};
+pub(crate) use repositories::RepositoryNow;
+pub(crate) use sensitive::found_by_path;
+pub(crate) use survey::repository_of;
 pub use versions::{InstalledVersion, ToolVersions};
 
 use crate::scan::{CancelToken, Scan};
@@ -178,7 +183,11 @@ pub fn analyse(
     let drafts = recognise(scan, &survey, &detectors, &repositories, places, cancel)?;
     repositories.settle(scan, &drafts);
 
-    let around = surroundings(scan, &survey, &repositories, &drafts, options);
+    let mut around = surroundings(scan, &survey, &repositories, &drafts, options);
+    let linked = links::into_drafts(scan, &drafts, places, cancel);
+    for (around, linked) in around.iter_mut().zip(linked) {
+        around.review.extend(linked);
+    }
     let installed: Vec<(NodeId, Vec<Installed>)> = drafts
         .iter()
         .map(|draft| (draft.id, draft.recognised.installed.clone()))
@@ -390,7 +399,7 @@ fn describe(scan: &Scan, draft: Draft, around: Surroundings, now: i64) -> Findin
         reclaimable: if recognised.shares_blocks && scan.can_share_blocks() {
             Reclaimable::Unknown
         } else {
-            tally.freed()
+            tally.freed(scan)
         },
         confidence: recognised.confidence,
         risk,
@@ -416,14 +425,19 @@ fn newest_change(directory: NodeRef<'_>, now: i64) -> i64 {
 /// other.
 fn total_of<'a>(tree: &ScanTree, findings: impl IntoIterator<Item = &'a Finding>) -> Reclaimable {
     let mut tally = Tally::default();
-    let mut unknown = false;
+    let mut can_be_less = false;
     for finding in findings {
-        if finding.reclaimable == Reclaimable::Unknown {
-            unknown = true;
-        } else {
-            tally.add(tree.node(finding.id));
-        }
+        tally.add(tree.node(finding.id));
+        // Both are only said where the sizes are the most that can come back.
+        can_be_less |= matches!(
+            finding.reclaimable,
+            Reclaimable::AtMost(_) | Reclaimable::Unknown
+        );
     }
-    let known = tally.freed();
-    if unknown { known.at_least() } else { known }
+    let listed = tally.listed();
+    if can_be_less {
+        listed.at_most()
+    } else {
+        listed
+    }
 }

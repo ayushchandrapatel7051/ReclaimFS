@@ -12,7 +12,7 @@ message: string, };
 /**
  * What went wrong. The UI reacts to these and never to the message.
  */
-export type ErrorCode = "volumes_unreadable" | "unknown_root" | "root_unavailable" | "scan_already_running" | "scan_failed" | "unknown_scan" | "unknown_directory" | "unknown_snapshot" | "history_unavailable" | "settings_unreadable" | "settings_not_saved" | "invalid_entry";
+export type ErrorCode = "volumes_unreadable" | "unknown_root" | "root_unavailable" | "scan_already_running" | "scan_failed" | "unknown_scan" | "unknown_directory" | "unknown_snapshot" | "history_unavailable" | "settings_unreadable" | "settings_not_saved" | "invalid_entry" | "preview_outdated" | "cleanup_running" | "cleanup_failed";
 
 /**
  * A mounted, device-backed filesystem.
@@ -747,7 +747,7 @@ export type Risk = "low" | "review" | "protected";
  *
  * An unknown amount is a value of its own, so that it cannot be added up as zero by accident.
  */
-export type Reclaimable = { "type": "exact", "bytes": number } | { "type": "atLeast", "bytes": number } | { "type": "unknown" };
+export type Reclaimable = { "type": "exact", "bytes": number } | { "type": "atLeast", "bytes": number } | { "type": "atMost", "bytes": number } | { "type": "unknown" };
 
 /**
  * What brings a removed directory back.
@@ -1356,3 +1356,249 @@ keep: Array<string>,
  * Whether every finished scan is saved as a snapshot.
  */
 snapshots: boolean, };
+
+/**
+ * Something that the user picked in a result.
+ */
+export type Choice = { "type": "finding", "id": NodeId } | { "type": "copy", "id": NodeId };
+
+/**
+ * A preview in a form that can be shown, printed or sent to the user interface.
+ */
+export type CleanupPreview = {
+/**
+ * What would be done.
+ */
+action: Action,
+/**
+ * Stands for exactly this preview. Approving needs it back.
+ */
+code: string,
+/**
+ * The items, those that free the most first.
+ */
+items: Array<PreviewItem>,
+/**
+ * What was picked but stays, and why.
+ */
+leftOut: Array<LeftOut>,
+/**
+ * What the filesystem gets back at once. Moving to the trash frees nothing.
+ */
+freedNow: Reclaimable,
+/**
+ * What it gets back once the items are removed from the trash as well.
+ */
+freedAfterEmptying: Reclaimable,
+/**
+ * When it can no longer be approved, in Unix seconds.
+ */
+expiresAt: number, };
+
+/**
+ * One item of a [`CleanupPreview`].
+ */
+export type PreviewItem = {
+/**
+ * For a purge or a restore: the row of the journal.
+ */
+item: ItemId | null,
+/**
+ * Where it is, or for a purge or a restore where it was. For display only.
+ */
+path: string,
+/**
+ * What it is, for example `npm packages`.
+ */
+what: string,
+/**
+ * Where it would be afterwards. `None` for a purge. For display only.
+ */
+goesTo: string | null,
+/**
+ * For a duplicate: the copy that stays. For display only.
+ */
+stays: string | null,
+/**
+ * Disk space in use.
+ */
+allocatedBytes: number,
+/**
+ * What the filesystem gets back if only this is gone for good.
+ */
+reclaimable: Reclaimable,
+/**
+ * What removing it could cost.
+ */
+risk: Risk,
+/**
+ * Why the risk is not low, as sentences.
+ */
+reasons: Array<string>,
+/**
+ * How it is known what it is, as sentences.
+ */
+evidence: Array<string>,
+/**
+ * What brings it back once it is gone for good.
+ */
+restoration: Restoration, };
+
+/**
+ * Something that was picked but stays, and why.
+ */
+export type LeftOut = {
+/**
+ * The whole path, for display only.
+ */
+path: string,
+/**
+ * Disk space in use.
+ */
+allocatedBytes: number,
+/**
+ * Why it stays, as sentences. There is at least one.
+ */
+reasons: Array<string>, };
+
+/**
+ * What a run does with its items.
+ */
+export type Action = "trash" | "purge" | "restore";
+
+/**
+ * Identifies one item of one run in the journal. People type these numbers.
+ */
+export type ItemId = number;
+
+/**
+ * How far an item is.
+ */
+export type ItemState = "approved" | "started" | "done" | "skipped" | "failed" | "lost";
+
+/**
+ * What a cleanup tells the UI: any number of `Progress`, then exactly one of the others.
+ */
+export type CleanupEvent = { "type": "progress" } & RunProgress | { "type": "finished", report: RunReport, } | { "type": "failed", error: CommandError, };
+
+/**
+ * How far a run is.
+ */
+export type RunProgress = {
+/**
+ * Items that are finished.
+ */
+done: number,
+/**
+ * All items.
+ */
+total: number,
+/**
+ * The item that is next, for display only. Empty at the end.
+ */
+current: string, };
+
+/**
+ * What a run has done.
+ */
+export type RunReport = {
+/**
+ * What was approved.
+ */
+action: Action,
+/**
+ * Every item, in the order in which they were handled.
+ */
+items: Array<ItemResult>,
+/**
+ * Why it stopped before the end, as a sentence. `None` if it did not.
+ */
+stopped: string | null,
+/**
+ * What the filesystem should have got back by now.
+ */
+expected: Reclaimable,
+/**
+ * By how much the free space has grown. Other programs change it too. `None` if nobody can tell.
+ */
+measuredBytes: number | null, };
+
+/**
+ * What became of one item.
+ */
+export type ItemResult = {
+/**
+ * Its row in the journal.
+ */
+item: ItemId,
+/**
+ * Where it was, for display only.
+ */
+path: string,
+/**
+ * What it is.
+ */
+what: string,
+/**
+ * Disk space in use.
+ */
+allocatedBytes: number,
+/**
+ * How far it got.
+ */
+state: ItemState,
+/**
+ * Why it was skipped or failed, as a sentence.
+ */
+detail: string | null, };
+
+/**
+ * Everything that was moved to the trash, the last first.
+ */
+export type CleanupHistory = {
+/**
+ * The items.
+ */
+items: Array<CleanedItem>,
+/**
+ * Disk space of those that are still in the trash. More may be on volumes that are not mounted.
+ */
+inTrashBytes: number, };
+
+/**
+ * Something that the user agreed to move to the trash.
+ */
+export type CleanedItem = {
+/**
+ * Its row in the journal.
+ */
+item: ItemId,
+/**
+ * Where it was, for display only.
+ */
+path: string,
+/**
+ * What it is.
+ */
+what: string,
+/**
+ * Disk space it used.
+ */
+allocatedBytes: number,
+/**
+ * When that was, in Unix seconds.
+ */
+at: number,
+/**
+ * Where it is now.
+ */
+whereabouts: Whereabouts,
+/**
+ * Why something did not work, as a sentence.
+ */
+detail: string | null, };
+
+/**
+ * Where something is that was to be moved to the trash.
+ */
+export type Whereabouts = "inTrash" | "gone" | "restored" | "purged" | "partlyPurged" | "unreachable" | "notMoved" | "lost";

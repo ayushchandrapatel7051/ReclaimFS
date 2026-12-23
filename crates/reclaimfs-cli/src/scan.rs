@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::Args;
 use reclaimfs_core::scan::{self, CancelToken, Progress, Scan, ScanError, ScanOptions, ScanReport};
 use reclaimfs_core::settings::{Settings, SettingsError, SettingsFile};
+use signal_hook::SigId;
 use signal_hook::consts::SIGINT;
 
 use crate::format::iec;
@@ -22,7 +23,7 @@ use crate::{CliError, EXIT_CODES, snapshots};
 /// Exit code of a scan that finished but could not read everything.
 const INCOMPLETE: u8 = 3;
 /// Exit code of a cancelled scan, the one shells report for Ctrl-C.
-const CANCELLED: u8 = 130;
+pub(crate) const CANCELLED: u8 = 130;
 /// Returns to the start of the line and erases it.
 const ERASE_LINE: &str = "\r\x1b[K";
 
@@ -33,13 +34,13 @@ pub(crate) type Stdout = BufWriter<StdoutLock<'static>>;
 #[derive(Debug, Args)]
 pub(crate) struct Target {
     /// The directory to measure
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     /// Threads that read directories, 1 to 256 [default: chosen by the disk type]
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..=256))]
     threads: Option<u16>,
     /// Do not remember this scan for later comparisons
     #[arg(long)]
-    no_snapshot: bool,
+    pub(crate) no_snapshot: bool,
 }
 
 #[derive(Debug, Args)]
@@ -95,28 +96,11 @@ pub(crate) fn run_and_print<T>(
 ) -> Result<ExitCode, CliError> {
     // Before anything else: the user relies on what is in the file.
     let (settings, settings_file) = load_settings()?;
-    let interrupted = Arc::new(AtomicBool::new(false));
-    // The order matters: the first Ctrl-C finds the flag unset and only sets it. A second one finds
-    // it set and ends the process at once.
-    signal_hook::flag::register_conditional_default(SIGINT, Arc::clone(&interrupted))
-        .and_then(|_| signal_hook::flag::register(SIGINT, Arc::clone(&interrupted)))
-        .map_err(CliError::Signal)?;
+    let (interrupted, _) = listen_for_ctrl_c().map_err(CliError::Signal)?;
     let cancel = CancelToken::from(interrupted);
 
-    let options = ScanOptions {
-        threads: target.threads.and_then(|n| NonZeroUsize::new(n.into())),
-        ..settings.scan_options()
-    };
-    let result = scan::scan(&target.path, &options, &cancel, |progress| {
-        show_status(&progress_line(&progress));
-    });
-    show_status("");
-
-    // Ctrl-C can arrive after the scanner last looked at the token.
-    let scan = match result {
-        Err(ScanError::Cancelled) => return Ok(cancelled()),
-        _ if cancel.is_cancelled() => return Ok(cancelled()),
-        result => result?,
+    let Some(scan) = scan_target(target, &settings, &cancel)? else {
+        return Ok(cancelled());
     };
     let taken_at = now();
     let Some(examined) = examine(&scan, &settings, &cancel)? else {
@@ -157,9 +141,45 @@ pub(crate) fn run_and_print<T>(
     })
 }
 
+/// Makes the first Ctrl-C set the flag, and the second one end the process at once, until the
+/// returned action is unregistered.
+pub(crate) fn listen_for_ctrl_c() -> io::Result<(Arc<AtomicBool>, SigId)> {
+    let interrupted = Arc::new(AtomicBool::new(false));
+    // The order matters: the first Ctrl-C finds the flag unset and only sets it. A second one finds
+    // it set and ends the process.
+    let ends_at_once =
+        signal_hook::flag::register_conditional_default(SIGINT, Arc::clone(&interrupted))?;
+    signal_hook::flag::register(SIGINT, Arc::clone(&interrupted))?;
+    Ok((interrupted, ends_at_once))
+}
+
+/// Scans the target, without what the settings leave out, and shows how far it is. `None` if it was
+/// cancelled.
+pub(crate) fn scan_target(
+    target: &Target,
+    settings: &Settings,
+    cancel: &CancelToken,
+) -> Result<Option<Scan>, ScanError> {
+    let options = ScanOptions {
+        threads: target.threads.and_then(|n| NonZeroUsize::new(n.into())),
+        ..settings.scan_options()
+    };
+    let result = scan::scan(&target.path, &options, cancel, |progress| {
+        show_status(&progress_line(&progress));
+    });
+    show_status("");
+
+    // Ctrl-C can arrive after the scanner last looked at the token.
+    match result {
+        Err(ScanError::Cancelled) => Ok(None),
+        _ if cancel.is_cancelled() => Ok(None),
+        result => result.map(Some),
+    }
+}
+
 /// The settings of the user, and the file that they come from. Without a home directory there are
 /// none.
-fn load_settings() -> Result<(Settings, Option<PathBuf>), SettingsError> {
+pub(crate) fn load_settings() -> Result<(Settings, Option<PathBuf>), SettingsError> {
     match SettingsFile::of_current_user() {
         Ok(file) => Ok((file.load()?, Some(file.path().to_path_buf()))),
         Err(SettingsError::NoHome) => Ok((Settings::default(), None)),

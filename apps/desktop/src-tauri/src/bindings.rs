@@ -4,6 +4,10 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
 
+use reclaimfs_cleanup::{
+    CleanedItem, CleanupHistory, CleanupPreview, ItemResult, PreviewItem, RunProgress, RunReport,
+    Whereabouts,
+};
 use reclaimfs_core::detect::{
     Analysis, Category, CategoryTotal, Confidence, Ecosystem, Finding, GitState, Group,
     InstalledVersion, Issue, IssueKind, Project, Reclaimable, Restoration, Risk, ToolVersions,
@@ -14,16 +18,19 @@ use reclaimfs_core::duplicates::{
 use reclaimfs_core::explore::{
     Crumb, DirectoryPage, Item, LargeFile, LargeFiles, Sort, SortKey, Tile, TileContent,
 };
+use reclaimfs_core::plan::{Choice, LeftOut};
 use reclaimfs_core::scan::{
     EntryInfo, Mounted, Progress, ScanReport, UnreadableDirectory, VolumeUsage,
 };
 use reclaimfs_core::snapshots::{
     Change, Comparison, FileChange, FileChanges, Growth, LogGrowth, MovedFile, Snapshot, SnapshotId,
 };
+use reclaimfs_core::store::journal::{Action, ItemId, ItemState};
 use reclaimfs_core::tree::{Boundary, Kind, NodeId};
 use reclaimfs_core::volumes::{Capacity, Volume};
 use ts_rs::{Config, TS};
 
+use crate::cleanup::CleanupEvent;
 use crate::error::{CommandError, ErrorCode};
 use crate::scans::{
     AnalysisReport, ComparisonReport, DuplicateEvent, History, Place, ScanEvent, ScanRoot,
@@ -111,6 +118,20 @@ fn declarations() -> String {
         Place,
         ScannedFolder,
         SettingsReport,
+        Choice,
+        CleanupPreview,
+        PreviewItem,
+        LeftOut,
+        Action,
+        ItemId,
+        ItemState,
+        CleanupEvent,
+        RunProgress,
+        RunReport,
+        ItemResult,
+        CleanupHistory,
+        CleanedItem,
+        Whereabouts,
     ];
     // ts-rs ends some lines with a space.
     let lines: Vec<_> = text.lines().map(str::trim_end).collect();

@@ -10,6 +10,7 @@ import type {
   DuplicateReport,
   Reclaimable,
 } from "@/bindings";
+import { SelectionProvider } from "@/features/cleanup/selection";
 import type { Location } from "@/features/explore/location";
 import { DuplicatesView } from "./duplicates-view";
 
@@ -116,7 +117,9 @@ function show({ active = true, complete = true, strict = false } = {}) {
   const onShow = vi.fn<(location: Location) => void>();
   const view = (isActive: boolean) => {
     const element = (
-      <DuplicatesView scanId={1} active={isActive} complete={complete} onShow={onShow} />
+      <SelectionProvider>
+        <DuplicatesView scanId={1} active={isActive} complete={complete} onShow={onShow} />
+      </SelectionProvider>
     );
     return strict ? <StrictMode>{element}</StrictMode> : element;
   };
@@ -152,7 +155,7 @@ describe("before a search", () => {
     show();
     await lookFor();
     expect(screen.getByText(/The files have to be read/)).toBeInTheDocument();
-    expect(screen.getByText("ReclaimFS does not remove anything yet.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing is changed by looking.")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Smallest size" })).toHaveDisplayValue("1 MiB");
     expect(searches).toHaveLength(0);
   });
@@ -348,7 +351,7 @@ describe("a result", () => {
     expect(other).toHaveAccessibleDescription("/data/copy-2");
     if (one) await userEvent.click(one);
     expect(onShow).toHaveBeenCalledWith({ directory: 1001, selected: { id: 1, child: 1 } });
-    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(within(groups()).getAllByRole("checkbox")).toHaveLength(2);
   });
 
   it("notes what matters about a file", async () => {
@@ -395,7 +398,7 @@ describe("a result", () => {
 
   it("shows a group of six whole", async () => {
     await showResult(report([group(1, 6)]));
-    expect(within(groups()).getAllByRole("button")).toHaveLength(6);
+    expect(within(groups()).getAllByRole("button", { name: /in its folder/ })).toHaveLength(6);
   });
 
   const many = Array.from({ length: 130 }, (_, index) => group(index * 2 + 1));
@@ -457,5 +460,73 @@ describe("a result", () => {
   it("keeps quiet about what does not apply", async () => {
     await showResult(report([group(1)]));
     expect(document.body).not.toHaveTextContent(/left out|could not be|since the scan/);
+  });
+});
+
+describe("selecting files to remove", () => {
+  function nth(elements: HTMLElement[], index: number): HTMLElement {
+    const element = elements[index];
+    if (!element) throw new Error(`there is no element ${String(index)}`);
+    return element;
+  }
+  const box = (index: number) => nth(screen.getAllByRole("checkbox"), index);
+  const boxes = () =>
+    screen.getAllByRole("checkbox").map((one) => one.getAttribute("aria-checked") === "true");
+
+  async function listed(one: DuplicateGroup) {
+    backend(report([one]));
+    show();
+    await screen.findByRole("list", { name: "Groups of files with the same content" });
+  }
+
+  it("never selects the last file of a group, and says why", async () => {
+    await listed(group(1, 3));
+    await userEvent.click(box(0));
+    await userEvent.click(box(1));
+    expect(groups()).toHaveTextContent("2 files go to the trash, 1 stays.");
+    expect(box(2)).toHaveAttribute("aria-disabled", "true");
+    expect(box(2)).toHaveAccessibleDescription(/This one stays: at least one file/);
+
+    await userEvent.click(box(2));
+    expect(boxes()).toEqual([true, true, false]);
+
+    // Another one can stay instead.
+    await userEvent.click(box(0));
+    expect(box(2)).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  it.each([
+    ["a protected file", { protected: "kept" } as const],
+    ["a file with a name outside of the scan", { outsideNameCount: 1 }],
+  ])("has no checkbox for %s, which counts as staying", async (_, over) => {
+    const one = group(1, 3);
+    one.files[0] = copy(1, "/data/a/model.bin", over);
+    await listed(one);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+    await userEvent.click(box(0));
+    await userEvent.click(box(1));
+    expect(boxes()).toEqual([true, true]);
+  });
+
+  it("counts files that are not listed as staying", async () => {
+    await listed(group(1, 2, { fileCount: 5 }));
+    await userEvent.click(box(0));
+    await userEvent.click(box(1));
+    expect(boxes()).toEqual([true, true]);
+    expect(groups()).toHaveTextContent("2 files go to the trash, 3 stay.");
+  });
+
+  it("keeps only the file that the user names, and shows all that it selects", async () => {
+    await listed(group(1, 8));
+    await userEvent.click(box(1));
+    await userEvent.click(nth(screen.getAllByRole("button", { name: "Keep only this one" }), 1));
+    expect(boxes()).toEqual([true, false, true, true, true, true, true, true]);
+  });
+
+  it("forgets the selection when it searches again", async () => {
+    await listed(group(1, 3));
+    await userEvent.click(box(0));
+    await press("Search again");
+    expect(boxes()).toEqual([false, false, false]);
   });
 });

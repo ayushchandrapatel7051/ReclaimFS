@@ -1,11 +1,15 @@
 import { FolderOpen } from "lucide-react";
 import { memo, useId, useState } from "react";
 import type { DuplicateFile, DuplicateGroup } from "@/bindings";
+import { Name } from "@/components/name";
 import { PathLine } from "@/components/path-line";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { useSelection } from "@/features/cleanup/selection";
 import type { Location } from "@/features/explore/location";
 import { formatBytes, formatDate, formatQuantity, lastPart } from "@/lib/format";
 import { comesBack, PROTECTIONS, whyNothing } from "./describe";
+import { canGo, choiceOf, othersThan, picked } from "./picking";
 
 /** A group with up to one file more than this is shown whole: a button for one file is no help. */
 const SHOWN_FILES = 5;
@@ -22,12 +26,22 @@ export const Group = memo(function Group({ group, onShow }: GroupProps) {
   const [all, setAll] = useState(false);
   const headingId = useId();
   const listId = useId();
+  const selection = useSelection();
   const { files, fileCount, apparentBytes } = group;
   const folded = files.length > SHOWN_FILES + 1;
   const shown = folded && !all ? files.slice(0, SHOWN_FILES) : files;
   const amount = comesBack(group.reclaimable);
   const why = whyNothing(group);
   const unlisted = fileCount - files.length;
+  const { count, lastLeft } = picked(group, selection.has);
+  const stay = fileCount - count;
+
+  function keepOnly(file: DuplicateFile) {
+    selection.set(othersThan(group, file), true);
+    selection.set([choiceOf(file)], false);
+    // Nothing is selected that is not shown.
+    setAll(true);
+  }
 
   return (
     <li className="border-t py-4">
@@ -46,9 +60,32 @@ export const Group = memo(function Group({ group, onShow }: GroupProps) {
       </h2>
       {why !== null && <p className="max-w-prose text-pretty text-muted-foreground">{why}</p>}
 
+      {count > 0 && (
+        <p className="font-medium">
+          {formatQuantity(count, "file")} {count === 1 ? "goes" : "go"} to the trash, {stay}{" "}
+          {stay === 1 ? "stays" : "stay"}.
+        </p>
+      )}
+
       <ul id={listId} aria-labelledby={headingId} className="mt-1">
         {shown.map((file) => (
-          <FileItem key={file.id} file={file} onShow={onShow} />
+          <FileItem
+            key={file.id}
+            file={file}
+            selected={canGo(file) && selection.has(choiceOf(file))}
+            last={lastLeft && !selection.has(choiceOf(file))}
+            onSelect={(on) => {
+              selection.set([choiceOf(file)], on);
+            }}
+            onKeepOnly={
+              othersThan(group, file).length > 0
+                ? () => {
+                    keepOnly(file);
+                  }
+                : null
+            }
+            onShow={onShow}
+          />
         ))}
       </ul>
       {(all || !folded) && unlisted > 0 && (
@@ -77,21 +114,62 @@ export const Group = memo(function Group({ group, onShow }: GroupProps) {
   );
 });
 
-function FileItem({ file, onShow }: { file: DuplicateFile; onShow: (to: Location) => void }) {
+interface FileProps {
+  file: DuplicateFile;
+  selected: boolean;
+  /** Whether it is the only one of its group that is not selected. */
+  last: boolean;
+  onSelect: (on: boolean) => void;
+  /** `null` if no other file of the group could go. */
+  onKeepOnly: (() => void) | null;
+  onShow: (to: Location) => void;
+}
+
+function FileItem({ file, selected, last, onSelect, onKeepOnly, onShow }: FileProps) {
   const folderId = useId();
+  const lastId = useId();
   const name = lastPart(file.path);
   const folder = file.path.slice(0, -name.length - 1) || "/";
   const changed = formatDate(file.modified);
 
   return (
     <li className="-mx-2 flex items-start gap-3 rounded-md px-2 py-1 hover:bg-muted">
+      {canGo(file) ? (
+        // aria-disabled instead of disabled, so that it keeps the focus and says why.
+        <Checkbox
+          className="mt-0.5"
+          checked={selected}
+          aria-disabled={last}
+          aria-label={`Select ${name}`}
+          aria-describedby={last ? `${folderId} ${lastId}` : folderId}
+          onCheckedChange={(on) => {
+            if (!last) onSelect(on === true);
+          }}
+        />
+      ) : (
+        <span className="size-4 shrink-0" />
+      )}
       <div className="min-w-0 flex-1">
         <p title={name} className="truncate font-medium">
-          <bdi>{name}</bdi>
+          <Name text={name} />
         </p>
         <PathLine id={folderId} path={folder} className="text-muted-foreground" />
         <p className="text-muted-foreground sm:hidden">Changed {changed}</p>
         <Notes file={file} />
+        {last && canGo(file) && (
+          <p id={lastId}>This one stays: at least one file of a group has to.</p>
+        )}
+        {onKeepOnly && (
+          <Button
+            variant="link"
+            size="xs"
+            className="-ml-2 scroll-my-2"
+            aria-describedby={folderId}
+            onClick={onKeepOnly}
+          >
+            Keep only this one
+          </Button>
+        )}
       </div>
       <p className="hidden shrink-0 text-right whitespace-nowrap text-muted-foreground tabular-nums sm:block">
         <span className="sr-only">Changed </span>

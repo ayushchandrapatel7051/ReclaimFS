@@ -23,7 +23,8 @@ use serde_json::Value;
 
 const KIB: usize = 1024;
 const MIB: usize = 1024 * KIB;
-const LAST_LINE: &str = "ReclaimFS only shows this. Nothing was removed or changed.\n";
+const LAST_LINE: &str =
+    "Nothing was removed or changed. reclaimfs clean --copy can move an extra copy to the trash.\n";
 
 /// A folder to search and, beside it, a home directory with the settings and the database.
 struct Sample {

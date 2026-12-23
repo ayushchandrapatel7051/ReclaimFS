@@ -21,8 +21,10 @@ export function summarize({ lowRisk, reclaimable, findings }: Analysis): string 
   if (all === "unknown") return `${first} How much more needs a look first is unknown.`;
   if (all === "nothing") return first;
 
-  // The difference of two lower limits is not a limit of anything, so the total is named then.
-  if (lowRisk.type !== "exact" || reclaimable.type === "unknown") {
+  if (low === "nothing") return `${first} ${capitalize(all)} can be freed after a look.`;
+
+  // The difference of two limits is not a limit of anything, so the total is named then.
+  if (lowRisk.type !== "exact" || reclaimable.type === "unknown" || reclaimable.type === "atMost") {
     return `${first} Together with what needs a look first, ${all} can be freed.`;
   }
   const rest = reclaimable.bytes - lowRisk.bytes;
@@ -31,7 +33,6 @@ export function summarize({ lowRisk, reclaimable, findings }: Analysis): string 
     return atLeast ? `${first} How much more needs a look first is unknown.` : first;
   }
   const amount = `${atLeast ? "at least " : ""}${formatBytes(rest)}`;
-  if (low === "nothing") return `${first} ${capitalize(amount)} can be freed after a look.`;
   return atLeast
     ? `${first} ${capitalize(amount)} more needs a look first.`
     : `${first} Another ${amount} needs a look first.`;

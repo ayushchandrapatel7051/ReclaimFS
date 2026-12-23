@@ -6,6 +6,7 @@ import type { DuplicateReport } from "@/bindings";
 import { Failure } from "@/components/failure";
 import { Notice } from "@/components/notice";
 import { Button } from "@/components/ui/button";
+import { useSelection } from "@/features/cleanup/selection";
 import type { Location } from "@/features/explore/location";
 import { formatBytes, formatCount, formatQuantity } from "@/lib/format";
 import { sizeChoice, summary } from "./describe";
@@ -34,6 +35,7 @@ export function DuplicatesView({ scanId, active, complete, onShow }: DuplicatesV
   const { report, error, reload, loadMore, loadingMore, moreError } = useGroups(scanId, active);
   const [choice, setChoice] = useState<number | null>(null);
   const [ended, setEnded] = useState("");
+  const selection = useSelection();
   const startButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -76,6 +78,11 @@ export function DuplicatesView({ scanId, active, complete, onShow }: DuplicatesV
   function search() {
     scrolled.current = 0;
     found.current = null;
+    // A new result can leave out a selected file, and nothing is selected that is not shown.
+    selection.set(
+      selection.choices.filter(({ type }) => type === "copy"),
+      false,
+    );
     flushSync(() => {
       setEnded("");
       start(minBytes);
@@ -145,9 +152,7 @@ export function DuplicatesView({ scanId, active, complete, onShow }: DuplicatesV
                 The files have to be read for this, which can take minutes on a large disk. What was
                 read is remembered, so the next search is much faster.
               </p>
-              <p className="text-sm text-muted-foreground">
-                ReclaimFS does not remove anything yet.
-              </p>
+              <p className="text-sm text-muted-foreground">Nothing is changed by looking.</p>
             </div>
           )}
 
@@ -294,11 +299,12 @@ function Summary({ report, complete }: { report: DuplicateReport; complete: bool
         </span>
       </p>
       <div className="mt-2 max-w-prose space-y-1 text-pretty text-muted-foreground">
-        <p>
-          ReclaimFS does not remove anything yet.
-          {report.groupCount > 0 &&
-            ` Files smaller than ${sizeChoice(minBytes)} were not compared.`}
-        </p>
+        {report.groupCount > 0 && (
+          <p>
+            Select the files that can go. Nothing happens before you have seen a preview. Files
+            smaller than {sizeChoice(minBytes)} were not compared.
+          </p>
+        )}
         {leftOutBytes > 0 && (
           <p>
             {formatBytes(leftOutBytes)} in folders of programs was left out, because a program

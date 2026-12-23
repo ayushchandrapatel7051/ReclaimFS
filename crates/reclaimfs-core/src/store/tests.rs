@@ -12,6 +12,7 @@ use super::*;
 use crate::snapshots::{Details, Record, SeriesKey, Snapshot, SnapshotId};
 use crate::volumes::Capacity;
 
+mod journal;
 mod snapshots;
 use snapshots::{save, series, small_tree};
 
@@ -449,7 +450,7 @@ fn is_copy(name: &str) -> bool {
 }
 
 /// The version after all migrations.
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 
 /// One more migration than there are, which needs the table of the first one.
 const NEXT: &str = "ALTER TABLE file_hash ADD COLUMN more INTEGER;";
@@ -488,7 +489,7 @@ fn a_database_is_copied_before_it_is_changed() {
         VERSION + 1
     );
 
-    let copy = directory.0.join("data/reclaimfs.db.v2-1.bak");
+    let copy = directory.0.join("data/reclaimfs.db.v3-1.bak");
     assert_eq!(mode(&copy), 0o600);
     let copy = raw(&copy);
     assert_eq!(number(&copy, "PRAGMA user_version"), VERSION);
@@ -496,7 +497,7 @@ fn a_database_is_copied_before_it_is_changed() {
 }
 
 #[test]
-fn version_1_becomes_version_2_keeps_its_hashes_and_takes_snapshots() {
+fn version_1_is_updated_keeps_its_hashes_and_takes_snapshots() {
     let directory = Directory::new();
     version_1(&directory);
 
@@ -507,6 +508,23 @@ fn version_1_becomes_version_2_keeps_its_hashes_and_takes_snapshots() {
     assert!(!directory.names().iter().any(|name| is_copy(name)));
     let id = save(&mut store, &series("/data"), NOW, &small_tree());
     assert_eq!(store.records(id).unwrap().len(), small_tree().len());
+}
+
+#[test]
+fn version_2_is_copied_keeps_its_snapshots_and_takes_a_journal() {
+    let directory = Directory::new();
+    let path = directory.database();
+    let mut old = Store::open_with(&path, &database::MIGRATIONS[..2]).unwrap();
+    let id = save(&mut old, &series("/data"), NOW, &small_tree());
+    drop(old);
+
+    let store = directory.open();
+    assert_eq!(number(&store.connection, "PRAGMA user_version"), VERSION);
+    assert_eq!(store.records(id).unwrap().len(), small_tree().len());
+    assert_eq!(store.journal().unwrap(), []);
+    // Nothing can make a snapshot again.
+    let copy = raw(&directory.0.join("data/reclaimfs.db.v2-1.bak"));
+    assert_eq!(number(&copy, "SELECT count(*) FROM snapshot"), 1);
 }
 
 #[test]

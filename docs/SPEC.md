@@ -24,7 +24,7 @@ Code, UI and documents use these words with these meanings.
 | Apparent size | File length, `st_size`. Shown as secondary information |
 | Snapshot | The stored summary of a completed scan |
 | Finding | Something a detector recognised, with evidence, confidence, risk and restoration notes |
-| Reclaimable | Bytes the filesystem gets back if this item alone is removed, net of hard links and shared storage. It may be unknown, and unknown is never shown as zero |
+| Reclaimable | Bytes the filesystem gets back if this item alone is removed, net of hard links and shared storage. It can be a lower or an upper limit, or unknown, and unknown is never shown as zero ([details](SAFETY.md#what-the-amounts-mean)) |
 | Confidence | `Confirmed`, `Inferred` or `Unknown` |
 | Risk | `Low`, `Review` or `Protected`, defined in [SAFETY.md](SAFETY.md#risk-classes) |
 | Cleanup plan | Proposed actions with a preview. Nothing runs without explicit approval |

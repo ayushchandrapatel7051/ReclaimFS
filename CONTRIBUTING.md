@@ -46,7 +46,7 @@ The UI also runs in a normal browser, with an invented disk in place of the Rust
 
 ## Rules that protect people's files
 
-- **Nothing deletes, moves or changes a user's file before Phase 6.** Clippy rejects the calls. [docs/SAFETY.md](docs/SAFETY.md) describes how cleanup will work.
+- **Only `crates/reclaimfs-cleanup` deletes, moves or changes a user's file.** Everywhere else Clippy rejects the calls. Read [docs/SAFETY.md](docs/SAFETY.md) before you change anything in it.
 - **Nothing connects to the network.**
 - **Never promise more space than comes back.** Count a hard-linked file once, and show an unknown size as unknown instead of 0.
 - **Paths on Linux are bytes, not text.** Keep them as `Path` or `OsStr`. Text shown in the interface is never turned back into a path to act on.

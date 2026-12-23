@@ -22,7 +22,7 @@ flowchart TD
     UI["React UI"] -->|IPC| Desktop["reclaimfs-desktop"]
     CLI["reclaimfs-cli"] --> Core["reclaimfs-core"]
     Desktop --> Core
-    CLI --> Cleanup["reclaimfs-cleanup (Phase 6)"]
+    CLI --> Cleanup["reclaimfs-cleanup"]
     Desktop --> Cleanup
     Cleanup --> Core
 ```
@@ -48,7 +48,7 @@ Core is one crate with modules because module boundaries are cheap to move while
 | `duplicates` | Files with the same content | exists |
 | `store` | SQLite, migrations, hash cache, the tables of snapshots and their retention | exists |
 | `snapshots` | Saves and lists earlier scans, and explains the difference between two | exists |
-| `plan` | Cleanup plans as data, protection rules | 6 |
+| `plan` | Cleanup plans as data, protection rules, the second look before a run | exists |
 | `forecast` | Trends and estimates | 9 |
 
 Data moves one way. A scan produces a tree that never changes afterwards. Detectors and the duplicate search read the tree and produce findings. A summary goes to SQLite. Selected findings become a plan, and an approved plan goes to `reclaimfs-cleanup`.
@@ -132,6 +132,7 @@ trait Detector: Sync {
 pub enum Reclaimable {
     Exact { bytes: u64 },
     AtLeast { bytes: u64 }, // files may share blocks, or part of it was unreadable
+    AtMost { bytes: u64 },  // the filesystem may compress files or share their blocks
     Unknown,
 }
 ```
@@ -147,7 +148,7 @@ pub enum Reclaimable {
 - **`DirView`** is the only way for a detector to read a file. It does not follow symlinks, does not change access times, does not block on a FIFO and reads at most 4 MiB.
 - `Reclaimable` is an enum so that an unknown amount cannot be added up as zero by accident.
 - **Totals over several findings** are calculated on the union of their files: nested selections are dropped, then the union is walked once and a hard-linked file counts only when all of its links are inside. This is what makes a pnpm project show a small number instead of its full `node_modules` size.
-- **Shared blocks.** pnpm and others copy files as reflinks where the filesystem can. Nothing in a directory listing shows that, so the amount for such packages is `Unknown` on Btrfs, XFS and every other filesystem that may share blocks.
+- **Shared blocks.** pnpm and others copy files as reflinks where the filesystem can. Nothing in a directory listing shows that, so the amount for such packages is `Unknown` on Btrfs, XFS and every other filesystem that may share blocks. For everything else there, the sizes are an upper limit, so the amount is `AtMost`, and so is every total ([why](SAFETY.md#what-the-amounts-mean)).
 - **Risk** becomes `Low` only through the conditions in [SAFETY.md](SAFETY.md#risk-classes), and any protection rule wins over everything else. Each condition that does not hold adds a sentence, and the interfaces show all of them.
 - **`CACHEDIR.TAG`** marks a cache, and many tools write one. People add it too, to keep a folder out of their backups. So the tag alone never leads to a low risk. It gives way to anything in the directory that is known better, and it does not count for a place where the user keeps things, such as Downloads.
 - **Projects.** Every place where a Git working tree starts is a project. Outside of repositories it is the outermost directory with a manifest, but never the home directory. A project inside another one is counted on its own, so the sizes of all projects can be added up.
@@ -194,7 +195,7 @@ The stages are in [SPEC.md](SPEC.md#6-duplicate-detection).
 
 ## Database
 
-`rusqlite` with the `bundled` feature, so every build uses the same SQLite version. The file is `$XDG_DATA_HOME/reclaimfs/reclaimfs.db`. The directory has mode `0700` and the file `0600`, because it contains the names of the user's folders and large files. The hash cache has no names. The command line and the desktop app share it, which is why it does not live in Tauri's per-application directory. Settings and exclusions are in `$XDG_CONFIG_HOME/reclaimfs/config.toml`, where they can be read and edited without the app. One function in core saves that file, and one opens the database ([decision 1](DECISIONS.md#1-read-only-until-phase-6)).
+`rusqlite` with the `bundled` feature, so every build uses the same SQLite version. The file is `$XDG_DATA_HOME/reclaimfs/reclaimfs.db`. The directory has mode `0700` and the file `0600`, because it contains the names of the user's folders and large files. The hash cache has no names. The command line and the desktop app share it, which is why it does not live in Tauri's per-application directory. Settings and exclusions are in `$XDG_CONFIG_HOME/reclaimfs/config.toml`, where they can be read and edited without the app. One function in core saves that file, and one opens the database ([decision 1](DECISIONS.md#1-one-crate-may-touch-the-users-files)).
 
 Analysis works without the database. If it cannot be opened, a search reads everything again and says why.
 
@@ -294,38 +295,42 @@ CREATE TABLE snapshot_file (
 CREATE INDEX snapshot_file_path ON snapshot_file (path_id);
 ```
 
-**Migration 3, Phase 6: cleanup journal**
+**Migration 3: cleanup journal**
 
 ```sql
 CREATE TABLE cleanup_run (
-    id             INTEGER PRIMARY KEY,
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    action         TEXT    NOT NULL CHECK (action IN ('trash', 'purge', 'restore')),
     plan_digest    BLOB    NOT NULL CHECK (length(plan_digest) = 32),
-    approved_at    INTEGER NOT NULL,
-    finished_at    INTEGER,
+    approved_at    INTEGER NOT NULL,         -- Unix seconds
+    finished_at    INTEGER,                  -- NULL while it runs, and if it was interrupted
     expected_bytes INTEGER,                  -- NULL means unknown
     measured_bytes INTEGER                   -- change in free space, once finished
 ) STRICT;
 
 CREATE TABLE cleanup_item (
-    id              INTEGER PRIMARY KEY,
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id          INTEGER NOT NULL REFERENCES cleanup_run (id),
     origin_id       INTEGER REFERENCES cleanup_item (id),  -- purge and restore: the row that moved it
-    action          TEXT    NOT NULL CHECK (action IN ('trash', 'purge', 'restore')),
     state           TEXT    NOT NULL CHECK (state IN
                         ('approved', 'started', 'done', 'skipped', 'failed', 'lost')),
-    path            BLOB    NOT NULL,
-    trash_path      BLOB,
+    what            TEXT    NOT NULL,        -- for people, such as "npm packages"
+    path            BLOB    NOT NULL,        -- where it was, or where a restore puts it
+    trash_path      BLOB,                    -- where it is in the trash, known once it has a name there
+    stays           BLOB,                    -- for a duplicate: the copy that was compared with it
     volume_key      TEXT    NOT NULL,
-    inode           INTEGER NOT NULL,
+    inode           INTEGER NOT NULL,        -- unsigned 64-bit value stored bit for bit
     fingerprint     BLOB    NOT NULL CHECK (length(fingerprint) = 32),
     allocated_bytes INTEGER NOT NULL,
-    detail          TEXT,                    -- why it was skipped or failed
-    changed_at      INTEGER NOT NULL
+    detail          TEXT,                    -- why it was skipped or failed, as a sentence
+    changed_at      INTEGER NOT NULL         -- Unix seconds
 ) STRICT;
-CREATE INDEX cleanup_item_open ON cleanup_item (id) WHERE state = 'started';
+CREATE INDEX cleanup_item_run    ON cleanup_item (run_id);
+CREATE INDEX cleanup_item_origin ON cleanup_item (origin_id) WHERE origin_id IS NOT NULL;
+CREATE INDEX cleanup_item_open   ON cleanup_item (id)        WHERE state IN ('approved', 'started');
 ```
 
-**Migrations** are SQL files embedded in the binary. Each runs in one transaction that also raises `PRAGMA user_version`. A database with a newer version than the program knows is not opened. From version 2 on, the file is copied with `VACUUM INTO` before migrating, because earlier scans cannot be repeated and restoring items will depend on the journal. Version 1 holds only hashes, which can be read again.
+**Migrations** are SQL files embedded in the binary. Each runs in one transaction that also raises `PRAGMA user_version`. A database with a newer version than the program knows is not opened. From version 2 on, the file is copied with `VACUUM INTO` before migrating, because earlier scans cannot be repeated and restoring items depends on the journal. Version 1 holds only hashes, which can be read again.
 
 **Durability.** A snapshot is written in one transaction after its scan has completed, so there are no half-written or cancelled snapshots. A test kills the process at 100 random moments while it writes. The connection that writes the journal uses `synchronous = FULL`. With WAL and `NORMAL`, a committed row can be lost in a power failure.
 
@@ -349,6 +354,20 @@ Every scan that finishes is saved as a snapshot, whichever command or window sta
 
 **Change since an earlier scan.** The list and the map can show for every entry how it has changed since a snapshot. That snapshot is read once per result and matched to the tree by name, directory by directory.
 
+## Cleanup
+
+The rules are in [SAFETY.md](SAFETY.md). This is how the code is divided so that they can be checked:
+
+1. **`plan::propose`** in core turns the ids that somebody picked into a `Plan`. Its fields cannot be set from outside, so a plan that core did not allow does not exist.
+2. **`Cleaner::preview`** opens every item, takes a fingerprint and chooses its trash. It changes nothing.
+3. **`Preview::approve`** needs the code that was shown. It uses the preview up and returns an `Approved`, which cannot be made in any other way.
+4. **`Cleaner::run`** takes the lock, resolves what an earlier crash left open, scans and analyses again, and then handles one item after the other: check, journal, act, check, sync, journal.
+
+- **`act.rs` holds every call that changes something**, about ten short functions. They work on a name in a directory that is already open, never on a path. The lint is switched off there and nowhere else in the crate. `scripts/check-exemptions.sh` compares all exemptions in the repository with a list, and CI runs it.
+- **Two fingerprints.** Both cover everything inside an item. The exact one contains ctime and holds from the preview to the move. The lasting one leaves ctime out, is stored in the journal, and is used for what is in the trash.
+- **States of a journal row.** `approved` becomes `skipped` or `started`, and `started` becomes `done`, `failed` or `lost`. The store refuses everything else.
+- **Fault injection.** A test ends the process after every single step of a move, a purge and a restore, starts again, and compares the journal with the disk.
+
 ## IPC
 
 Commands return plain data types. Errors have the form `{ "code": "scan_already_running", "message": "..." }`, and the UI reacts to `code` only.
@@ -359,7 +378,7 @@ Commands return plain data types. Errors have the form `{ "code": "scan_already_
 | `get_settings`, `exclude_folder`, `exclude_name`, `stop_excluding`, `keep_folder`, `stop_keeping` | exists |
 | `find_duplicates`, `cancel_duplicates`, `list_duplicate_groups` | exists |
 | `get_history`, `compare_snapshots`, `pin_snapshot`, `remove_snapshot`, `list_scanned_folders`, `save_snapshots` | exists |
-| `preview_cleanup`, `run_cleanup`, `list_history`, `preview_restore`, `preview_purge` | 6 |
+| `preview_cleanup`, `preview_restore`, `preview_purge`, `run_cleanup`, `cancel_cleanup`, `get_cleanup_history` | exists |
 
 - **The tree stays in Rust.** `get_children` returns one page of one directory, at most 1,000 entries. The order of the last four directories is kept, so scrolling does not sort again. `find_child` tells the UI in which row an entry is, so the list can jump to what was picked on the map. `get_treemap` returns at most 2,000 tiles: the largest entries at any depth, the directories around them, and one tile per directory for everything smaller.
 - **One result is kept.** The last scan that finished stays in memory until a newer one finishes, so a cancelled scan does not take the old result away. A question about any other scan gets `unknown_scan`, and the UI offers to scan again.
@@ -406,7 +425,9 @@ These are goals, not measurements. The results are in [BENCHMARKS.md](BENCHMARKS
 | Unit | `cargo test` | Parsers, size rules, risk rules | now |
 | Fixture trees | `cargo test`, GNU `du` as reference | Scan accuracy | now |
 | Mount fixtures | The same, inside `bwrap` without root | Bind mounts, nested filesystems | now |
-| Disk images | The same, on images that `scripts/with-disk-images.sh` mounts as root and tests as a normal user | XFS, Btrfs, shared extents | now |
+| Disk images | The same, on images that `scripts/with-disk-images.sh` mounts as root and tests as a normal user | Sizes, detectors, promised space and the trash on ext4, XFS and Btrfs, shared extents | now |
+| Late mounts | `scripts/with-mount-rights.sh`, which uses `sudo` | Mounts that appear between a preview and the run | now |
+| Fault injection | The test starts itself again and ends the process at a chosen step | What the journal says after a crash | now |
 | Components | Vitest with mocked IPC | UI logic | now |
 | UI flows | Playwright in a browser with mocked IPC | Navigation, keyboard, accessibility | now |
 | Packaged app | WebdriverIO with `@wdio/tauri-service` | The real app end to end | Phase 7 |

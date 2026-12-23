@@ -2483,12 +2483,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
+name = "reclaimfs-cleanup"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "jiff",
+ "reclaimfs-core",
+ "rustix",
+ "serde",
+ "thiserror 2.0.21",
+ "ts-rs",
+]
+
+[[package]]
 name = "reclaimfs-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
  "jiff",
+ "reclaimfs-cleanup",
  "reclaimfs-core",
+ "rustix",
  "serde_json",
  "signal-hook",
  "thiserror 2.0.21",
@@ -2516,6 +2531,7 @@ dependencies = [
 name = "reclaimfs-desktop"
 version = "0.1.0"
 dependencies = [
+ "reclaimfs-cleanup",
  "reclaimfs-core",
  "serde",
  "serde_json",

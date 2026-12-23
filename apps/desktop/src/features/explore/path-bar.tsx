@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import type { Crumb, NodeId } from "@/bindings";
+import { Name } from "@/components/name";
 import { lastPart } from "@/lib/format";
 
 interface PathBarProps {
@@ -44,7 +45,7 @@ export function PathBar({ crumbs, current, onOpen }: PathBarProps) {
                 title={crumb.name}
                 className="max-w-[55cqw] truncate px-2 py-1 font-semibold"
               >
-                <bdi>{lastPart(crumb.name)}</bdi>
+                <Name text={lastPart(crumb.name)} />
               </span>
             ) : (
               <button
@@ -55,7 +56,7 @@ export function PathBar({ crumbs, current, onOpen }: PathBarProps) {
                 }}
                 className="max-w-[35cqw] cursor-pointer truncate rounded-sm px-2 py-1 text-primary hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2"
               >
-                <bdi>{lastPart(crumb.name)}</bdi>
+                <Name text={lastPart(crumb.name)} />
               </button>
             )}
           </li>

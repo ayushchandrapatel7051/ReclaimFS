@@ -8,7 +8,7 @@ Include the version or commit, your distribution and filesystem, the steps, and 
 
 ## What counts
 
-ReclaimFS reads whole disks and will be able to delete files later, so these matter most:
+ReclaimFS reads whole disks and can move and remove files, so these matter most:
 
 - Removing, moving or changing anything the user did not approve
 - Being led outside the chosen location by a symlink, a mount or a directory that is swapped during a scan

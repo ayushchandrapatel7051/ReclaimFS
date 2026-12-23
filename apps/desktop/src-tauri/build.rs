@@ -28,6 +28,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "keep_folder",
         "stop_keeping",
         "save_snapshots",
+        "preview_cleanup",
+        "preview_restore",
+        "preview_purge",
+        "run_cleanup",
+        "cancel_cleanup",
+        "get_cleanup_history",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))?;
     Ok(())

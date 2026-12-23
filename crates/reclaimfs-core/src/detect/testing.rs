@@ -14,11 +14,11 @@ use super::{Analysis, AnalysisOptions, Detector, Places, analyse, recognise};
 use crate::scan::{CancelToken, Scan, ScanOptions, scan};
 
 /// A directory of its own for one test, removed when the test ends.
-pub(super) struct Sample(PathBuf);
+pub(crate) struct Sample(PathBuf);
 
 impl Sample {
     /// Creates files with their contents. A path that ends in a slash stands for an empty directory.
-    pub(super) fn new(files: &[(&str, &str)]) -> Self {
+    pub(crate) fn new(files: &[(&str, &str)]) -> Self {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
         let name = format!("reclaimfs-detect-{}-{number}", std::process::id());
@@ -33,7 +33,7 @@ impl Sample {
     }
 
     /// Adds one file, or an empty directory if the path ends in a slash.
-    pub(super) fn add(&self, path: &str, contents: &str) {
+    pub(crate) fn add(&self, path: &str, contents: &str) {
         let full = self.0.join(path);
         if path.ends_with('/') {
             fs::create_dir_all(full).unwrap();
@@ -44,16 +44,16 @@ impl Sample {
         file.write_all(contents.as_bytes()).unwrap();
     }
 
-    pub(super) fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 
-    pub(super) fn scan(&self) -> Scan {
+    pub(crate) fn scan(&self) -> Scan {
         self.scan_below("")
     }
 
     /// Scans only one directory of the sample.
-    pub(super) fn scan_below(&self, directory: impl AsRef<OsStr>) -> Scan {
+    pub(crate) fn scan_below(&self, directory: impl AsRef<OsStr>) -> Scan {
         let root = self.0.join(directory.as_ref());
         scan(
             &root,
@@ -83,7 +83,7 @@ impl Sample {
     }
 
     /// Scans the sample and lets all detectors look at it.
-    pub(super) fn analyse(&self, options: &AnalysisOptions) -> Analysis {
+    pub(crate) fn analyse(&self, options: &AnalysisOptions) -> Analysis {
         analyse(&self.scan(), options, &CancelToken::default()).unwrap()
     }
 }

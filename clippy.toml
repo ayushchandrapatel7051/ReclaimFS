@@ -2,7 +2,8 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 
-# ReclaimFS only reads. Phase 6 adds `reclaimfs-cleanup`, the one crate that may opt out of this list.
+# Only the crate `reclaimfs-cleanup` may change a user's file, and in it only the module `act.rs` opts out
+# of this list. Everything else only reads.
 #
 # The list catches accidents. It is not a sandbox: a subprocess, for example, is not covered. When a
 # new dependency can modify files, add its functions here.

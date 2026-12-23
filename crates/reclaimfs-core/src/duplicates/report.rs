@@ -138,7 +138,7 @@ impl Duplicates {
             min_bytes: self.min_bytes,
             group_count: groups.len(),
             file_count: self.groups.iter().map(|group| group.copies.len()).sum(),
-            reclaimable: total(groups.iter().map(|(_, amount)| *amount)),
+            reclaimable: Reclaimable::total(groups.iter().map(|(_, amount)| *amount)),
             groups: groups
                 .into_iter()
                 .skip(listed.offset)
@@ -168,19 +168,6 @@ impl Duplicates {
 impl Group {
     fn first(&self) -> NodeId {
         self.copies.first().map_or(NodeId::ROOT, |copy| copy.file)
-    }
-}
-
-fn total(amounts: impl Iterator<Item = Reclaimable>) -> Reclaimable {
-    let mut is_exact = true;
-    let bytes = amounts.fold(0, |sum: u64, amount| {
-        is_exact &= matches!(amount, Reclaimable::Exact(_));
-        sum.saturating_add(amount.bytes().unwrap_or(0))
-    });
-    match (bytes, is_exact) {
-        (_, true) => Reclaimable::Exact(bytes),
-        (0, false) => Reclaimable::Unknown,
-        (_, false) => Reclaimable::AtLeast(bytes),
     }
 }
 
@@ -258,7 +245,7 @@ impl Kept {
 }
 
 /// How many names of the file the scan did not find.
-fn outside_names(scan: &Scan, copy: &OneCopy) -> u64 {
+pub(super) fn outside_names(scan: &Scan, copy: &OneCopy) -> u64 {
     let known = copy.other_names.len() as u64 + 1;
     let linked = scan.tree.node(copy.file).linked_file();
     linked.map_or(0, |file| file.names.saturating_sub(known))

@@ -3,7 +3,9 @@ import { ChevronRight } from "lucide-react";
 import { Fragment, useId } from "react";
 import type { Finding, NodeId, Project } from "@/bindings";
 import { PathLine } from "@/components/path-line";
-import { formatDate, formatQuantity, formatSize } from "@/lib/format";
+import { canPick, choiceOf, lowRiskOf, PickBox } from "@/features/cleanup/pick";
+import { useSelection } from "@/features/cleanup/selection";
+import { formatCount, formatDate, formatQuantity, formatSize } from "@/lib/format";
 import { formatReclaimable } from "./describe";
 import { ProjectDetails, type ProjectDetailsProps } from "./project-details";
 
@@ -58,38 +60,67 @@ function Row({ project, findings, open, onToggle, ...details }: RowProps) {
   const size = formatSize(allocatedBytes, complete);
   const changed = lastChange === null ? "unknown" : formatDate(lastChange);
   const warnings = warningsOf(project);
+  const own = findings.filter((finding) => finding.project === id);
+  const low = lowRiskOf(own);
+  // A closed row has to say what is picked in it.
+  const { has } = useSelection();
+  const picked = own.filter((finding) => canPick(finding) && has(choiceOf(finding))).length;
 
   return (
     <Fragment>
       <tr className={cn("align-top", !isOpen && "border-b")}>
         <td className="w-full max-w-0 py-1.5 pr-3">
-          <button
-            type="button"
-            aria-expanded={isOpen}
-            aria-controls={isOpen ? detailsId : undefined}
-            onClick={() => {
-              onToggle(id);
-            }}
-            className="flex w-full scroll-mt-10 items-start gap-1.5 rounded-sm text-left font-semibold -outline-offset-2 hover:underline focus-visible:outline-2"
-          >
-            <ChevronRight
-              aria-hidden
-              className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground", isOpen && "rotate-90")}
-            />
-            <bdi className="min-w-0 wrap-anywhere">{name}</bdi>
-          </button>
-          <div className="pl-5.5">
-            <PathLine path={path} className="text-muted-foreground" />
-            <p className="text-muted-foreground sm:hidden">
-              {size} in total, changed {changed}
-            </p>
-            {warnings.length > 0 && (
-              <ul aria-label={`Notes on ${name}`} className="flex flex-wrap gap-x-4">
-                {warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
-                ))}
-              </ul>
+          <div className="flex items-start gap-2.5">
+            {low.length > 0 ? (
+              <PickBox
+                choices={low}
+                aria-label={`Select everything of low risk in ${name}`}
+                className="mt-0.5 scroll-mt-10"
+              />
+            ) : (
+              <span className="w-4 shrink-0" />
             )}
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-start gap-x-3">
+                <button
+                  type="button"
+                  aria-expanded={isOpen}
+                  aria-controls={isOpen ? detailsId : undefined}
+                  onClick={() => {
+                    onToggle(id);
+                  }}
+                  className="flex min-w-0 flex-1 basis-32 scroll-mt-10 items-start gap-1.5 rounded-sm text-left font-semibold -outline-offset-2 hover:underline focus-visible:outline-2"
+                >
+                  <ChevronRight
+                    aria-hidden
+                    className={cn(
+                      "mt-0.5 size-4 shrink-0 text-muted-foreground",
+                      isOpen && "rotate-90",
+                    )}
+                  />
+                  <bdi className="min-w-0 wrap-anywhere">{name}</bdi>
+                </button>
+                {/* Next to the name, so that the rows below stay where they are. */}
+                {picked > 0 && (
+                  <p className="shrink-0 font-semibold text-primary">
+                    {formatCount(picked)} of {formatCount(own.filter(canPick).length)} selected
+                  </p>
+                )}
+              </div>
+              <div className="pl-5.5">
+                <PathLine path={path} className="text-muted-foreground" />
+                <p className="text-muted-foreground sm:hidden">
+                  {size} in total, changed {changed}
+                </p>
+                {warnings.length > 0 && (
+                  <ul aria-label={`Notes on ${name}`} className="flex flex-wrap gap-x-4">
+                    {warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
           </div>
         </td>
         <td className="hidden py-1.5 pl-3 text-right whitespace-nowrap tabular-nums sm:table-cell">
@@ -107,11 +138,7 @@ function Row({ project, findings, open, onToggle, ...details }: RowProps) {
           <td colSpan={4}>
             {/* Without a width of its own, a long path inside would widen the table. */}
             <div className="w-0 min-w-full">
-              <ProjectDetails
-                project={project}
-                findings={findings.filter((finding) => finding.project === id)}
-                {...details}
-              />
+              <ProjectDetails project={project} findings={own} {...details} />
             </div>
           </td>
         </tr>

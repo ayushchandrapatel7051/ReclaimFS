@@ -9,6 +9,7 @@ import {
   type Ref,
 } from "react";
 import type { Change, Item, Sort, SortKey } from "@/bindings";
+import { Name } from "@/components/name";
 import { formatBytes, formatCount, formatDate, formatShare } from "@/lib/format";
 import { changeNote, changeText } from "./change";
 import { EntryIcon, reasonWithoutSize } from "./entry";
@@ -418,7 +419,7 @@ function Cells({ item, whole, comparedWith, onOpen }: CellsProps) {
       <div role="gridcell" className="flex min-w-0 items-center gap-2">
         <EntryIcon kind={item.kind} />
         <span title={item.name} className="truncate">
-          <bdi>{item.name}</bdi>
+          <Name text={item.name} />
         </span>
         {item.hardLinked && !item.countedElsewhere && (
           <span

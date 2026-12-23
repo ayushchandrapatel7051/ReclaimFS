@@ -124,6 +124,13 @@ impl Results {
         unsaved
     }
 
+    /// Whether the result of this scan is still the kept one.
+    pub(crate) fn is_kept(&self, scan_id: u64) -> bool {
+        self.lock()
+            .as_ref()
+            .is_some_and(|kept| kept.scan_id == scan_id)
+    }
+
     /// One page of the contents of a directory, compared with a snapshot if there is one.
     pub(crate) fn children(
         &self,

@@ -35,6 +35,43 @@ pub(super) fn look_for(directory: NodeRef<'_>) -> Vec<String> {
         .collect()
 }
 
+/// Disks of virtual machines. An `.iso` is not one: nothing writes to it.
+const MACHINE_DISKS: [&str; 6] = ["qcow2", "vdi", "vmdk", "vhd", "vhdx", "img"];
+/// Keys and credentials that programs know by their whole name.
+const SECRET_FILES: [&str; 6] = [
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ed25519",
+    ".netrc",
+    ".pgpass",
+];
+/// What SQLite puts next to a database while it is in use.
+const BESIDE_DATABASES: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+/// Why a program may look for a file by its path, as a sentence. A copy elsewhere is then no
+/// replacement. `None` if its name does not say so.
+pub(crate) fn found_by_path(name: &OsStr) -> Option<&'static str> {
+    // Refusing one too many costs little, so capitals and odd bytes do not matter here.
+    let lossy = name.to_string_lossy();
+    let lower = lossy.to_ascii_lowercase();
+    let database = BESIDE_DATABASES
+        .iter()
+        .find_map(|ending| lower.strip_suffix(ending))
+        .unwrap_or(&lower);
+    let extension = Path::new(&lower).extension().and_then(OsStr::to_str);
+    let kind = kind_of(OsStr::new(&*lossy)).or_else(|| kind_of(OsStr::new(&lower)));
+    if kind == Some(0) || kind_of(OsStr::new(database)) == Some(0) {
+        Some("It looks like a database, which a program may expect at this place.")
+    } else if kind.is_some() || SECRET_FILES.contains(&lower.as_str()) {
+        Some("It looks like a key or secrets, which a program may expect at this place.")
+    } else if extension.is_some_and(|extension| MACHINE_DISKS.contains(&extension)) {
+        Some("It looks like the disk of a virtual machine, which may be expected at this place.")
+    } else {
+        None
+    }
+}
+
 /// The position of the kind in the sentences above.
 fn kind_of(name: &OsStr) -> Option<usize> {
     let text = name.to_str()?;

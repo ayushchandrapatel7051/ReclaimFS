@@ -163,7 +163,8 @@ impl Survey {
             return;
         };
         if name == ".git" {
-            self.repositories.push(parent.id());
+            self.repositories
+                .extend(repository_of(node).map(NodeRef::id));
         } else if !is_directory && let Some(&ecosystem) = manifests.get(name.as_bytes()) {
             self.manifests.push(Manifest {
                 directory: parent.id(),
@@ -171,6 +172,20 @@ impl Survey {
             });
         }
     }
+}
+
+/// The working tree that an entry marks, if it is a `.git`.
+///
+/// uv puts an empty `.git` file into a folder of its cache, so that nothing built there takes the
+/// repository around the cache for its own. Any other `.git` that Git cannot read may be a damaged
+/// repository, and what is in it stays protected.
+pub(crate) fn repository_of(entry: NodeRef<'_>) -> Option<NodeRef<'_>> {
+    let folder = entry.parent().filter(|_| entry.name() == ".git")?;
+    let is_empty = entry.kind() == Kind::File && entry.apparent_bytes() == 0;
+    let version = folder.name().as_bytes().strip_prefix(b"sdists-v");
+    let is_of_uv =
+        is_empty && version.is_some_and(|version| version.iter().all(u8::is_ascii_digit));
+    (!is_of_uv).then_some(folder)
 }
 
 /// Whether a file with this name says what a project needs.
@@ -290,6 +305,22 @@ mod tests {
             paths(manifests.collect()),
             ["photos/Trash", "web-app", "web-app/tool"]
         );
+    }
+
+    #[test]
+    fn an_empty_git_file_is_a_repository_except_in_the_cache_of_uv() {
+        let sample = Sample::new(&[
+            ("uv/sdists-v10/.git", ""),
+            ("uv/sdists-v11/.git", "gitdir: ../elsewhere"),
+            ("sdists-vault/.git", ""),
+            ("web-app/.git", ""),
+        ]);
+        let scan = sample.scan();
+        let survey = Survey::new(&scan, &[]);
+        let found = survey.repositories.iter();
+        let mut found: Vec<_> = found.map(|&id| inside(&sample, &scan, id)).collect();
+        found.sort();
+        assert_eq!(found, ["sdists-vault", "uv/sdists-v11", "web-app"]);
     }
 
     #[test]

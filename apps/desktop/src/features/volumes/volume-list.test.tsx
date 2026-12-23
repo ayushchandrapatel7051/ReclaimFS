@@ -118,6 +118,8 @@ describe("volumes view", () => {
     await user.tab();
     expect(refreshButton()).toHaveFocus();
     await user.tab();
+    expect(screen.getByRole("button", { name: "Cleanups" })).toHaveFocus();
+    await user.tab();
     expect(screen.getByRole("button", { name: "Settings" })).toHaveFocus();
     await user.tab();
     expect(meter).toHaveFocus();

@@ -1,11 +1,14 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
-import type { AnalysisReport, NodeId, ToolVersions, Finding } from "@/bindings";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { Analysis, AnalysisReport, NodeId, ToolVersions, Finding } from "@/bindings";
 import { Failure } from "@/components/failure";
 import { PathLine } from "@/components/path-line";
+import { choiceOf, lowRiskOf, PickBox } from "@/features/cleanup/pick";
+import { useSelection } from "@/features/cleanup/selection";
 import type { Location } from "@/features/explore/location";
 import { formatQuantity } from "@/lib/format";
 import { useAnswer } from "@/lib/use-answer";
 import { getAnalysis } from "./analysis";
+import { formatReclaimable } from "./describe";
 import { FindingItem } from "./finding-item";
 import { ProjectTable } from "./project-table";
 import { summarize } from "./summary";
@@ -33,6 +36,13 @@ export function ProjectsView({ scanId, onShow }: ProjectsViewProps) {
     button.blur();
     button.focus();
   }, [loading]);
+
+  // What became protected, because the user chose to keep it, is not picked any more.
+  const { set } = useSelection();
+  useEffect(() => {
+    const kept = value?.analysis.findings.filter(({ risk }) => risk === "protected") ?? [];
+    set(kept.map(choiceOf), false);
+  }, [value, set]);
 
   if (error) {
     return (
@@ -104,13 +114,14 @@ function Report({ report, ...props }: ReportProps) {
         {summarize(analysis)}
       </p>
       <p className="max-w-prose text-sm text-pretty text-muted-foreground">
-        ReclaimFS does not remove anything yet.
+        Nothing is removed until you have seen a preview and agreed to it.
       </p>
       {missingFindings > 0 && (
         <p className="mt-1 max-w-prose text-sm text-pretty text-muted-foreground">
           {missing(missingFindings, "finding")} Those that free the most are listed.
         </p>
       )}
+      <PickAllLowRisk analysis={analysis} complete={missingFindings <= 0} />
 
       <h2 id={projectsId} className="mt-4 font-semibold">
         Projects
@@ -142,6 +153,29 @@ function Report({ report, ...props }: ReportProps) {
 
       {versions.length > 0 && <Versions versions={versions} findings={findings} />}
     </>
+  );
+}
+
+/** Picks all that can go without a look. Its amount is that of all of them, so all must be listed. */
+function PickAllLowRisk({ analysis, complete }: { analysis: Analysis; complete: boolean }) {
+  const boxId = useId();
+  const noteId = useId();
+  const low = lowRiskOf(analysis.findings);
+  if (low.length === 0) return null;
+  const amount = formatReclaimable(analysis.lowRisk);
+  return (
+    <div className="mt-3 flex items-start gap-2.5">
+      <PickBox id={boxId} choices={low} aria-describedby={noteId} className="mt-1" />
+      <div className="max-w-prose">
+        <label htmlFor={boxId} className="font-semibold">
+          {complete ? "Select everything of low risk" : "Select all listed findings of low risk"}
+          {complete && amount !== "nothing" && `: ${amount}`}
+        </label>
+        <p id={noteId} className="text-sm text-muted-foreground">
+          What needs a look first is picked one by one.
+        </p>
+      </div>
+    </div>
   );
 }
 

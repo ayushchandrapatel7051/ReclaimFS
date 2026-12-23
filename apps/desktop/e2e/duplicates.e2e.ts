@@ -3,10 +3,12 @@ import {
   button,
   currentFolder,
   expect,
+  expectAccessible,
   highlighted,
   list,
   openResultOf,
   tab,
+  tabTo,
   test,
 } from "./fixtures";
 
@@ -113,4 +115,39 @@ test("more groups are listed on request, and the place stays", async ({ page }) 
   await tab(page, "Duplicates").click();
   await expect(groups(page).getByRole("heading")).toHaveCount(193);
   expect(await last.boundingBox()).toEqual(place);
+});
+
+test("the last copy of a group cannot be selected", async ({ page }) => {
+  await openResultOf(page);
+  await search(page);
+  const installer = group(page, "linux-desktop.iso");
+  const boxes = installer.getByRole("checkbox");
+  await boxes.first().click();
+  await expect(installer).toContainText("1 file goes to the trash, 1 stays.");
+  await expect(boxes.last()).toHaveAttribute("aria-disabled", "true");
+  await expect(installer).toContainText("This one stays");
+  await boxes.last().click({ force: true });
+  await expect(boxes.last()).not.toBeChecked();
+  await expect(page.getByText("1 item selected")).toBeVisible();
+  await expectAccessible(page);
+
+  await installer.getByRole("button", { name: "Keep only this one" }).last().click();
+  await expect(boxes.first()).toBeChecked();
+  await expect(boxes.last()).not.toBeChecked();
+  await installer.getByRole("button", { name: "Keep only this one" }).first().click();
+  await expect(boxes.first()).not.toBeChecked();
+  await expect(boxes.last()).toBeChecked();
+});
+
+test("the keyboard alone selects a copy, and keeps the focus on the last one", async ({ page }) => {
+  await openResultOf(page);
+  await search(page);
+  const boxes = group(page, "linux-desktop.iso").getByRole("checkbox");
+  await tabTo(page, boxes.first());
+  await page.keyboard.press("Space");
+  await expect(boxes.first()).toBeChecked();
+  await tabTo(page, boxes.last());
+  await page.keyboard.press("Space");
+  await expect(boxes.last()).toBeFocused();
+  await expect(boxes.last()).not.toBeChecked();
 });

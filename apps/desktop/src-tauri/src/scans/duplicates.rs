@@ -72,6 +72,12 @@ pub(super) struct Found {
     store_problem: Option<String>,
 }
 
+impl Found {
+    pub(super) fn duplicates(&self) -> &Duplicates {
+        &self.duplicates
+    }
+}
+
 impl Scans {
     /// Looks for files of a result that have the same content, on a thread of its own. If a search of
     /// this result is running, the new one takes its place.

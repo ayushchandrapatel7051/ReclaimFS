@@ -9,7 +9,7 @@ This file says what is built in which order and how to tell that a step is finis
 - [docs/SAFETY.md](docs/SAFETY.md): the rules for removing data
 - [docs/DECISIONS.md](docs/DECISIONS.md): what was decided, and why
 
-**Status:** pre-alpha. ReclaimFS lists volumes, measures a folder of your choice and shows what fills it: as a list, as a treemap and by its largest files. It recognises projects and says what in them can be built or downloaded again, it finds files with the same content, and it says what has grown since an earlier scan. Phases 1 to 5 are finished. Nothing is ever deleted.
+**Status:** pre-alpha. ReclaimFS lists volumes, measures a folder of your choice and shows what fills it: as a list, as a treemap and by its largest files. It recognises projects and says what in them can be built or downloaded again, it finds files with the same content, and it says what has grown since an earlier scan. What you pick goes to the trash after a preview, and from there back or away for good. Phases 1 to 6 are finished.
 
 ## What v0.1 does
 
@@ -180,7 +180,7 @@ This walker stays in the test suite as the yardstick for the fast one.
 - [x] Detectors in this order, most common first: Node.js and pnpm, Python, Rust, React and Next.js output, Java, Go, Conda, CMake, Flutter, Android, Git.
 - [x] Health checks: broken environments, incomplete installs, missing manifests, local-only packages, several versions of one toolchain, possibly abandoned projects.
 - [x] Categories, and bars that compare volumes and categories.
-- [x] Exclusions in `config.toml`, editable in the UI. One function saves the file and is exempt from the lint ([decision 1](docs/DECISIONS.md#1-read-only-until-phase-6)).
+- [x] Exclusions in `config.toml`, editable in the UI. One function saves the file and is exempt from the lint ([decision 1](docs/DECISIONS.md#1-one-crate-may-touch-the-users-files)).
 - [x] `reclaimfs projects <path>` and the projects view.
 
 | Exit criterion | Settled by |
@@ -246,21 +246,21 @@ This walker stays in the test suite as the yardstick for the fast one.
 
 Nothing that moves or removes a file is merged before all of this holds:
 
-- [ ] In CI, on ext4, XFS and Btrfs, allocated totals equal the `du` reference from [Phase 1](#step-1-know-the-right-answer) to the byte, for hard links, sparse files, symlink loops, unreadable directories, bind mounts and names that are not UTF-8.
-- [ ] Predicted reclaimable space equals the measured amount on every fixture from Phases 3 and 4.
-- [ ] The findings of a full scan of a real development machine have been checked by hand, and every wrong one is now a fixture.
-- [ ] Each rule S1 to S12 has a named test, written before the code it tests.
+- [x] In CI, on ext4, XFS and Btrfs, allocated totals equal the `du` reference from [Phase 1](#step-1-know-the-right-answer) to the byte, for hard links, sparse files, symlink loops, unreadable directories, bind mounts and names that are not UTF-8.
+- [x] Predicted reclaimable space equals the measured amount on every fixture from Phases 3 and 4. Where the filesystem compresses or shares blocks, the prediction is a limit, and the measured amount lies within it.
+- [x] The findings of a full scan of a real development machine have been checked by hand, and every wrong one is now a fixture. The one that was wrong: uv marks its cache with an empty `.git` file, which was taken for a damaged repository.
+- [x] Each rule S1 to S12 has a named test, written before the code it tests.
 
 ### Tasks
 
-- [ ] Protection rules and cleanup plans as data in `reclaimfs-core`.
-- [ ] `reclaimfs-cleanup`, the only crate exempt from the lint, starting with the checks before acting.
-- [ ] Find links that lead into an item before it can be chosen. With uv's `link-mode = "symlink"` and Conda's `always_softlink`, environments link into the package cache and break without it. Today only the cache of PDM is marked for this.
-- [ ] Trash for each mount, without ever copying to another filesystem.
-- [ ] Journal as migration 3, and recovery after a crash.
-- [ ] Preview with evidence, restoration cost and both "freed" numbers.
-- [ ] Approval in the UI and in the terminal.
-- [ ] Restore, purge and history.
+- [x] Protection rules and cleanup plans as data in `reclaimfs-core`.
+- [x] `reclaimfs-cleanup`, the only crate exempt from the lint, starting with the checks before acting.
+- [x] Find links that lead into an item before it can be chosen. With uv's `link-mode = "symlink"` and Conda's `always_softlink`, environments link into the package cache and break without it. Links from outside the scanned folder are covered by the settings of the tools.
+- [x] Trash for each mount, without ever copying to another filesystem.
+- [x] Journal as migration 3, and recovery after a crash.
+- [x] Preview with evidence, restoration cost and both "freed" numbers.
+- [x] Approval in the UI and in the terminal.
+- [x] Restore, purge and history.
 
 | Exit criterion | Settled by |
 |---|---|
@@ -270,7 +270,7 @@ Nothing that moves or removes a file is merged before all of this holds:
 | A swapped symlink or changed content between preview and action is refused | Fixture test |
 | Items on a second volume stay on that volume | Test inside `bwrap` with a second mount |
 | Items show up in the desktop's trash | `gio trash --list` |
-| Apart from the function that saves the settings, nothing else is exempt from the lint | CI check |
+| Apart from the function that saves the settings and the one that opens the database, nothing else is exempt from the lint | `scripts/check-exemptions.sh`, also in CI |
 
 ---
 
@@ -341,7 +341,7 @@ Nothing that moves or removes a file is merged before all of this holds:
 | Risk | What is done about it |
 |---|---|
 | Something valuable is removed | [SAFETY.md](docs/SAFETY.md), the entry gate of Phase 6, trash before deletion, an outside review before release |
-| Numbers that do not match reality because of reflinks, compression or filesystem snapshots | `AtLeast` and `Unknown` instead of false precision. The space actually freed is measured and shown |
+| Numbers that do not match reality because of reflinks, compression or filesystem snapshots | "At least", "up to" and "unknown" instead of false precision. The space actually freed is measured and shown |
 | The scope outgrows one person | Eight capabilities in v0.1. Everything else has a later milestone or no date |
 | Filesystem code that is subtly wrong instead of failing | Every hard part starts with a simple version that is obviously correct. Core uses threads instead of async |
 | WebKitGTK uses more memory than the target allows | Measured at the end of Phase 1. If needed the target changes openly |

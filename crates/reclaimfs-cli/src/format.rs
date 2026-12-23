@@ -6,17 +6,34 @@ use std::io::{self, Write};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-/// Makes a name safe to print. A file name can contain newlines and terminal escape sequences.
+/// Makes a name safe to print. A file name can contain newlines, terminal escape sequences, and
+/// characters that nobody sees but that turn the text around them, so that it reads like another name.
 pub(crate) fn printable(name: &OsStr) -> String {
     let mut text = String::new();
     for character in name.to_string_lossy().chars() {
-        if character.is_control() {
+        if character.is_control() || is_misleading(character) {
             text.extend(character.escape_default());
         } else {
             text.push(character);
         }
     }
     text
+}
+
+/// Whether it changes the direction of the text, breaks the line, or takes no space. The two joiners
+/// (U+200C and U+200D) are not among them, because several scripts and emoji need them.
+fn is_misleading(character: char) -> bool {
+    matches!(
+        character,
+        '\u{61c}'
+            | '\u{200b}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{feff}'
+    )
 }
 
 /// Formats a byte count with binary units and one decimal, for example `1.5 GiB`.
@@ -104,5 +121,23 @@ mod tests {
     fn printable_escapes_control_characters_and_replaces_other_bytes() {
         let name = OsStr::from_bytes(b"a\nb\x1b[2J\xff c");
         assert_eq!(printable(name), "a\\nb\\u{1b}[2J\u{fffd} c");
+    }
+
+    #[test]
+    fn printable_shows_characters_that_would_turn_a_name_around() {
+        let name = OsStr::new("photo\u{202e}gpj.sh\u{200b}\u{2066}");
+        assert_eq!(printable(name), "photo\\u{202e}gpj.sh\\u{200b}\\u{2066}");
+    }
+
+    #[test]
+    fn printable_leaves_names_in_other_scripts_as_they_are() {
+        for name in [
+            "каталог",
+            "मेरी\u{200d}फ़ाइल",
+            "می\u{200c}خواهم",
+            "👩\u{200d}💻",
+        ] {
+            assert_eq!(printable(OsStr::new(name)), name);
+        }
     }
 }

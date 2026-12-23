@@ -1,6 +1,6 @@
 import { useId } from "react";
 import type { Category, CategoryTotal, Reclaimable } from "@/bindings";
-import { certainBytes, formatReclaimable } from "@/features/projects/describe";
+import { bytesOf, formatReclaimable } from "@/features/projects/describe";
 import { formatShare, formatSize } from "@/lib/format";
 
 const NAMES: Record<Category, string> = {
@@ -31,7 +31,7 @@ export function Categories({ categories }: { categories: CategoryTotal[] }) {
   const id = useId();
   const total = categories.reduce((sum, { allocatedBytes }) => sum + allocatedBytes, 0);
   const largest = Math.max(...categories.map(({ allocatedBytes }) => allocatedBytes));
-  const marked = categories.some(({ reclaimable }) => certainBytes(reclaimable) > 0);
+  const marked = categories.some(({ reclaimable }) => bytesOf(reclaimable) > 0);
 
   return (
     <section aria-labelledby={id}>
@@ -46,7 +46,7 @@ export function Categories({ categories }: { categories: CategoryTotal[] }) {
       )}
       <ul role="list" aria-labelledby={id} className="mt-3 space-y-3">
         {categories.map(({ category, allocatedBytes, complete, reclaimable }) => {
-          const free = Math.min(certainBytes(reclaimable), allocatedBytes);
+          const free = Math.min(bytesOf(reclaimable), allocatedBytes);
           return (
             <li key={category}>
               <p className="flex justify-between gap-x-4">
@@ -95,7 +95,7 @@ export function Categories({ categories }: { categories: CategoryTotal[] }) {
 }
 
 function freeableWords(amount: Reclaimable): string {
-  if (certainBytes(amount) > 0) {
+  if (bytesOf(amount) > 0) {
     const words = formatReclaimable(amount);
     return `${words.charAt(0).toUpperCase()}${words.slice(1)} can be freed`;
   }
