@@ -4,8 +4,11 @@
  *
  * These parameters change what the disk is like, for example `?cached=100000&scan=3000`:
  * - `scan`: how long a scan takes, in milliseconds
+ * - `search`: how long a search for duplicates takes, in milliseconds
  * - `latency`: how long every other answer takes, in milliseconds
  * - `cached`: how many files the fullest folder holds
+ * - `pairs`: how many more groups of duplicates there are
+ * - `keep`: a folder that the user keeps already
  * - `volumes`: `none` or `error`
  * - `fail`: a command that rejects every call, for example `get_children`
  * - `code`: the error code of that rejection, for example `unknown_scan`
@@ -38,10 +41,14 @@ function failing(): BackendOptions["failing"] {
   return { [command]: { code, message: "Input/output error (os error 5)" } };
 }
 
+const kept = parameters.get("keep");
+
 installBackend({
-  disk: inventedDisk(number("cached", 100_000)),
+  settings: { exclude: ["/data/backups/old", "*.iso"], keep: kept === null ? [] : [kept] },
+  disk: inventedDisk(number("cached", 100_000), number("pairs", 0)),
   volumes: volumes(),
   scanMs: number("scan", 800),
+  searchMs: number("search", 2000),
   latencyMs: number("latency", 10),
   failing: failing(),
 });

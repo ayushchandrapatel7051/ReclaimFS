@@ -57,7 +57,7 @@ export function ProjectsView({ scanId, onShow }: ProjectsViewProps) {
     // So it goes into the margin of the page.
     <div
       aria-busy={loading}
-      className="-mr-4 min-h-0 flex-1 overflow-y-auto pr-5.5 sm:-mr-6 sm:pr-6"
+      className="relative -mr-4 min-h-0 flex-1 overflow-y-auto pr-5.5 sm:-mr-6 sm:pr-6"
     >
       <Report
         report={value}

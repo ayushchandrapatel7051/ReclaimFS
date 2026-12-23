@@ -7,9 +7,9 @@ allow-panic-in-tests = true
 # The list catches accidents. It is not a sandbox: a subprocess, for example, is not covered. When a
 # new dependency can modify files, add its functions here.
 #
-# Two other places may opt out, with `expect(clippy::disallowed_methods, reason = "...")`: a test that
-# builds fixtures in a temporary directory, and from Phase 3 on the one function that saves
-# ReclaimFS's own settings.
+# Three other places may opt out, with `expect(clippy::disallowed_methods, reason = "...")`: a test that
+# builds fixtures in a temporary directory, the one function that saves ReclaimFS's own settings, and the
+# one function that opens ReclaimFS's own database.
 disallowed-methods = [
     # Delete
     { path = "std::fs::remove_file", reason = "deletes data, see docs/SAFETY.md" },
@@ -50,6 +50,9 @@ disallowed-methods = [
     { path = "tokio::fs::OpenOptions::write", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md", allow-invalid = true },
     { path = "tokio::fs::OpenOptions::append", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md", allow-invalid = true },
     { path = "tokio::fs::OpenOptions::truncate", reason = "can destroy the content of an existing file, use File::create_new for new files, see docs/SAFETY.md", allow-invalid = true },
+    { path = "rusqlite::Connection::open", reason = "creates or changes a database, use reclaimfs_core::store::Store, see docs/SAFETY.md", allow-invalid = true },
+    { path = "rusqlite::Connection::open_with_flags", reason = "creates or changes a database, use reclaimfs_core::store::Store, see docs/SAFETY.md", allow-invalid = true },
+    { path = "rusqlite::Connection::open_with_flags_and_vfs", reason = "creates or changes a database, use reclaimfs_core::store::Store, see docs/SAFETY.md", allow-invalid = true },
     # Open with raw flags
     { path = "rustix::fs::open", reason = "can truncate a file depending on its flags, use std::fs::File::open to read, see docs/SAFETY.md" },
     { path = "rustix::fs::openat", reason = "can truncate a file depending on its flags, use std::fs::File::open to read, see docs/SAFETY.md" },

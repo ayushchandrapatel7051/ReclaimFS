@@ -1,5 +1,6 @@
 //! Command line interface for `ReclaimFS`.
 
+mod duplicates;
 mod format;
 mod large;
 mod projects;
@@ -13,6 +14,7 @@ use std::io::{self, BufWriter, Write};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use reclaimfs_core::duplicates::SearchError;
 use reclaimfs_core::scan::ScanError;
 use reclaimfs_core::settings::SettingsError;
 use reclaimfs_core::volumes::{self, VolumeError};
@@ -47,6 +49,13 @@ enum Command {
     Scan(scan::ScanArgs),
     /// List the largest files below a directory, wherever they are
     Large(large::LargeArgs),
+    /// Find files with the same content. Nothing is changed
+    ///
+    /// Lists the files below a directory that have exactly the same content, and how much would come
+    /// back if only one file of each group stayed. Several names of one file (hard links) are not
+    /// copies of each other. Folders that belong to programs, such as installed packages, build
+    /// output and hidden folders, are left out. Nothing is removed.
+    Duplicates(duplicates::DuplicatesArgs),
     /// Find projects, their packages and build output, caches and tools. Nothing is changed
     ///
     /// Looks below a directory for projects, the packages installed for them and what building them
@@ -63,6 +72,8 @@ enum CliError {
     Scan(#[from] ScanError),
     #[error(transparent)]
     Settings(#[from] SettingsError),
+    #[error(transparent)]
+    Search(#[from] SearchError),
     #[error("could not listen for Ctrl-C")]
     Signal(#[source] io::Error),
     #[error("could not write the output")]
@@ -96,6 +107,7 @@ fn run(command: &Command) -> Result<ExitCode, CliError> {
         Command::Volumes { json } => list_volumes(*json).map(|()| ExitCode::SUCCESS),
         Command::Scan(args) => scan::run(args),
         Command::Large(args) => large::run(args),
+        Command::Duplicates(args) => duplicates::run(args),
         Command::Projects(args) => projects::run(args),
     }
 }
@@ -115,14 +127,20 @@ fn list_volumes(json: bool) -> Result<(), CliError> {
 
 /// Prints an error and everything that caused it on one line.
 fn report(error: &CliError) {
-    let mut message = format!("reclaimfs: {error}");
-    let mut source = std::error::Error::source(error);
+    let message = format!("reclaimfs: {}", with_causes(error));
+    // Nothing useful is left to do when stderr is gone as well.
+    // The message can contain a path, and with it whatever a file name can contain.
+    let _ = writeln!(io::stderr(), "{}", format::printable(OsStr::new(&message)));
+}
+
+/// An error and everything that caused it, on one line.
+fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    let mut source = error.source();
     while let Some(cause) = source {
         message.push_str(": ");
         message.push_str(&cause.to_string());
         source = cause.source();
     }
-    // Nothing useful is left to do when stderr is gone as well.
-    // The message can contain a path, and with it whatever a file name can contain.
-    let _ = writeln!(io::stderr(), "{}", format::printable(OsStr::new(&message)));
+    message
 }

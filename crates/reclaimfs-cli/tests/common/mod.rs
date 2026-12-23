@@ -10,6 +10,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
+use std::thread;
 
 /// A new directory under `CARGO_TARGET_TMPDIR`, which is removed again when the test is done.
 /// `/tmp` is often a tmpfs, where directories occupy no blocks.
@@ -35,6 +36,7 @@ impl Fixture {
 
     /// A new file of `length` bytes that are written to the disk, since block counts can change
     /// until then.
+    #[allow(dead_code, reason = "not every test uses every helper")]
     pub(crate) fn file(&self, name: impl AsRef<OsStr>, length: usize) -> PathBuf {
         let path = self.0.join(name.as_ref());
         let mut file = File::create_new(&path).unwrap();
@@ -55,19 +57,29 @@ impl Drop for Fixture {
     }
 }
 
-/// Where the tests look for settings. Nothing is ever written there, so the binary never reads the
-/// settings of the developer.
-pub(crate) fn no_settings() -> PathBuf {
-    Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-settings")
+/// What stands for the home directory of a test that needs no files in it, one for each test. It is
+/// only created if the binary saves something there.
+pub(crate) fn no_home() -> PathBuf {
+    let test = thread::current()
+        .name()
+        .unwrap_or("test")
+        .replace("::", "-");
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("home-{test}-{}", process::id()))
 }
 
-/// The binary, without the settings and the home directory of the developer.
+/// Keeps the binary away from the settings, the database and the home directory of the developer.
+pub(crate) fn isolate<'a>(command: &'a mut Command, home: &Path) -> &'a mut Command {
+    command
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_DATA_HOME", home.join("data"))
+}
+
+/// The binary, without anything of the developer.
 #[allow(dead_code, reason = "the mount tests start it through bwrap")]
 pub(crate) fn reclaimfs() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_reclaimfs"));
-    command
-        .env("XDG_CONFIG_HOME", no_settings())
-        .env("HOME", no_settings());
+    isolate(&mut command, &no_home());
     command
 }
 

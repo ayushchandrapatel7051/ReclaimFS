@@ -2,10 +2,12 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import type {
   CommandError,
   DirectoryPage,
+  DuplicateEvent,
   LargeFiles,
   NodeId,
   ScanEvent,
   ScanReport,
+  SearchStep,
   SettingsReport,
   Sort,
   Tile,
@@ -13,6 +15,7 @@ import type {
 } from "@/bindings";
 import { analysisOf } from "./analysis";
 import { GIB, inventedDisk, pathOf, scanned, type Draft, type Entry } from "./disk";
+import { duplicatesOf } from "./duplicates";
 
 /**
  * A stand-in for the Rust side, so that the UI runs in a browser and in tests. It answers every command
@@ -24,6 +27,8 @@ export interface BackendOptions {
   volumes?: Volume[] | CommandError;
   /** How long a scan takes, in milliseconds. */
   scanMs?: number;
+  /** How long a search for duplicates takes, in milliseconds. */
+  searchMs?: number;
   /** How long every other answer takes, in milliseconds. */
   latencyMs?: number;
   /** What the user left out of scans and wants to keep. The scans of the invented disk ignore it. */
@@ -86,6 +91,7 @@ export function installBackend({
   disk = inventedDisk(),
   volumes = VOLUMES,
   scanMs = 0,
+  searchMs = 0,
   latencyMs = 0,
   settings: { exclude, keep } = { exclude: ["/data/backups/old", "*.iso"], keep: [] },
   excludedFolder = "/data/photos",
@@ -97,6 +103,9 @@ export function installBackend({
   const running = new Map<number, () => void>();
   let lastScanId = 0;
   let finishedId: number | null = null;
+  /** The limit of the last search for duplicates in the finished scan. */
+  let searchedFrom: number | null = null;
+  let stopSearch: (() => void) | null = null;
 
   const settings = (): SettingsReport => ({
     file: "/home/user/.config/reclaimfs/config.toml",
@@ -126,6 +135,8 @@ export function installBackend({
       if (step === steps) {
         running.delete(scanId);
         finishedId = scanId;
+        stopSearch?.();
+        searchedFrom = null;
         send({ type: "finished", scanId, report: report(entries, scanMs) });
         return;
       }
@@ -147,6 +158,45 @@ export function installBackend({
     });
     timer = setTimeout(next, 0);
     return scanId;
+  }
+
+  /**
+   * Prepares without a word, then compares the files, which is quick, and then reads them. A newer
+   * search stops an older one.
+   */
+  function startSearch(minBytes: number, send: (event: DuplicateEvent) => void) {
+    stopSearch?.();
+    const { fileCount, readBytes } = duplicatesOf(entries, keep, { minBytes, offset: 0, limit: 0 });
+    const total = { totalFiles: fileCount, totalBytes: readBytes };
+    const steps = searchMs > 0 ? Math.max(1, Math.round(searchMs / 100)) : 1;
+    const preparing = Math.floor(steps / 5);
+    const comparing = Math.floor(steps / 5);
+    let step = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function progress(name: SearchStep, share: number) {
+      const doneFiles = Math.floor(fileCount * share);
+      const doneBytes = Math.floor(readBytes * share);
+      send({ type: "progress", step: name, doneFiles, doneBytes, ...total });
+    }
+    function next() {
+      if (step === steps) {
+        stopSearch = null;
+        searchedFrom = minBytes;
+        send({ type: "finished" });
+        return;
+      }
+      const reading = step - preparing - comparing;
+      if (reading >= 0) progress("reading", reading / (steps - preparing - comparing));
+      else if (step >= preparing) progress("comparing", (step - preparing) / comparing);
+      step += 1;
+      timer = setTimeout(next, searchMs / steps);
+    }
+    stopSearch = () => {
+      clearTimeout(timer);
+      stopSearch = null;
+      send({ type: "cancelled" });
+    };
+    timer = setTimeout(next, 0);
   }
 
   function answer(command: string, args: Record<string, unknown>): unknown {
@@ -188,6 +238,25 @@ export function installBackend({
       case "get_analysis":
         directory(args.scanId, 0);
         return analysisOf(entries, keep);
+      case "find_duplicates": {
+        directory(args.scanId, 0);
+        const channel = args.onEvent as { onmessage: (event: DuplicateEvent) => void };
+        startSearch(args.minBytes as number, (event) => {
+          channel.onmessage(event);
+        });
+        return null;
+      }
+      case "cancel_duplicates":
+        if (args.scanId === finishedId) stopSearch?.();
+        return null;
+      case "list_duplicate_groups":
+        directory(args.scanId, 0);
+        if (searchedFrom === null) return null;
+        return duplicatesOf(entries, keep, {
+          minBytes: searchedFrom,
+          offset: args.offset as number,
+          limit: args.limit as number,
+        });
       case "get_settings":
         return settings();
       case "exclude_folder":

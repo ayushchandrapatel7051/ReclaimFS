@@ -45,8 +45,9 @@ Core is one crate with modules because module boundaries are cheap to move while
 | `explore` | Questions about a finished scan: pages of a directory, tiles of a map, large files | exists |
 | `detect` | Detectors, projects, Git state, categories | exists |
 | `settings` | Reads and changes `config.toml` | exists |
-| `duplicates` | Exact duplicate pipeline | 4 |
-| `store` | SQLite, migrations, retention | 4, 5 |
+| `duplicates` | Files with the same content | exists |
+| `store` | SQLite, migrations, hash cache | exists |
+| `store` | Snapshots and their retention | 5 |
 | `compare` | Differences between snapshots | 5 |
 | `plan` | Cleanup plans as data, protection rules | 6 |
 | `forecast` | Trends and estimates | 9 |
@@ -147,7 +148,7 @@ pub enum Reclaimable {
 - **`DirView`** is the only way for a detector to read a file. It does not follow symlinks, does not change access times, does not block on a FIFO and reads at most 4 MiB.
 - `Reclaimable` is an enum so that an unknown amount cannot be added up as zero by accident.
 - **Totals over several findings** are calculated on the union of their files: nested selections are dropped, then the union is walked once and a hard-linked file counts only when all of its links are inside. This is what makes a pnpm project show a small number instead of its full `node_modules` size.
-- **Shared blocks.** pnpm and others copy files as reflinks where the filesystem can. Nothing in a directory listing shows that, so on Btrfs, XFS and similar filesystems the amount for such packages is a lower limit.
+- **Shared blocks.** pnpm and others copy files as reflinks where the filesystem can. Nothing in a directory listing shows that, so the amount for such packages is `Unknown` on Btrfs, XFS and every other filesystem that may share blocks.
 - **Risk** becomes `Low` only through the conditions in [SAFETY.md](SAFETY.md#risk-classes), and any protection rule wins over everything else. Each condition that does not hold adds a sentence, and the interfaces show all of them.
 - **`CACHEDIR.TAG`** marks a cache, and many tools write one. People add it too, to keep a folder out of their backups. So the tag alone never leads to a low risk. It gives way to anything in the directory that is known better, and it does not count for a place where the user keeps things, such as Downloads.
 - **Projects.** Every place where a Git working tree starts is a project. Outside of repositories it is the outermost directory with a manifest, but never the home directory. A project inside another one is counted on its own, so the sizes of all projects can be added up.
@@ -175,17 +176,28 @@ One thing cannot be switched off. In a repository with a split index, Git sets t
 
 ## Duplicates
 
-Phase 4. The stages are in [SPEC.md](SPEC.md#6-duplicate-detection).
+The stages are in [SPEC.md](SPEC.md#6-duplicate-detection).
 
 - Files below 1 MiB are ignored by default, and the limit cannot go below 64 KiB, because small files cost a lot of reading for little space.
 - The comparison before the full hash reads the first and last 16 KiB. It removes most candidates for the price of two reads.
 - Hashing streams through fixed buffers, so memory depends on the number of threads and not on file sizes.
+- Files are opened with `O_NOATIME`, so a search does not change when a file was last read. Linux allows this only to the owner of a file. Files of other people are opened without it.
 - Hashes are cached with size, mtime and ctime. Ctime matters because tools can set mtime back. A reused inode number has a newer ctime, so it never matches an old row.
-- `FIEMAP` reports whether an extent is shared, but not with what. Groups with shared extents therefore show `AtLeast`.
+- A file that changed less than 60 seconds before the search is not cached. A program that writes through a memory map can still change it without the times showing it at once.
+- The cache holds the hash of both ends as well as the hash of everything. Otherwise the next search would have to read again every file that its ends alone told apart from the others.
+- A file that is not in the state that the scan saw, or that changes while it is read, belongs to no group.
+
+**Which folders are left out.** The analysis returns the outermost folders whose files belong to a program: everything that a detector recognised, installed packages, hidden folders, bare Git repositories, the storage of containers, the folders of the system and the trash. A file that has one of its names in such a folder is left out too. The report says how much space these folders use, so nobody takes the result for complete.
+
+**What comes back.** The amount for a group is what comes back whichever copy stays: everything except the largest copy. Copies in a folder to keep, and copies of another user, are the ones that stay. A copy with names outside of the scanned folder frees nothing.
+
+**Shared blocks.** On Btrfs and XFS, `cp` makes copies that use the same blocks, and removing one of them frees nothing. `FIEMAP` reports whether an extent is shared, but not with what. So only blocks that are not shared count as certain. If all copies of a group share exactly the same blocks, the rest frees nothing for certain, because the copy that stays still uses them. Otherwise the amount is `AtLeast`, or `Unknown` if nothing is certain. On a filesystem that is known never to share blocks, such as ext4, nothing has to be asked. On every other one, such as ZFS, an overlay or a network filesystem, the answer cannot be relied on, so the amount is `Unknown`. Where blocks can be shared, this is asked anew in every search, because another file can start to share blocks without this one changing.
 
 ## Database
 
-`rusqlite` with the `bundled` feature, so every build uses the same SQLite version. The file is `$XDG_DATA_HOME/reclaimfs/reclaimfs.db`. The directory has mode `0700` and the file `0600`, because it contains the names of the user's files. The command line and the desktop app share it, which is why it does not live in Tauri's per-application directory. Settings and exclusions are in `$XDG_CONFIG_HOME/reclaimfs/config.toml`, where they can be read and edited without the app. One function in core saves that file ([decision 1](DECISIONS.md#1-read-only-until-phase-6)).
+`rusqlite` with the `bundled` feature, so every build uses the same SQLite version. The file is `$XDG_DATA_HOME/reclaimfs/reclaimfs.db`. The directory has mode `0700` and the file `0600`, because from Phase 5 on it contains the names of the user's files. The hash cache has no names. The command line and the desktop app share it, which is why it does not live in Tauri's per-application directory. Settings and exclusions are in `$XDG_CONFIG_HOME/reclaimfs/config.toml`, where they can be read and edited without the app. One function in core saves that file, and one opens the database ([decision 1](DECISIONS.md#1-read-only-until-phase-6)).
+
+Analysis works without the database. If it cannot be opened, a search reads everything again and says why.
 
 ```sql
 -- On creation. auto_vacuum must come first: once anything is written, including
@@ -199,7 +211,7 @@ PRAGMA foreign_keys = ON;
 PRAGMA busy_timeout = 5000;
 ```
 
-**Migration 1, Phase 4: hash cache**
+**Migration 1: hash cache**
 
 ```sql
 CREATE TABLE file_hash (
@@ -208,18 +220,21 @@ CREATE TABLE file_hash (
     size       INTEGER NOT NULL,
     mtime_ns   INTEGER NOT NULL,
     ctime_ns   INTEGER NOT NULL,
-    blake3     BLOB    NOT NULL CHECK (length(blake3) = 32),
-    checked_at INTEGER NOT NULL,
+    ends       BLOB    NOT NULL CHECK (length(ends) = 32),    -- BLAKE3 of the first and last 16 KiB
+    whole      BLOB             CHECK (length(whole) = 32),   -- of everything, if that was needed
+    checked_at INTEGER NOT NULL,                              -- Unix seconds, to forget old rows
     PRIMARY KEY (volume_key, inode)
 ) STRICT, WITHOUT ROWID;
 ```
+
+`volume_key` names a filesystem in a way that survives a restart, which device numbers do not. It is the UUID that udev lists for its block device, or else the id that `statvfs` returns, which on Btrfs differs for each subvolume. Files on a filesystem that has neither are not cached, and neither are files in memory, on the network or behind FUSE, whose inode numbers do not last. Rows that no search has needed for 90 days are removed.
 
 **Migration 2, Phase 5: snapshots**
 
 ```sql
 CREATE TABLE volume (
     id         INTEGER PRIMARY KEY,
-    volume_key TEXT NOT NULL UNIQUE,  -- filesystem UUID, plus the subvolume id on Btrfs
+    volume_key TEXT NOT NULL UNIQUE,  -- as in file_hash
     device     TEXT NOT NULL,         -- can change between boots, for display only
     fs_type    TEXT NOT NULL
 ) STRICT;
@@ -338,7 +353,7 @@ Commands return plain data types. Errors have the form `{ "code": "scan_already_
 |---|---|
 | `list_volumes`, `pick_root`, `start_scan`, `cancel_scan`, `get_children`, `find_child`, `get_treemap`, `list_large_files`, `get_analysis` | exists |
 | `get_settings`, `exclude_folder`, `exclude_name`, `stop_excluding`, `keep_folder`, `stop_keeping` | exists |
-| `find_duplicates`, `list_duplicate_groups` | 4 |
+| `find_duplicates`, `cancel_duplicates`, `list_duplicate_groups` | exists |
 | `list_snapshots`, `compare_snapshots` | 5 |
 | `preview_cleanup`, `run_cleanup`, `list_history`, `preview_restore`, `preview_purge` | 6 |
 
@@ -355,9 +370,10 @@ Commands return plain data types. Errors have the form `{ "code": "scan_already_
 - Up to 8 walker threads on SSDs and 2 on rotating disks, read from `queue/rotational` in sysfs, and never more than the processor can run. With a warm cache, 16 threads needed [about a quarter less time](BENCHMARKS.md#scanner) than 8, but took the whole processor. The value for rotating disks is an estimate that no measurement has confirmed. `--threads` overrides both.
 - A disk that stopped responding can block a system call forever, and nothing can end the thread that waits for it. So each volume is measured on its own thread, and after two seconds the list is returned without the sizes that are still missing. While such a thread hangs, asking again does not start another one for that disk. A scan has no time limit.
 - One scan per volume at a time. A second request gets `scan_already_running`.
-- Cancellation is a shared `AtomicBool`. A scan checks it for every entry, and at least every 20 ms while it waits for the disk. Hashing (Phase 4) checks it after every 1 MiB.
+- Cancellation is a shared `AtomicBool`. A scan checks it for every entry, and at least every 20 ms while it waits for the disk. A search for duplicates checks it after every 1 MiB that a thread reads, and remembers what it had read until then.
 - Channels are bounded, so a slow consumer slows the producer instead of filling memory.
-- One thread owns the writing database connection. Queries use separate read-only connections.
+- A search for duplicates runs beside everything else on a result. There is one at a time: a new search stops the running one, and so does the result of a newer scan.
+- One thread owns the database connection that writes. The command line and the app can write at the same time, because each waits up to five seconds for the other.
 
 ## Performance targets
 
@@ -375,6 +391,7 @@ These are goals, not measurements. The results are in [BENCHMARKS.md](BENCHMARKS
 | Looking for projects | under 1 s, without the time that Git needs | Analysis of the same tree, median of 5 |
 | UI updates while scanning | 5 to 10 per second | Progress messages counted in the web view |
 | Reaction to cancel | under 200 ms | Cancel call to scan thread ended, on the same tree |
+| Looking for duplicates | at most 200 MB of memory for a million candidates | Growth of the peak memory during a search with an empty and with a full cache, besides the scan |
 | Idle CPU | under 1% | CPU time of all processes over 5 minutes |
 | Network | none | Full UI test run inside a network namespace without interfaces |
 
@@ -385,7 +402,7 @@ These are goals, not measurements. The results are in [BENCHMARKS.md](BENCHMARKS
 | Unit | `cargo test` | Parsers, size rules, risk rules | now |
 | Fixture trees | `cargo test`, GNU `du` as reference | Scan accuracy | now |
 | Mount fixtures | The same, inside `bwrap` without root | Bind mounts, nested filesystems | now |
-| Disk images | The same, on images mounted as root and tested as a normal user | XFS, Btrfs, shared extents | Phase 4 |
+| Disk images | The same, on images that `scripts/with-disk-images.sh` mounts as root and tests as a normal user | XFS, Btrfs, shared extents | now |
 | Components | Vitest with mocked IPC | UI logic | now |
 | UI flows | Playwright in a browser with mocked IPC | Navigation, keyboard, accessibility | now |
 | Packaged app | WebdriverIO with `@wdio/tauri-service` | The real app end to end | Phase 7 |

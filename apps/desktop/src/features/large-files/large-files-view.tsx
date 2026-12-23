@@ -96,7 +96,7 @@ function FileTable({ files, onShow }: { files: LargeFile[]; onShow: (to: Locatio
   return (
     // WebKitGTK lays the scroll bar over the content, where it would take the clicks on the buttons.
     // So it goes into the margin of the page.
-    <div className="mt-2 -mr-4 min-h-0 flex-1 overflow-y-auto pr-5.5 sm:-mr-6 sm:pr-6">
+    <div className="relative mt-2 -mr-4 min-h-0 flex-1 overflow-y-auto pr-5.5 sm:-mr-6 sm:pr-6">
       <table aria-label="Large files" className="w-full table-fixed text-sm">
         <thead className="sticky top-0 bg-background text-left text-muted-foreground">
           <tr className="border-b">

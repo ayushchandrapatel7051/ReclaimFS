@@ -194,3 +194,24 @@ fn a_root_that_cannot_be_listed_is_an_error() {
     let result = run(root, &ScanOptions::default());
     assert!(matches!(result, Err(ScanError::Root { .. })), "{result:?}");
 }
+
+#[test]
+fn only_filesystems_that_never_share_blocks_are_ruled_out() {
+    let fixture = Fixture::new();
+    let mut scan = run(&fixture.0, &ScanOptions::default()).unwrap();
+    for (file_system, can_share) in [
+        (Some("ext4"), false),
+        (Some("tmpfs"), false),
+        (Some("vfat"), false),
+        (Some("btrfs"), true),
+        (Some("xfs"), true),
+        // What lies below these is not known.
+        (Some("nfs4"), true),
+        (Some("overlay"), true),
+        (Some("fuse.sshfs"), true),
+        (None, true),
+    ] {
+        scan.file_system = file_system.map(str::to_owned);
+        assert_eq!(scan.can_share_blocks(), can_share, "{file_system:?}");
+    }
+}

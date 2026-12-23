@@ -199,7 +199,9 @@ flowchart TD
 
 Hard links come first because two names for one file are not duplicates and free nothing. A byte-for-byte comparison follows immediately before any removal, when it still matters whether a file has changed since it was hashed.
 
-Files inside managed stores (package stores, model caches, Git, Docker) are left out. Their owners rely on every copy. Similarity matches are suggestions to look at and never enter a cleanup plan on their own.
+What was read is remembered, so the next search reads only files that are new or changed. The search starts only when somebody asks for it, because it reads the contents of files.
+
+Files inside managed stores (package stores, model caches, Git, Docker) are left out. Their owners rely on every copy. The result says how much space that is. Similarity matches are suggestions to look at and never enter a cleanup plan on their own.
 
 ## 7. Storage time machine
 

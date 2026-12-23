@@ -44,7 +44,13 @@ export const test = base.extend<{ otherHosts: string[] }>({
 
 /** Opens the app. `parameters` are those of src/test/browser.ts. */
 export async function openApp(page: Page, parameters: Record<string, string> = {}) {
-  const query = new URLSearchParams({ scan: "200", cached: "500", latency: "5", ...parameters });
+  const query = new URLSearchParams({
+    scan: "200",
+    search: "200",
+    cached: "500",
+    latency: "5",
+    ...parameters,
+  });
   await page.goto(`/src/test/index.html?${query.toString()}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 }

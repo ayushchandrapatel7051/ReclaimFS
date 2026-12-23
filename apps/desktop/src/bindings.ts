@@ -820,6 +820,165 @@ version: string,
 finding: NodeId, };
 
 /**
+ * What a search for duplicates tells the UI: any number of `Progress`, then exactly one of the others.
+ */
+export type DuplicateEvent = { "type": "progress" } & SearchProgress | { "type": "finished" } | { "type": "cancelled" } | { "type": "failed", error: CommandError, };
+
+/**
+ * How far a running search is.
+ */
+export type SearchProgress = {
+/**
+ * What it is doing. The figures are about this step and start again with the next one.
+ */
+step: SearchStep,
+/**
+ * Files that are done.
+ */
+doneFiles: number,
+/**
+ * All files of this step.
+ */
+totalFiles: number,
+/**
+ * Length of the files that are done, and of what has been read of the others.
+ */
+doneBytes: number,
+/**
+ * Length of all files of this step.
+ */
+totalBytes: number, };
+
+/**
+ * The steps of a search, in this order.
+ */
+export type SearchStep = "comparing" | "reading";
+
+/**
+ * What a search found. Paths are for display only: bytes that are not valid UTF-8 are replaced.
+ */
+export type DuplicateReport = {
+/**
+ * Files that are shorter than this were left out.
+ */
+minBytes: number,
+/**
+ * How many groups there are. `groups` can hold fewer of them.
+ */
+groupCount: number,
+/**
+ * How many files all groups have together.
+ */
+fileCount: number,
+/**
+ * What the filesystem gets back if only one file of each group stays, whichever it is.
+ */
+reclaimable: Reclaimable,
+/**
+ * The groups that were asked for. Those that free the most come first.
+ */
+groups: Array<DuplicateGroup>,
+/**
+ * Disk space of folders that belong to programs. Their files were not compared.
+ */
+leftOutBytes: number,
+/**
+ * Files that could not be read. Copies of them can be missing here.
+ */
+unreadableCount: number,
+/**
+ * Files that are no longer as the scan saw them. They were not compared.
+ */
+changedCount: number,
+/**
+ * How much was read to find this out.
+ */
+readBytes: number,
+/**
+ * How long the search took, in milliseconds.
+ */
+elapsedMs: number,
+/**
+ * Why the next search cannot do without reading the same files again, for display. `None` if it
+ * can.
+ */
+storeProblem: string | null, };
+
+/**
+ * Files with the same content.
+ */
+export type DuplicateGroup = {
+/**
+ * Length of each file.
+ */
+apparentBytes: number,
+/**
+ * What the filesystem gets back if only one of them stays, whichever it is. Files that have to
+ * stay do not count.
+ */
+reclaimable: Reclaimable,
+/**
+ * How many files there are. `files` can hold fewer of them.
+ */
+fileCount: number,
+/**
+ * The files, sorted by path.
+ */
+files: Array<DuplicateFile>, };
+
+/**
+ * One file of a [`DuplicateGroup`].
+ */
+export type DuplicateFile = {
+/**
+ * Identifies the file in its scan.
+ */
+id: NodeId,
+/**
+ * Identifies the directory that holds it.
+ */
+directory: NodeId,
+/**
+ * The whole path, for display only.
+ */
+path: string,
+/**
+ * Disk space in use.
+ */
+allocatedBytes: number,
+/**
+ * When the content last changed, in Unix seconds.
+ */
+modified: number,
+/**
+ * The whole paths of its other names in the scanned directory, for display only. The file is gone
+ * only when all of its names are.
+ */
+otherNames: string[],
+/**
+ * How many of them there are. `other_names` can hold fewer.
+ */
+otherNameCount: number,
+/**
+ * How many names it has outside of the scanned directory. As long as there is one, removing the
+ * file here frees nothing.
+ */
+outsideNameCount: number,
+/**
+ * Whether it shares disk space with another file, such as a copy that was made with `cp`.
+ */
+sharesSpace: boolean,
+/**
+ * Why it has to stay. `None` if it may be removed.
+ */
+protected: Protection | null, };
+
+/**
+ * Why a file has to stay.
+ */
+export type Protection = "kept" | "otherUser";
+
+/**
  * What the user chose.
  */
 export type SettingsReport = {

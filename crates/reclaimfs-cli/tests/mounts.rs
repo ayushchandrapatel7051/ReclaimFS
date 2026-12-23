@@ -21,13 +21,14 @@ const MIB: usize = 1024 * 1024;
 
 /// Runs a command in a sandbox with additional mounts.
 fn bwrap(mounts: &[&OsStr], command: &[&OsStr]) -> Output {
-    let output = Command::new("bwrap")
+    let mut bwrap = Command::new("bwrap");
+    bwrap
         .args(["--dev-bind", "/", "/"])
         .args(mounts)
         .arg("--")
         .args(command)
-        .env("LC_ALL", "C")
-        .env("XDG_CONFIG_HOME", common::no_settings())
+        .env("LC_ALL", "C");
+    let output = common::isolate(&mut bwrap, &common::no_home())
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", stderr(&output));

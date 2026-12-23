@@ -1,6 +1,7 @@
 //! Mounted, device-backed filesystems and how full they are.
 
 mod deadline;
+mod key;
 mod mountinfo;
 
 use std::collections::BTreeMap;
@@ -14,6 +15,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 use deadline::Measurements;
+pub(crate) use key::key;
 pub(crate) use mountinfo::{DeviceNumber, Mount};
 
 /// The mounts visible to this process, in the format described by `proc_pid_mountinfo(5)`.

@@ -109,6 +109,8 @@ ReclaimFS follows the [FreeDesktop.org trash specification](https://specificatio
 - The user chooses which copy stays. ReclaimFS does not guess which one is the original.
 - At least one copy always stays. Immediately before the move, it is opened and compared byte for byte with the copy being removed.
 - Hard links to the same file are not duplicates, and files inside managed stores are never offered.
+- A copy in the trash never counts as the one that stays.
+- A copy that shares its disk space with another file promises only what certainly comes back.
 
 ## The journal
 

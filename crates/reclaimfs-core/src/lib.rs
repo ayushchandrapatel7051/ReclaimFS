@@ -9,9 +9,12 @@
 compile_error!("ReclaimFS supports only Linux for now.");
 
 pub mod detect;
+pub mod duplicates;
 pub mod explore;
 mod lossy;
+mod open;
 pub mod scan;
 pub mod settings;
+pub mod store;
 pub mod tree;
 pub mod volumes;

@@ -7,6 +7,10 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::finding::{Finding, Group, Risk};
+use super::known_folders::{
+    CONTAINERS, CONTAINERS_IN_DATA, MODEL_FOLDERS, PACKAGES, PROGRAMS, PROGRAMS_AT_HOME,
+    PROGRAMS_IN_DATA,
+};
 use super::measure::Reclaimable;
 use super::places::Places;
 use super::projects::Project;
@@ -70,47 +74,6 @@ const ALL: [Category; 10] = [
     Category::Media,
     Category::Trash,
     Category::Other,
-];
-
-/// Where the system keeps itself and installed programs.
-const PROGRAMS: [&str; 13] = [
-    "/bin",
-    "/boot",
-    "/etc",
-    "/lib",
-    "/lib32",
-    "/lib64",
-    "/libx32",
-    "/opt",
-    "/sbin",
-    "/snap",
-    "/usr",
-    "/var/lib/flatpak",
-    "/var/lib/snapd",
-];
-
-/// The same in the home directory: apps, and the extensions of code editors.
-const PROGRAMS_AT_HOME: [&str; 8] = [
-    "snap",
-    ".var/app",
-    ".vscode/extensions",
-    ".vscode-insiders/extensions",
-    ".vscode-oss/extensions",
-    ".vscode-server/extensions",
-    ".cursor/extensions",
-    ".windsurf/extensions",
-];
-
-/// Directories of installed packages. A model in them is a part of a package.
-const PACKAGES: [&[u8]; 3] = [b"node_modules", b"site-packages", b"dist-packages"];
-
-/// Folders in which tools keep models, by the name of the folder around them and their own.
-const MODEL_FOLDERS: [(&[u8], &[u8]); 5] = [
-    (b"huggingface", b"hub"),
-    (b"torch", b"hub"),
-    (b".ollama", b"models"),
-    (b".lmstudio", b"models"),
-    (b"lm-studio", b"models"),
 ];
 
 /// Files that are models, whatever their size.
@@ -247,11 +210,7 @@ fn known_places(places: &Places) -> Vec<(PathBuf, Category)> {
         add(cache.clone(), Category::Caches);
     }
     add("/var/cache".into(), Category::Caches);
-    for path in [
-        "/var/lib/docker",
-        "/var/lib/containerd",
-        "/var/lib/containers",
-    ] {
+    for path in CONTAINERS {
         add(path.into(), Category::Containers);
     }
     for path in PROGRAMS {
@@ -263,10 +222,10 @@ fn known_places(places: &Places) -> Vec<(PathBuf, Category)> {
         }
     }
     if let Some(data) = &places.data {
-        for path in ["containers", "docker"] {
+        for path in CONTAINERS_IN_DATA {
             add(data.join(path), Category::Containers);
         }
-        for path in ["flatpak", "zed/extensions"] {
+        for path in PROGRAMS_IN_DATA {
             add(data.join(path), Category::Applications);
         }
         add(data.join("Trash"), Category::Trash);

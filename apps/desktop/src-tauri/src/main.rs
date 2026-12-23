@@ -12,7 +12,9 @@ mod settings;
 
 use std::io;
 
+use reclaimfs_core::duplicates::DuplicateReport;
 use reclaimfs_core::explore::{DirectoryPage, LargeFiles, Sort, Tile};
+use reclaimfs_core::store::Store;
 use reclaimfs_core::tree::NodeId;
 use reclaimfs_core::volumes::{self, Volume};
 use tauri::ipc::Channel;
@@ -20,7 +22,7 @@ use tauri::{State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::error::{CommandError, ErrorCode};
-use crate::scans::{AnalysisReport, ScanEvent, ScanRoot, Scans};
+use crate::scans::{AnalysisReport, DuplicateEvent, ScanEvent, ScanRoot, Scans};
 use crate::settings::{SettingsReport, UserSettings};
 
 fn main() -> tauri::Result<()> {
@@ -32,7 +34,11 @@ fn main() -> tauri::Result<()> {
     tauri::Builder::default()
         // Used from Rust only. No capability lets the web page call the plugin.
         .plugin(tauri_plugin_dialog::init())
-        .manage(Scans::new(UserSettings::of_current_user()))
+        .manage(Scans::new(
+            UserSettings::of_current_user(),
+            // The only error is that there is no home directory.
+            Store::path_of_current_user().ok(),
+        ))
         .invoke_handler(tauri::generate_handler![
             list_volumes,
             pick_root,
@@ -43,6 +49,9 @@ fn main() -> tauri::Result<()> {
             get_treemap,
             list_large_files,
             get_analysis,
+            find_duplicates,
+            cancel_duplicates,
+            list_duplicate_groups,
             get_settings,
             exclude_folder,
             exclude_name,
@@ -188,6 +197,50 @@ async fn get_analysis(
             let message = format!("the analysis did not finish: {error}");
             CommandError::new(ErrorCode::ScanFailed, message)
         })?
+}
+
+/// Starts to look for files with the same content. The search tells through `on_event` how far it is and
+/// when it is done.
+///
+/// Runs off the main thread, so that the window never waits for the result of the scan.
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn find_duplicates(
+    scan_id: u64,
+    min_bytes: u64,
+    on_event: Channel<DuplicateEvent>,
+    scans: State<'_, Scans>,
+) -> Result<(), CommandError> {
+    scans.find_duplicates(scan_id, min_bytes, move |event| {
+        on_event.send(event).is_ok()
+    })
+}
+
+#[tauri::command]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn cancel_duplicates(scan_id: u64, scans: State<'_, Scans>) {
+    scans.cancel_duplicates(scan_id);
+}
+
+/// Runs off the main thread, because a large result takes a while to go through.
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn list_duplicate_groups(
+    scan_id: u64,
+    offset: usize,
+    limit: usize,
+    scans: State<'_, Scans>,
+) -> Result<Option<DuplicateReport>, CommandError> {
+    scans.duplicate_groups(scan_id, offset, limit)
 }
 
 #[tauri::command(async)]

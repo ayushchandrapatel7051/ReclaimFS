@@ -17,6 +17,7 @@ Results for the [performance targets](ARCHITECTURE.md#performance-targets). They
 | Opening a directory | under 100 ms | 0.014 ms in the core (95th percentile), at most 28 ms until the window changes | yes |
 | Treemap of 1 million entries | under 500 ms, at most 2,000 tiles | 1.3 ms in the core, 2,000 tiles | yes |
 | Looking for projects in 1 million entries | under 1 s, without the time that Git needs | [0.12 s](#projects) | yes |
+| Looking for duplicates | at most 200 MB of memory for a million candidates | at most [132 MB](#duplicates) | yes |
 | Idle memory | under 100 MB of its own | [75 MB](#idle-memory) | yes |
 | Idle CPU | under 1% | 0.02% of one core over 50 seconds | yes |
 
@@ -94,6 +95,29 @@ How long the analysis takes after a scan, as the median of five runs. The slowes
 Asking Git takes most of the time where there are repositories. Eight are asked at once, and a repository that needs more than 20 seconds counts as unknown.
 
 `bench_explore` measures this too. The 40 repositories were made for this measurement and are not in the repository.
+
+## Duplicates
+
+A million files of the same length, 64 KiB each, so a search has to look at every one of them. In the first tree all of them differ in their last block. In the second one they are half a million pairs, so every file has to be read completely. The cache is warm, and the files are mostly holes, so these times are those of the program and not of the disk.
+
+| Tree | Search | Time | Read | Memory |
+|---|---|---:|---:|---:|
+| All different | first | 15 s | 33 GB | 116 MB |
+| | second | 1.7 s | 0 | 110 MB |
+| | second, after a restart of the program | 1.4 s | 0 | 111 MB |
+| Half a million pairs | first | 30 s | 98 GB | 132 MB |
+| | second | 2.5 s | 0 | 109 MB |
+
+The memory is what the search needs at most besides the scan. The first tree was measured twice with an empty database, and the slower run counts. The database had 128 MB afterwards for the first tree and 162 MB for the second.
+
+Few disks have a million files of 64 KiB or more that share their length with another one.
+
+```bash
+cargo run --release -p reclaimfs-core --example make_tree -- target/same-1m --same-length 1000000
+cargo run --release -p reclaimfs-core --example bench_duplicates -- target/same-1m --database target/bench.db
+```
+
+The tree needs about 5 GB. Wait a minute between the two commands: files that have just changed are not remembered. The pairs were made by copying the last block of every even file to the next one.
 
 ## Cold cache
 

@@ -45,9 +45,9 @@ pub(crate) fn run(args: &ProjectsArgs) -> Result<ExitCode, CliError> {
             keep: settings.kept_folders(),
             now: now(),
         };
-        scan::with_status("Looking for projects…", || {
+        Ok(scan::with_status("Looking for projects…", || {
             analyse(scan, &options, cancel).ok()
-        })
+        }))
     };
     let print = |out: &mut Stdout, _: &Scan, report: &ScanReport, analysis: Analysis| {
         if args.json {
@@ -60,7 +60,7 @@ pub(crate) fn run(args: &ProjectsArgs) -> Result<ExitCode, CliError> {
 }
 
 /// The present, in Unix seconds.
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -480,6 +480,7 @@ mod tests {
             versions: Vec::new(),
             low_risk: Reclaimable::Exact(9 * GIB),
             reclaimable: Reclaimable::AtLeast(12 * GIB),
+            managed: Vec::new(),
         }
     }
 

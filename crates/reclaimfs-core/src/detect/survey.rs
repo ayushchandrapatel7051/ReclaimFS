@@ -11,7 +11,7 @@ use crate::scan::Scan;
 use crate::tree::{Kind, NodeId, NodeRef};
 
 /// Directories that belong to the system or its package manager. Nothing is looked for in them.
-const SYSTEM: [&str; 17] = [
+pub(super) const SYSTEM: [&str; 17] = [
     "/bin",
     "/boot",
     "/dev",

@@ -14,6 +14,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::num::NonZeroUsize;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,12 +47,12 @@ pub struct ScanOptions {
     pub threads: Option<NonZeroUsize>,
 }
 
-/// Stops a running scan from another thread. Clones stop the same scan.
+/// Stops a running scan, analysis or search from another thread. Clones stop the same one.
 #[derive(Debug, Clone, Default)]
 pub struct CancelToken(Arc<AtomicBool>);
 
 impl CancelToken {
-    /// Asks the scan to stop. It returns [`ScanError::Cancelled`] soon afterwards.
+    /// Asks it to stop. It returns an error that says so soon afterwards.
     pub fn cancel(&self) {
         self.0.store(true, Ordering::Relaxed);
     }
@@ -121,12 +122,22 @@ pub struct Scan {
     pub elapsed: Duration,
 }
 
+/// The filesystems on which every file has blocks of its own. `fuseblk` is NTFS or exFAT.
+const NEVER_SHARE_BLOCKS: [&str; 14] = [
+    "exfat", "ext2", "ext3", "ext4", "f2fs", "fuseblk", "hfsplus", "jfs", "msdos", "ntfs", "ntfs3",
+    "ramfs", "tmpfs", "vfat",
+];
+
 impl Scan {
-    /// Whether two files can share the same blocks on this filesystem. The sizes do not show it then.
+    /// Whether two files may share the same blocks on this filesystem. The sizes do not show it then.
+    ///
+    /// Only filesystems that are known not to do this are ruled out. A network or overlay filesystem
+    /// can have one below it that does.
     pub(crate) fn can_share_blocks(&self) -> bool {
-        self.file_system
+        !self
+            .file_system
             .as_deref()
-            .is_some_and(|name| matches!(name, "bcachefs" | "btrfs" | "ocfs2" | "xfs" | "zfs"))
+            .is_some_and(|name| NEVER_SHARE_BLOCKS.contains(&name))
     }
 }
 
@@ -258,6 +269,14 @@ pub fn scan(
     scan.file_system = mount_of(&mounts, &canonical).map(|mount| mount.file_system.clone());
     scan.volume_used_bytes = volume_used_bytes(&mounts, &canonical);
     Ok(scan)
+}
+
+/// How many threads read what is in this directory. If its disk is unknown, it counts as an SSD.
+pub(crate) fn threads_for(directory: &Path) -> usize {
+    let device = fs::metadata(directory).map_or(0, |metadata| metadata.dev());
+    let mounts = volumes::mounts().unwrap_or_default();
+    let source = mount_of(&mounts, directory).map(|mount| mount.source.as_os_str());
+    threads::choose(device, source)
 }
 
 /// The mount that `path` is on: the deepest mount point above it, and of several mounts there the

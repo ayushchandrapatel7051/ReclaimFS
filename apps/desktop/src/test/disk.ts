@@ -16,6 +16,8 @@ export interface Draft {
   children: Draft[];
   /** Why the contents of a folder could not be read. */
   unreadable: string | null;
+  /** Files with the same text here have the same content. The content of all others is unique. */
+  content: string | null;
 }
 
 /** An entry of a finished scan. */
@@ -24,6 +26,7 @@ export interface Entry {
   parent: Entry | null;
   children: Entry[];
   unreadable: string | null;
+  content: string | null;
 }
 
 export const NOW = Date.UTC(2026, 11, 22) / 1000;
@@ -45,12 +48,13 @@ function draft(name: string, kind: Kind, over: Partial<OwnInfo> = {}): Draft {
     },
     children: [],
     unreadable: null,
+    content: null,
   };
 }
 
 export function folder(name: string, children: Draft[] = [], over: Partial<OwnInfo> = {}): Draft {
   const { info } = draft(name, "directory", { allocatedBytes: DIRECTORY_BYTES, ...over });
-  return { info, children, unreadable: null };
+  return { info, children, unreadable: null, content: null };
 }
 
 export function unreadableFolder(name: string, reason: string): Draft {
@@ -62,6 +66,11 @@ export function file(name: string, bytes: number, over: Partial<OwnInfo> = {}): 
   const apparentBytes = Math.round(bytes);
   const allocatedBytes = Math.ceil(apparentBytes / (4 * KIB)) * 4 * KIB;
   return draft(name, "file", { allocatedBytes, apparentBytes, ...over });
+}
+
+/** The same file, except that its content has a name. Two files with the same name are duplicates. */
+export function holding(content: string, source: Draft): Draft {
+  return { ...source, content };
 }
 
 /** A mount point. Nothing in it was measured. */
@@ -84,10 +93,11 @@ function many(count: number, make: (index: number) => Draft): Draft[] {
 
 /**
  * An invented disk with something of everything: large models, many small files, a folder that cannot
- * be read, a mount point, hard links, a sparse file and names in several scripts. `cached` is the
- * number of files in one very full folder.
+ * be read, a mount point, hard links, a sparse file, copies of files and names in several scripts.
+ * `cached` is the number of files in one very full folder, and `pairs` adds as many groups of two
+ * copies each, for a long list of duplicates.
  */
-export function inventedDisk(cached = 500): Draft {
+export function inventedDisk(cached = 500, pairs = 0): Draft {
   const random = sequence(7);
   const pad = (index: number, digits: number) => String(index + 1).padStart(digits, "0");
   const photos = (year: number) =>
@@ -106,6 +116,14 @@ export function inventedDisk(cached = 500): Draft {
       ),
     );
 
+  const albums = [2021, 2022, 2023, 2024, 2025].map(photos);
+  // Somebody saved the first photos of the oldest album a second time.
+  const [oldest] = albums;
+  const saved = oldest?.children.slice(0, 40).map((photo) => ({ ...photo })) ?? [];
+  if (oldest) {
+    oldest.children = oldest.children.map((photo) => holding(`2021/${photo.info.name}`, photo));
+  }
+
   const history = (megabytes: number) =>
     folder(".git", [
       file("HEAD", 23),
@@ -123,7 +141,7 @@ export function inventedDisk(cached = 500): Draft {
       folder("models", [
         file("llama-8b-q4.gguf", 4.9 * GIB, { modified: NOW - 42 * DAY }),
         file("qwen-7b-q5.gguf", 5.3 * GIB, { modified: NOW - DAY }),
-        file("embedder.safetensors", 1.2 * GIB),
+        holding("embedder", file("embedder.safetensors", 1.2 * GIB)),
         folder(
           "checkpoints",
           many(8, (index) => file(`step-${String(index + 1)}000.pt`, (0.9 + index / 20) * GIB)),
@@ -183,14 +201,26 @@ export function inventedDisk(cached = 500): Draft {
         folder("toolchains", [toolchain("stable-x86_64", 1.4), toolchain("1.85.0-x86_64", 1.2)]),
       ]),
     ]),
-    folder("photos", [2021, 2022, 2023, 2024, 2025].map(photos)),
+    folder("photos", albums),
     folder("cache", [
       ...many(cached, (index) => file(`entry-${pad(index, 6)}`, 24 * KIB * random())),
       file("index.db", 310 * MIB),
     ]),
     folder("backups", [
-      file("2026-11.tar.zst", 6.1 * GIB, { hardLinked: true }),
-      file("latest.tar.zst", 0, { hardLinked: true, countedElsewhere: true }),
+      holding("backup", file("2026-11.tar.zst", 6.1 * GIB, { hardLinked: true })),
+      holding("backup", file("latest.tar.zst", 0, { hardLinked: true, countedElsewhere: true })),
+      folder(
+        "phone",
+        saved.map((photo) => holding(`2021/${photo.info.name}`, photo)),
+      ),
+    ]),
+    folder("downloads", [
+      holding("installer", file("linux-desktop.iso", 3.7 * GIB)),
+      holding("installer", file("linux-desktop (1).iso", 3.7 * GIB)),
+      holding("backup", file("2026-11.tar.zst", 6.1 * GIB)),
+      holding("embedder", file("embedder.safetensors", 1.2 * GIB)),
+      holding("embedder", file("embedder (1).safetensors", 1.2 * GIB)),
+      file("manual.pdf", 24 * MIB),
     ]),
     unreadableFolder("private", "Permission denied (os error 13)"),
     mountPoint("usb-drive", { device: "/dev/sdc1", fileSystem: "exfat" }),
@@ -200,16 +230,30 @@ export function inventedDisk(cached = 500): Draft {
     file("holiday.mkv", 7.8 * GIB, { modified: NOW - 500 * DAY }),
     draft("current", "symlink", { apparentBytes: 6 }),
     draft("service.sock", "other"),
+    ...(pairs > 0
+      ? [
+          folder(
+            "exports",
+            many(pairs, (index) => pair(pad(index, 4))),
+          ),
+        ]
+      : []),
   ]);
+}
+
+/** Two copies of one invented export. */
+function pair(number: string): Draft {
+  const copy = (name: string) => holding(`export-${number}`, file(name, 2 * MIB));
+  return folder(`export-${number}`, [copy("table.csv"), copy("table (copy).csv")]);
 }
 
 /** Numbers all entries, folders before their contents, and adds up the totals, like a scan does. */
 export function scanned(root: Draft): Entry[] {
   const entries: Entry[] = [];
   function add(source: Draft, parent: Entry | null) {
-    const { info, unreadable } = source;
+    const { info, unreadable, content } = source;
     const item = { ...info, id: entries.length, fileCount: 0, complete: unreadable === null };
-    const entry: Entry = { item, parent, children: [], unreadable };
+    const entry: Entry = { item, parent, children: [], unreadable, content };
     entries.push(entry);
     parent?.children.push(entry);
     for (const child of source.children) add(child, entry);

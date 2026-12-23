@@ -89,6 +89,29 @@ test("the large files of a result", async ({ page }) => {
   await expectAccessible(page);
 });
 
+test("duplicates before a search", async ({ page }) => {
+  await openResultOf(page);
+  await tab(page, "Duplicates").click();
+  await expect(button(page, "Look for duplicates")).toBeVisible();
+  await expectAccessible(page);
+});
+
+test("a running search for duplicates", async ({ page }) => {
+  await openResultOf(page, { search: "600000" });
+  await tab(page, "Duplicates").click();
+  await button(page, "Look for duplicates").click();
+  await expect(page.getByRole("progressbar", { name: "Search progress" })).toBeVisible();
+  await expectAccessible(page);
+});
+
+test("the duplicates of a result", async ({ page }) => {
+  await openResultOf(page);
+  await tab(page, "Duplicates").click();
+  await button(page, "Look for duplicates").click();
+  await expect(button(page, "Search again")).toBeVisible();
+  await expectAccessible(page);
+});
+
 test("what a result says about its scan", async ({ page }) => {
   await openResultOf(page);
   await tab(page, "About this scan").click();

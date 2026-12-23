@@ -48,6 +48,11 @@ for (const width of [1000, 400]) {
     await expect(page.getByRole("table", { name: "Large files" })).toBeVisible();
     await expectButtonsFree(page);
 
+    await tab(page, "Duplicates").click();
+    await button(page, "Look for duplicates").click();
+    await expect(button(page, "Search again")).toBeVisible();
+    await expectButtonsFree(page);
+
     await tab(page, "Projects").click();
     await button(page, "web-app").click();
     await expect(page.getByRole("list", { name: "Found in web-app" })).toBeVisible();
@@ -71,3 +76,26 @@ test("the mouse wheel moves a long path", async ({ page }) => {
   await page.mouse.wheel(0, -500);
   await expect(first).toBeInViewport({ ratio: 1 });
 });
+
+for (const name of ["Folders", "Projects", "Large files", "Duplicates", "About this scan"]) {
+  test(`the page itself never scrolls with ${name} open`, async ({ page }) => {
+    await page.setViewportSize({ width: 1000, height: 600 });
+    await openResultOf(page, { pairs: "40" });
+    await tab(page, name).click();
+    if (name === "Duplicates") {
+      await button(page, "Look for duplicates").click();
+      await expect(button(page, "Search again")).toBeVisible();
+    }
+    if (name === "Projects") {
+      await button(page, "web-app").click();
+      await expect(page.getByRole("list", { name: "Found in web-app" })).toBeVisible();
+    }
+    // Text that is only for screen readers can stick out of a list that scrolls, and then the wheel
+    // moves the whole page out of the window.
+    const excess = await page.evaluate(() => {
+      const { scrollHeight, clientHeight } = document.documentElement;
+      return scrollHeight - clientHeight;
+    });
+    expect(excess, "pixels below the window").toBe(0);
+  });
+}

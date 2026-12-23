@@ -50,6 +50,18 @@ test("a window of 400 by 600 shows everything", async ({ page }) => {
     await expectNothingCutOff(page);
   }
 
+  await tab(page, "Duplicates").click();
+  await expectNothingCutOff(page);
+  await button(page, "Look for duplicates").click();
+  await expect(button(page, "Search again")).toBeVisible();
+  await expectNothingCutOff(page);
+
+  // The tabs stay in one line.
+  const tops = await page
+    .getByRole("tab")
+    .evaluateAll((tabs) => tabs.map((one) => one.getBoundingClientRect().top));
+  expect(new Set(tops).size).toBe(1);
+
   await tab(page, "Projects").click();
   for (const name of ["web-app", "game-engine"]) await button(page, name).click();
   await expect(page.getByRole("list", { name: "Found in game-engine" })).toBeVisible();

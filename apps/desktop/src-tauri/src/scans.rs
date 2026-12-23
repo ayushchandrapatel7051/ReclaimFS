@@ -3,6 +3,7 @@
 //! Nothing here knows about Tauri: events go to a closure, so tests need no window.
 
 mod analysis;
+mod duplicates;
 mod results;
 
 use std::collections::HashMap;
@@ -25,6 +26,7 @@ use crate::scans::results::Results;
 use crate::settings::{SettingsReport, UserSettings};
 
 pub(crate) use crate::scans::analysis::AnalysisReport;
+pub(crate) use crate::scans::duplicates::DuplicateEvent;
 
 /// How many of the largest entries a report lists.
 const LARGEST_ENTRIES: usize = 10;
@@ -66,6 +68,9 @@ pub(crate) struct Scans {
     /// Apart from the registry, so that questions about a result never wait for it.
     results: Arc<Results>,
     settings: UserSettings,
+    /// Where the database is. `None` without a home directory, and in the default, so that no test
+    /// opens the database of the user by chance.
+    store: Option<PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -96,9 +101,10 @@ impl Drop for Reservation {
 }
 
 impl Scans {
-    pub(crate) fn new(settings: UserSettings) -> Self {
+    pub(crate) fn new(settings: UserSettings, store: Option<PathBuf>) -> Self {
         Self {
             settings,
+            store,
             ..Self::default()
         }
     }
@@ -122,15 +128,10 @@ impl Scans {
     pub(crate) fn analysis(&self, scan_id: u64) -> Result<AnalysisReport, CommandError> {
         let keep = self.settings.load()?.kept_folders();
         self.results.analysis(scan_id, keep, |scan, keep, cancel| {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |since| {
-                    i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
-                });
             let options = AnalysisOptions {
                 places: Places::current(),
                 keep: keep.to_vec(),
-                now,
+                now: unix_seconds(),
             };
             detect::analyse(scan, &options, cancel)
         })
@@ -217,7 +218,16 @@ impl Scans {
     }
 }
 
-/// Why a scan has no result.
+/// The present, in Unix seconds.
+fn unix_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+        })
+}
+
+/// Why a scan, or a search in its result, has no result.
 enum Stopped {
     Cancelled,
     Failed(CommandError),
@@ -422,7 +432,8 @@ pub(crate) mod tests {
     pub(super) fn with_settings(name: &str) -> (Scans, Fixture) {
         let directory = Fixture::new(name);
         let file = SettingsFile::new(&directory.0, None);
-        (Scans::new(UserSettings::new(file)), directory)
+        let store = directory.0.join("reclaimfs.db");
+        (Scans::new(UserSettings::new(file), Some(store)), directory)
     }
 
     #[test]

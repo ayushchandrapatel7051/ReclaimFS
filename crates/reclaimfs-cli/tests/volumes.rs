@@ -5,22 +5,20 @@
     reason = "clippy.toml exempts test functions, but not the helpers they call"
 )]
 
+#[allow(dead_code, reason = "no test here needs a tree of files")]
+mod common;
+
 use std::collections::BTreeSet;
 use std::io;
-use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Stdio};
 
+use common::stderr;
 use serde_json::Value;
 
 fn reclaimfs(arguments: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_reclaimfs"));
-    let no_settings = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-settings");
-    command.args(arguments).env("XDG_CONFIG_HOME", no_settings);
+    let mut command = common::reclaimfs();
+    command.args(arguments);
     command
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 fn volumes_as_json() -> Vec<Value> {
@@ -122,10 +120,12 @@ fn a_closed_pipe_is_not_an_error() {
 #[test]
 fn output_that_cannot_be_written_exits_with_1() {
     // Every write to /dev/full fails because the device is always full.
-    let output = Command::new("sh")
+    let mut shell = Command::new("sh");
+    shell
         .args(["-c", r#"exec "$0" volumes >/dev/full"#])
         .arg(env!("CARGO_BIN_EXE_reclaimfs"))
-        .stdout(Stdio::null())
+        .stdout(Stdio::null());
+    let output = common::isolate(&mut shell, &common::no_home())
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));

@@ -13,6 +13,7 @@ use reclaimfs_core::tree::{Kind, NodeId, NodeRef};
 
 use crate::error::{CommandError, ErrorCode};
 use crate::scans::analysis::{AnalysisReport, Computation};
+use crate::scans::duplicates::{Found, Search};
 
 /// The most entries in one page, whatever the UI asks for.
 const MAX_PAGE_ENTRIES: usize = 1000;
@@ -37,9 +38,16 @@ struct Kept {
     analysis: Option<Arc<Computation>>,
     /// Stops every analysis of this result.
     cancel: CancelToken,
+    /// The search for duplicates that is running.
+    search: Option<Arc<Search>>,
+    /// What the last search that finished has found.
+    found: Option<Arc<Found>>,
 }
 
 type ListingKey = (NodeId, Sort);
+
+/// A result and what a search has found in it.
+type Searched = (Arc<Scan>, Arc<Found>);
 
 impl Results {
     fn lock(&self) -> MutexGuard<'_, Option<Kept>> {
@@ -55,11 +63,16 @@ impl Results {
             listings: Vec::new(),
             analysis: None,
             cancel: CancelToken::default(),
+            search: None,
+            found: None,
         };
         let replaced = self.lock().replace(kept);
         if let Some(replaced) = &replaced {
             // Nobody can use what its analysis would find.
             replaced.cancel.cancel();
+            if let Some(search) = &replaced.search {
+                search.stop();
+            }
         }
         // A statement of its own, so that the lock is released before the old tree is dropped.
         drop(replaced);
@@ -160,6 +173,71 @@ impl Results {
         }
     }
 
+    /// Makes this the running search of the result, and stops the one that was running.
+    pub(super) fn begin_search(
+        &self,
+        scan_id: u64,
+        search: Arc<Search>,
+    ) -> Result<(), CommandError> {
+        let mut guard = self.lock();
+        let Some(kept) = guard.as_mut().filter(|kept| kept.scan_id == scan_id) else {
+            return Err(unknown_scan());
+        };
+        if let Some(running) = kept.search.replace(search) {
+            running.stop();
+        }
+        Ok(())
+    }
+
+    /// Stops the running search of this result, if there is one.
+    pub(super) fn cancel_search(&self, scan_id: u64) {
+        if let Some(kept) = self.lock().as_ref().filter(|kept| kept.scan_id == scan_id)
+            && let Some(search) = &kept.search
+        {
+            search.stop();
+        }
+    }
+
+    /// Takes a search out again and stores what it found, if it found something. Returns `false`, and
+    /// stores nothing, if it was stopped: by the user, by a newer search or with its result.
+    pub(super) fn end_search(
+        &self,
+        scan_id: u64,
+        search: &Arc<Search>,
+        found: Option<Found>,
+    ) -> bool {
+        let mut guard = self.lock();
+        let Some(kept) = guard.as_mut().filter(|kept| kept.scan_id == scan_id) else {
+            return false;
+        };
+        if kept
+            .search
+            .take_if(|running| Arc::ptr_eq(running, search))
+            .is_none()
+        {
+            return false;
+        }
+        // Looked at under the lock, so that a search never finishes after it was cancelled.
+        if search.is_stopped() {
+            return false;
+        }
+        let outdated = found.and_then(|found| kept.found.replace(Arc::new(found)));
+        drop(guard);
+        drop(outdated);
+        true
+    }
+
+    /// The result and what was found in it. `None` if no search has finished yet.
+    pub(super) fn found(&self, scan_id: u64) -> Result<Option<Searched>, CommandError> {
+        match &*self.lock() {
+            Some(kept) if kept.scan_id == scan_id => Ok(kept
+                .found
+                .as_ref()
+                .map(|found| (Arc::clone(&kept.scan), Arc::clone(found)))),
+            _ => Err(unknown_scan()),
+        }
+    }
+
     /// The path of a directory in the scan, as it is on the disk.
     pub(crate) fn path(&self, scan_id: u64, directory: NodeId) -> Result<PathBuf, CommandError> {
         let scan = self.scan(scan_id)?;
@@ -169,7 +247,7 @@ impl Results {
             .ok_or_else(unknown_directory)
     }
 
-    fn scan(&self, scan_id: u64) -> Result<Arc<Scan>, CommandError> {
+    pub(super) fn scan(&self, scan_id: u64) -> Result<Arc<Scan>, CommandError> {
         match &*self.lock() {
             Some(kept) if kept.scan_id == scan_id => Ok(Arc::clone(&kept.scan)),
             _ => Err(unknown_scan()),

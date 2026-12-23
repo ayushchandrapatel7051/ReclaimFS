@@ -41,7 +41,7 @@ pub(crate) struct LargeArgs {
 }
 
 pub(crate) fn run(args: &LargeArgs) -> Result<ExitCode, CliError> {
-    let nothing_more = |_: &Scan, _: &Settings, _: &CancelToken| Some(());
+    let nothing_more = |_: &Scan, _: &Settings, _: &CancelToken| Ok(Some(()));
     let print = |out: &mut Stdout, scan: &Scan, report: &ScanReport, ()| {
         let found = large_files(scan, args.min_size, args.top);
         if args.json {

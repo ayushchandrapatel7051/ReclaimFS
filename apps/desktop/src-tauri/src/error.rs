@@ -2,6 +2,7 @@
 
 use std::error::Error;
 
+use reclaimfs_core::duplicates::SearchError;
 use reclaimfs_core::scan::ScanError;
 use reclaimfs_core::settings::SettingsError;
 use reclaimfs_core::volumes::VolumeError;
@@ -63,6 +64,13 @@ impl From<ScanError> for CommandError {
     }
 }
 
+impl From<SearchError> for CommandError {
+    fn from(error: SearchError) -> Self {
+        // A cancelled search is no error for the UI, so only failures get here.
+        Self::new(ErrorCode::ScanFailed, describe(&error))
+    }
+}
+
 impl From<SettingsError> for CommandError {
     fn from(error: SettingsError) -> Self {
         let code = match error {
@@ -76,7 +84,7 @@ impl From<SettingsError> for CommandError {
 }
 
 /// Joins an error and everything that caused it, for display.
-fn describe(error: &dyn Error) -> String {
+pub(crate) fn describe(error: &dyn Error) -> String {
     let mut message = error.to_string();
     let mut source = error.source();
     while let Some(cause) = source {

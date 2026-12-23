@@ -16,6 +16,8 @@ mod git_history;
 mod go;
 mod in_use;
 mod java;
+mod known_folders;
+mod managed;
 mod measure;
 mod node;
 mod places;
@@ -136,6 +138,10 @@ pub struct Analysis {
     pub low_risk: Reclaimable,
     /// What it gets back if those that need a look first are removed as well.
     pub reclaimable: Reclaimable,
+    /// The outermost folders whose files belong to a program, which relies on every one of them. A
+    /// search for duplicates leaves them out.
+    #[serde(skip)]
+    pub managed: Vec<NodeId>,
 }
 
 /// The analysis was stopped through its [`CancelToken`].
@@ -189,6 +195,7 @@ pub fn analyse(
     let mut projects = projects::find(scan, &survey, &repositories, &mut findings, options);
     let categories = categories::totals(scan, &survey, places, &projects, &findings);
     let versions = versions::compare(&installed);
+    let managed = managed::folders(scan, &survey, places, &findings);
     if cancel.is_cancelled() {
         return Err(Cancelled);
     }
@@ -210,6 +217,7 @@ pub fn analyse(
         versions,
         low_risk,
         reclaimable,
+        managed,
     })
 }
 

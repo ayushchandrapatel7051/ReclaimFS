@@ -5,6 +5,7 @@ import type { ScanReport, ScanRoot } from "@/bindings";
 import { PathLine } from "@/components/path-line";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DuplicatesView } from "@/features/duplicates/duplicates-view";
 import { ExploreView } from "@/features/explore/explore-view";
 import { SCANNED_FOLDER, type Location } from "@/features/explore/location";
 import { LargeFilesView } from "@/features/large-files/large-files-view";
@@ -15,7 +16,7 @@ import { PickError } from "./pick-error";
 import type { FinishedScan } from "./scan";
 import { usePickRoot } from "./use-pick-root";
 
-export type ResultTab = "folders" | "projects" | "large" | "about";
+export type ResultTab = "folders" | "projects" | "large" | "duplicates" | "about";
 
 interface ResultPageProps {
   scan: FinishedScan;
@@ -123,11 +124,15 @@ export function ResultPage({ scan, initialTab = "folders", onScan, onClose }: Re
         // The height of a small window is not enough for the lists. The page then scrolls.
         className="mt-2 min-h-80 flex-1"
       >
-        <TabsList aria-label="Result">
+        {/* In one line at 400 pixels, with room for text that is drawn a little wider. */}
+        <TabsList aria-label="Result" className="gap-x-4 sm:gap-x-6">
           <TabsTrigger value="folders">Folders</TabsTrigger>
           <TabsTrigger value="projects">Projects</TabsTrigger>
           <TabsTrigger value="large">Large files</TabsTrigger>
-          <TabsTrigger value="about">About this scan</TabsTrigger>
+          <TabsTrigger value="duplicates">Duplicates</TabsTrigger>
+          <TabsTrigger value="about">
+            About <span className="max-sm:sr-only">this scan</span>
+          </TabsTrigger>
         </TabsList>
         <TabsContent
           ref={foldersPanel}
@@ -174,9 +179,26 @@ export function ResultPage({ scan, initialTab = "folders", onScan, onClose }: Re
           )}
         </TabsContent>
         <TabsContent
+          value="duplicates"
+          forceMount
+          hidden={tab !== "duplicates"}
+          className="flex min-h-0 flex-1 flex-col pt-3 data-[state=inactive]:hidden"
+        >
+          {opened.has("duplicates") && (
+            <DuplicatesView
+              scanId={scanId}
+              active={tab === "duplicates"}
+              complete={report.complete}
+              onShow={(to) => {
+                goTo("folders", to);
+              }}
+            />
+          )}
+        </TabsContent>
+        <TabsContent
           ref={aboutPanel}
           value="about"
-          className="-mr-4 min-h-0 flex-1 overflow-y-auto pt-4 pr-5.5 data-[state=inactive]:hidden sm:-mr-6 sm:pr-6"
+          className="relative -mr-4 min-h-0 flex-1 overflow-y-auto pt-4 pr-5.5 data-[state=inactive]:hidden sm:-mr-6 sm:pr-6"
         >
           <AboutScan scan={scan} />
         </TabsContent>

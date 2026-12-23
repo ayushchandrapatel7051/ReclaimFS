@@ -117,6 +117,7 @@ mod tests {
             versions: Vec::new(),
             low_risk: Reclaimable::Exact(0),
             reclaimable: Reclaimable::Unknown,
+            managed: Vec::new(),
         }
     }
 

@@ -8,7 +8,7 @@ Each entry says what was decided, why, and what would change it. To change a dec
 
 No code may delete, move, truncate or change permissions of a user's file before then. A lint enforces it (`disallowed-methods` in `clippy.toml`). From Phase 6 on, only the crate `reclaimfs-cleanup` is exempt.
 
-ReclaimFS's own settings file is not a user's file. One function in core may replace it, and it can write nothing but `reclaimfs/config.toml` in the configuration directory.
+ReclaimFS's own files are not a user's files. One function in core may replace the settings, and it can write nothing but `reclaimfs/config.toml` in the configuration directory. Another one opens the database `reclaimfs/reclaimfs.db` in the data directory. It leaves a file alone that is not a database of ReclaimFS.
 
 **Why:** the analysis has to be proven right before anything acts on it.
 **Changes if:** it does not. The exemption for user files may move to another crate, but never to core or an interface.
@@ -179,3 +179,17 @@ ReclaimFS runs the `git` command instead of linking a library such as `libgit2` 
 
 **Why:** the answer decides what counts as safe, so it has to be the one that people get themselves, with their ignore rules and with every extension of the repository format. A library that does not know an extension gives no answer or a wrong one. A process can also be stopped after a time limit.
 **Changes if:** starting Git for hundreds of repositories turns out to be too slow.
+
+### 27. Equal hashes count as equal content
+
+Files with the same length and the same BLAKE3 hash are shown as duplicates without comparing them byte by byte. Before a removal (Phase 6) the bytes are compared.
+
+**Why:** a comparison would read every copy a second time, and by the time somebody acts on the list the files can have changed anyway. An accidental collision of 256 bits is far less likely than a disk that returns wrong data. BLAKE3 is faster than reading from an SSD on one core, and unlike faster checksums nobody can build two different files with the same hash.
+**Changes if:** the hash is broken.
+
+### 28. Shared blocks come from `FIEMAP`
+
+The crate `fiemap` asks the kernel which blocks of a file are shared.
+
+**Why:** a copy made by `cp` on Btrfs or XFS frees nothing, and the sizes do not show it. The call needs `unsafe` code, which this project does not allow in its own crates. The crate has about 200 lines, does only this, and depends on nothing that is not there already.
+**Changes if:** `rustix` offers the call, or a filesystem gives a better answer.

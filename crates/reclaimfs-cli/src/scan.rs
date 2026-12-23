@@ -51,7 +51,7 @@ pub(crate) struct ScanArgs {
 }
 
 pub(crate) fn run(args: &ScanArgs) -> Result<ExitCode, CliError> {
-    let nothing_more = |_: &Scan, _: &Settings, _: &CancelToken| Some(());
+    let nothing_more = |_: &Scan, _: &Settings, _: &CancelToken| Ok(Some(()));
     let print = |out: &mut Stdout, scan: &Scan, report: &ScanReport, ()| {
         if args.json {
             serde_json::to_writer_pretty(&mut *out, report)?;
@@ -73,7 +73,7 @@ pub(crate) fn run_and_print<T>(
     target: &Target,
     largest: usize,
     json: bool,
-    examine: impl FnOnce(&Scan, &Settings, &CancelToken) -> Option<T>,
+    examine: impl FnOnce(&Scan, &Settings, &CancelToken) -> Result<Option<T>, CliError>,
     print: impl FnOnce(&mut Stdout, &Scan, &ScanReport, T) -> io::Result<()>,
 ) -> Result<ExitCode, CliError> {
     // Before anything else: the user relies on what is in the file.
@@ -90,16 +90,10 @@ pub(crate) fn run_and_print<T>(
         threads: target.threads.and_then(|n| NonZeroUsize::new(n.into())),
         ..settings.scan_options()
     };
-    let show_progress = io::stderr().is_terminal();
     let result = scan::scan(&target.path, &options, &cancel, |progress| {
-        if show_progress {
-            // A progress line that cannot be written is no reason to stop the scan.
-            let _ = write!(io::stderr(), "{ERASE_LINE}{}", progress_line(&progress));
-        }
+        show_status(&progress_line(&progress));
     });
-    if show_progress {
-        let _ = write!(io::stderr(), "{ERASE_LINE}");
-    }
+    show_status("");
 
     // Ctrl-C can arrive after the scanner last looked at the token.
     let scan = match result {
@@ -107,7 +101,7 @@ pub(crate) fn run_and_print<T>(
         _ if cancel.is_cancelled() => return Ok(cancelled()),
         result => result?,
     };
-    let Some(examined) = examine(&scan, &settings, &cancel) else {
+    let Some(examined) = examine(&scan, &settings, &cancel)? else {
         return Ok(cancelled());
     };
     let report = scan.report(largest);
@@ -144,15 +138,18 @@ fn load_settings() -> Result<(Settings, Option<PathBuf>), SettingsError> {
 
 /// Runs `work` and shows `message` meanwhile, if stderr is a terminal.
 pub(crate) fn with_status<T>(message: &str, work: impl FnOnce() -> T) -> T {
-    let show = io::stderr().is_terminal();
-    if show {
+    show_status(message);
+    let result = work();
+    show_status("");
+    result
+}
+
+/// Puts `message` in place of the status line, if stderr is a terminal. An empty one removes it.
+pub(crate) fn show_status(message: &str) {
+    if io::stderr().is_terminal() {
+        // A status line that cannot be written is no reason to stop.
         let _ = write!(io::stderr(), "{ERASE_LINE}{message}");
     }
-    let result = work();
-    if show {
-        let _ = write!(io::stderr(), "{ERASE_LINE}");
-    }
-    result
 }
 
 fn cancelled() -> ExitCode {

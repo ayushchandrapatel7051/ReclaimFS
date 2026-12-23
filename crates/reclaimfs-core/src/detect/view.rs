@@ -1,14 +1,13 @@
 //! A directory of a scan as a detector sees it: names from the scan, contents from the disk.
 
 use std::ffi::OsStr;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Read};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use rustix::fs::OFlags;
 use toml_edit::DocumentMut;
 
+use crate::open::open;
 use crate::tree::{Kind, NodeRef};
 
 /// The longest file that is read. Files that describe a project are far shorter.
@@ -143,21 +142,8 @@ impl<'a> DirView<'a> {
 }
 
 fn read(path: &Path) -> io::Result<Vec<u8>> {
-    let open = |flags: OFlags| {
-        // Should a pipe have taken the place of the file, opening it must not wait for a writer.
-        let flags = flags | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-        OpenOptions::new()
-            .read(true)
-            .custom_flags(flags.bits().cast_signed())
-            .open(path)
-    };
-    // Linux allows it only for files of the user.
-    let file = open(OFlags::NOATIME).or_else(|_| open(OFlags::empty()))?;
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::other("not a regular file"));
-    }
     let mut bytes = Vec::new();
-    file.take(LONGEST_FILE + 1).read_to_end(&mut bytes)?;
+    open(path)?.take(LONGEST_FILE + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > LONGEST_FILE {
         return Err(io::ErrorKind::FileTooLarge.into());
     }

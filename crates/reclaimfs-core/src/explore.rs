@@ -10,6 +10,7 @@ mod listing;
 mod testing;
 mod treemap;
 
+pub(crate) use large::by_path;
 pub use large::{LargeFile, LargeFiles, large_files};
 pub use listing::{Crumb, DirectoryPage, Item, Listing, Sort, SortKey};
 pub use treemap::{MAX_TILES, Tile, TileContent, treemap};

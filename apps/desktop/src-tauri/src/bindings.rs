@@ -8,6 +8,9 @@ use reclaimfs_core::detect::{
     Analysis, Category, CategoryTotal, Confidence, Ecosystem, Finding, GitState, Group,
     InstalledVersion, Issue, IssueKind, Project, Reclaimable, Restoration, Risk, ToolVersions,
 };
+use reclaimfs_core::duplicates::{
+    DuplicateFile, DuplicateGroup, DuplicateReport, Protection, SearchProgress, SearchStep,
+};
 use reclaimfs_core::explore::{
     Crumb, DirectoryPage, Item, LargeFile, LargeFiles, Sort, SortKey, Tile, TileContent,
 };
@@ -19,7 +22,7 @@ use reclaimfs_core::volumes::{Capacity, Volume};
 use ts_rs::{Config, TS};
 
 use crate::error::{CommandError, ErrorCode};
-use crate::scans::{AnalysisReport, ScanEvent, ScanRoot};
+use crate::scans::{AnalysisReport, DuplicateEvent, ScanEvent, ScanRoot};
 use crate::settings::SettingsReport;
 
 const HEADER: &str =
@@ -81,6 +84,13 @@ fn declarations() -> String {
         Category,
         ToolVersions,
         InstalledVersion,
+        DuplicateEvent,
+        SearchProgress,
+        SearchStep,
+        DuplicateReport,
+        DuplicateGroup,
+        DuplicateFile,
+        Protection,
         SettingsReport,
     ];
     // ts-rs ends some lines with a space.

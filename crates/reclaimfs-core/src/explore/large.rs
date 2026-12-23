@@ -96,7 +96,7 @@ pub fn large_files(scan: &Scan, min_bytes: u64, limit: usize) -> LargeFiles {
 
 /// Orders two files the way their paths compare. Many files can have the same size, and building the
 /// paths of all of them would take longer than everything else.
-fn by_path(mut a: NodeRef<'_>, mut b: NodeRef<'_>) -> Ordering {
+pub(crate) fn by_path(mut a: NodeRef<'_>, mut b: NodeRef<'_>) -> Ordering {
     let parent = |node: NodeRef<'_>| node.parent().map(NodeRef::id);
     // Files of one directory need only their names.
     if parent(a) != parent(b) {

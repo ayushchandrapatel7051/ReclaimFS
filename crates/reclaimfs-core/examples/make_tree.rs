@@ -3,17 +3,24 @@
 //!
 //! ```text
 //! make_tree <new directory> [--entries 1000000] [--seed 1]
+//! make_tree <new directory> --same-length <files>
 //! ```
+//!
+//! With `--same-length`, all files are 64 KiB long, so that a search for duplicates has to compare
+//! every one of them. Each has one block of its own content at its end, and the rest is a hole. A
+//! million of them need about 4 GB of disk space.
 //!
 //! It only creates new directories and files, and refuses a directory that already exists.
 
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Write};
+use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: make_tree <new directory> [--entries 1000000] [--seed 1]";
+const USAGE: &str = "usage: make_tree <new directory> [--entries 1000000] [--seed 1]
+       make_tree <new directory> --same-length <files>";
 
 /// Entries per directory, on average.
 const ENTRIES_PER_DIRECTORY: u64 = 14;
@@ -22,6 +29,11 @@ const DEEPEST_DIRECTORY: u8 = 11;
 /// One directory in this many entries is very wide.
 const ENTRIES_PER_WIDE_DIRECTORY: u64 = 100_000;
 const LONGEST_FILE: u64 = 4096;
+
+/// The length of every file of `--same-length`.
+const SAME_LENGTH: u64 = 64 * 1024;
+const BLOCK: usize = 4096;
+const FILES_PER_DIRECTORY: u64 = 1000;
 
 /// `SplitMix64`: small, and the same sequence on every machine.
 struct Random(u64);
@@ -49,16 +61,20 @@ struct Arguments {
     root: PathBuf,
     entries: u64,
     seed: u64,
+    /// Number of files of `--same-length`.
+    same_length: Option<u64>,
 }
 
 fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Arguments> {
     let mut root = None;
     let mut entries = 1_000_000;
     let mut seed = 1;
+    let mut same_length = None;
     while let Some(argument) = given.next() {
         match argument.to_str() {
             Some("--entries") => entries = given.next()?.to_str()?.parse().ok()?,
             Some("--seed") => seed = given.next()?.to_str()?.parse().ok()?,
+            Some("--same-length") => same_length = Some(given.next()?.to_str()?.parse().ok()?),
             Some(option) if option.starts_with('-') => return None,
             _ if root.is_none() => root = Some(PathBuf::from(argument)),
             _ => return None,
@@ -68,6 +84,7 @@ fn arguments(mut given: impl Iterator<Item = OsString>) -> Option<Arguments> {
         root: root?,
         entries,
         seed,
+        same_length,
     })
 }
 
@@ -103,6 +120,30 @@ struct Created {
     files: u64,
     directories: u64,
     file_bytes: u64,
+}
+
+/// Files of one length that all differ.
+fn generate_same_length(arguments: &Arguments, files: u64) -> io::Result<Created> {
+    fs::create_dir(&arguments.root)?;
+    let mut directory = arguments.root.clone();
+    let mut block = [b'x'; BLOCK];
+    for number in 0..files {
+        if number % FILES_PER_DIRECTORY == 0 {
+            directory = arguments
+                .root
+                .join(format!("part-{}", number / FILES_PER_DIRECTORY));
+            fs::create_dir(&directory)?;
+        }
+        block[..8].copy_from_slice(&number.to_le_bytes());
+        let file = File::create_new(directory.join(format!("file-{number}")))?;
+        // Writing at the end leaves a hole before it.
+        file.write_all_at(&block, SAME_LENGTH - BLOCK as u64)?;
+    }
+    Ok(Created {
+        files,
+        directories: files.div_ceil(FILES_PER_DIRECTORY),
+        file_bytes: files * SAME_LENGTH,
+    })
 }
 
 fn generate(arguments: &Arguments) -> io::Result<Created> {
@@ -180,7 +221,11 @@ fn main() -> ExitCode {
         let _ = writeln!(io::stderr(), "{USAGE}");
         return ExitCode::from(2);
     };
-    let result = generate(&arguments).and_then(|created| {
+    let result = match arguments.same_length {
+        Some(files) => generate_same_length(&arguments, files),
+        None => generate(&arguments),
+    };
+    let result = result.and_then(|created| {
         writeln!(
             io::stdout(),
             "created {} files and {} directories below {}\nsum of file lengths: {} bytes (seed {})",

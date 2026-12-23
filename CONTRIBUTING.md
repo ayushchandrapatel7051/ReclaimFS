@@ -30,6 +30,12 @@ scripts/check.sh rust      # only one group
 | `deny` | Licenses, advisories and banned dependencies |
 | `commits` | Commit authorship, see [Commits](#commits) |
 
+Tests that need another filesystem are left out of these groups. This one makes small ext4, XFS and Btrfs images and mounts them with `sudo`, runs the tests on them as your user, and removes them again:
+
+```bash
+scripts/with-disk-images.sh cargo test -p reclaimfs-core --test filesystems -- --ignored
+```
+
 A check that cannot run on your machine is listed as skipped, and the script exits with status 2. That is not a pass, so mention it in the pull request. CI runs everything.
 
 ## Work on the UI

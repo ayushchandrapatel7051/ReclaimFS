@@ -9,7 +9,7 @@ This file says what is built in which order and how to tell that a step is finis
 - [docs/SAFETY.md](docs/SAFETY.md): the rules for removing data
 - [docs/DECISIONS.md](docs/DECISIONS.md): what was decided, and why
 
-**Status:** pre-alpha. ReclaimFS lists volumes, measures a folder of your choice and shows what fills it: as a list, as a treemap and by its largest files. It recognises projects and says what in them can be built or downloaded again. Phases 1 to 3 are finished except for one measurement with a cold cache. Nothing is ever deleted.
+**Status:** pre-alpha. ReclaimFS lists volumes, measures a folder of your choice and shows what fills it: as a list, as a treemap and by its largest files. It recognises projects and says what in them can be built or downloaded again, and it finds files with the same content. Phases 1 to 4 are finished except for one measurement with a cold cache. Nothing is ever deleted.
 
 ## What v0.1 does
 
@@ -197,13 +197,13 @@ This walker stays in the test suite as the yardstick for the fast one.
 
 2 weeks, v0.1.
 
-- [ ] Database with migrations, and the hash cache as migration 1.
-- [ ] Pipeline: collapse hard links, group by size, compare first and last blocks, full BLAKE3 hash.
-- [ ] `scripts/with-disk-images.sh`, which mounts ext4, XFS and Btrfs images as root and then runs a command as the normal user. As root the tests could read directories that are meant to be unreadable.
-- [ ] Shared extents on Btrfs and XFS, tested on those images.
-- [ ] Leave out managed stores: package stores, model caches, Git, Docker.
-- [ ] Read with `O_NOATIME` where allowed.
-- [ ] Groups sorted by real savings, in the UI and as `reclaimfs duplicates <path>`.
+- [x] Database with migrations, and the hash cache as migration 1.
+- [x] Pipeline: collapse hard links, group by size, compare first and last blocks, full BLAKE3 hash.
+- [x] `scripts/with-disk-images.sh`, which mounts ext4, XFS and Btrfs images as root and then runs a command as the normal user. As root the tests could read directories that are meant to be unreadable.
+- [x] Shared extents on Btrfs and XFS, tested on those images.
+- [x] Leave out managed stores: package stores, model caches, Git, Docker.
+- [x] Read with `O_NOATIME` where allowed.
+- [x] Groups sorted by real savings, in the UI and as `reclaimfs duplicates <path>`.
 
 | Exit criterion | Settled by |
 |---|---|
