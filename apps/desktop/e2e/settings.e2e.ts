@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { button, expect, openApp, test } from "./fixtures";
+import { button, expect, expectAccessible, openApp, tabTo, test } from "./fixtures";
 
 const leftOut = (page: Page) => page.getByRole("list", { name: "Left out of scans" });
 
@@ -45,4 +45,23 @@ test("a folder is chosen in the dialog of the system", async ({ page }) => {
   await button(page, "Settings").click();
   await button(page, "Add a folder…").click();
   await expect(leftOut(page)).toContainText("/data/photos");
+});
+
+test("whether scans are remembered is switched with the keyboard and stays", async ({ page }) => {
+  await openApp(page);
+  await button(page, "Settings").click();
+  const remember = page.getByRole("checkbox", {
+    name: "Remember scans to see later what has grown",
+  });
+  await expect(remember).toBeChecked();
+  await expectAccessible(page);
+
+  await tabTo(page, remember);
+  await page.keyboard.press("Space");
+  await expect(remember).not.toBeChecked();
+  await expect(remember).toBeFocused();
+
+  await button(page, "Back to overview").click();
+  await button(page, "Settings").click();
+  await expect(remember).not.toBeChecked();
 });

@@ -1,11 +1,13 @@
 //! Command line interface for `ReclaimFS`.
 
+mod compare;
 mod duplicates;
 mod format;
 mod large;
 mod projects;
 mod scan;
 mod size;
+mod snapshots;
 mod summary;
 mod table;
 
@@ -17,6 +19,8 @@ use clap::{Parser, Subcommand};
 use reclaimfs_core::duplicates::SearchError;
 use reclaimfs_core::scan::ScanError;
 use reclaimfs_core::settings::SettingsError;
+use reclaimfs_core::snapshots::{Difference, SnapshotError, SnapshotId};
+use reclaimfs_core::store::StoreError;
 use reclaimfs_core::volumes::{self, VolumeError};
 use thiserror::Error;
 use tracing::Level;
@@ -29,7 +33,11 @@ Exit codes:
   3  The scan finished, but some directories could not be read
   130  The scan was cancelled with Ctrl-C";
 
-/// Understand where your storage goes. This version only reads and never changes a file.
+/// Understand where your storage goes. Your files are only read, never changed or removed
+///
+/// Every finished scan is remembered, to see later what has grown: the names of folders and large
+/// files, sizes and dates, never contents. --no-snapshot leaves one scan out, and `snapshots = false`
+/// in the settings file all of them.
 #[derive(Debug, Parser)]
 #[command(name = "reclaimfs", version, arg_required_else_help = true, after_help = EXIT_CODES)]
 struct Cli {
@@ -62,6 +70,10 @@ enum Command {
     /// left behind, for the caches of developer tools and for installed compilers and SDKs. Says how
     /// much removing each would free and what speaks against it. Nothing is changed.
     Projects(projects::ProjectsArgs),
+    /// List earlier scans, and keep or forget them
+    Snapshots(snapshots::SnapshotsArgs),
+    /// Show what has changed between two scans of a folder
+    Compare(compare::CompareArgs),
 }
 
 #[derive(Debug, Error)]
@@ -74,10 +86,38 @@ enum CliError {
     Settings(#[from] SettingsError),
     #[error(transparent)]
     Search(#[from] SearchError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error("there is no earlier scan {0}. reclaimfs snapshots lists them")]
+    UnknownScan(SnapshotId),
+    #[error("scans {0} and {1} cannot be compared: {2}")]
+    NotComparable(SnapshotId, SnapshotId, Difference),
+    #[error("scan {0} cannot be compared with itself")]
+    SameScan(SnapshotId),
+    #[error("there is no other scan of this folder to compare {0} with yet")]
+    OnlyScan(SnapshotId),
+    #[error(
+        "scan {0} is the newest of its folder. Name an earlier one too: reclaimfs compare {1} {0}"
+    )]
+    NewestScan(SnapshotId, SnapshotId),
+    #[error(transparent)]
+    Snapshot(SnapshotError),
     #[error("could not listen for Ctrl-C")]
     Signal(#[source] io::Error),
     #[error("could not write the output")]
     Output(#[from] io::Error),
+}
+
+/// In words of the command line, which calls them earlier scans.
+impl From<SnapshotError> for CliError {
+    fn from(error: SnapshotError) -> Self {
+        match error {
+            SnapshotError::Unknown(id) => Self::UnknownScan(id),
+            SnapshotError::NotComparable(a, b, difference) => Self::NotComparable(a, b, difference),
+            SnapshotError::Store(error) => Self::Store(error),
+            error => Self::Snapshot(error),
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -109,6 +149,8 @@ fn run(command: &Command) -> Result<ExitCode, CliError> {
         Command::Large(args) => large::run(args),
         Command::Duplicates(args) => duplicates::run(args),
         Command::Projects(args) => projects::run(args),
+        Command::Snapshots(args) => snapshots::run(args),
+        Command::Compare(args) => compare::run(args).map(|()| ExitCode::SUCCESS),
     }
 }
 

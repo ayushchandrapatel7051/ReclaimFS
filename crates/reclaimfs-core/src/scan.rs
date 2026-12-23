@@ -120,6 +120,11 @@ pub struct Scan {
     pub vanished_count: u64,
     /// How long the scan took.
     pub elapsed: Duration,
+    /// A hash of what the options left out in the scanned directory. Only scans with the same one can
+    /// be compared.
+    pub(crate) left_out: [u8; 32],
+    /// The inode numbers of the files that a snapshot holds, in the order of the tree.
+    pub(crate) inodes: Vec<(NodeId, u64)>,
 }
 
 /// The filesystems on which every file has blocks of its own. `fuseblk` is NTFS or exFAT.
@@ -129,6 +134,15 @@ const NEVER_SHARE_BLOCKS: [&str; 14] = [
 ];
 
 impl Scan {
+    /// The inode number of a file, if a snapshot holds it.
+    pub(crate) fn inode(&self, file: NodeId) -> Option<u64> {
+        let position = self
+            .inodes
+            .binary_search_by_key(&file, |&(id, _)| id)
+            .ok()?;
+        Some(self.inodes[position].1)
+    }
+
     /// Whether two files may share the same blocks on this filesystem. The sizes do not show it then.
     ///
     /// Only filesystems that are known not to do this are ruled out. A network or overlay filesystem

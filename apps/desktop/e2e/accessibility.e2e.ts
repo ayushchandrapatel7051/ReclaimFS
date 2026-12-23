@@ -89,6 +89,13 @@ test("the large files of a result", async ({ page }) => {
   await expectAccessible(page);
 });
 
+test("the changes of a result", async ({ page }) => {
+  await openResultOf(page);
+  await tab(page, "Changes").click();
+  await expect(page.getByRole("list", { name: "What has grown" })).toBeVisible();
+  await expectAccessible(page);
+});
+
 test("duplicates before a search", async ({ page }) => {
   await openResultOf(page);
   await tab(page, "Duplicates").click();

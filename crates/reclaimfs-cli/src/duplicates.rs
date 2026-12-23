@@ -13,12 +13,11 @@ use reclaimfs_core::duplicates::{
 };
 use reclaimfs_core::scan::{CancelToken, Scan, ScanReport};
 use reclaimfs_core::settings::Settings;
-use reclaimfs_core::store::{Store, StoreError};
 use serde_json::{Value, json};
 
 use crate::format::{iec, printable};
-use crate::projects::now;
-use crate::scan::{self, Stdout, Target};
+use crate::scan::{self, Stdout, Target, now};
+use crate::snapshots::open_store;
 use crate::summary::{counted, grouped};
 use crate::{CliError, EXIT_CODES, size, with_causes};
 
@@ -84,7 +83,7 @@ pub(crate) fn run(args: &DuplicatesArgs) -> Result<ExitCode, CliError> {
             write_text(out, scanned.complete, args.top, &found)
         }
     };
-    scan::run_and_print(&args.target, 0, args.json, search, print)
+    scan::run_and_print(&args.target, 0, args.json, false, search, print)
 }
 
 /// Compares the files of the scan. `None` if it was cancelled.
@@ -145,10 +144,6 @@ fn search(
     }
     report.store_problem = report.store_problem.or(no_store);
     Ok(Some(report))
-}
-
-fn open_store() -> Result<Store, StoreError> {
-    Store::open(&Store::path_of_current_user()?)
 }
 
 /// The search works without the database, so this is no error.

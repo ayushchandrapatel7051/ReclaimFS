@@ -6,9 +6,16 @@ import { Notice } from "@/components/notice";
 import { Button } from "@/components/ui/button";
 import { toCommandError, type UiError } from "@/lib/command-error";
 import { useAnswer } from "@/lib/use-answer";
-import { excludeFolder, excludeName, getSettings, stopExcluding, stopKeeping } from "./settings";
+import {
+  excludeFolder,
+  excludeName,
+  getSettings,
+  saveSnapshots,
+  stopExcluding,
+  stopKeeping,
+} from "./settings";
 
-/** What the user left out of scans and wants to keep. */
+/** What the user left out of scans and wants to keep, and whether scans are remembered. */
 export function SettingsPage({ onClose }: { onClose: () => void }) {
   const { value, error, loading, retry } = useAnswer(getSettings);
   /** The settings after the last change. */
@@ -93,6 +100,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
           )}
           <Excluded entries={settings.exclude} change={change} show={show} />
           <Kept entries={settings.keep} change={change} show={show} />
+          <Remembered enabled={settings.snapshots} change={change} show={show} />
           {/* Without a home directory there is no file, and a change fails with a message. */}
           {settings.file !== "" && (
             <p className="mt-10 border-t pt-4 text-sm text-pretty wrap-anywhere text-muted-foreground">
@@ -243,6 +251,49 @@ function Kept({ entries, change, show }: ListProps) {
   );
 }
 
+/** The box shows what is saved, so it changes only once the answer is there. */
+function Remembered({
+  enabled,
+  change,
+  show,
+}: { enabled: boolean } & Pick<ListProps, "change" | "show">) {
+  const saving = useRef(false);
+  const hintId = useId();
+
+  function save(next: boolean) {
+    if (saving.current) return;
+    saving.current = true;
+    change(
+      () => saveSnapshots(next).finally(() => (saving.current = false)),
+      (report) => {
+        show(report, next ? "Scans are remembered." : "Scans are no longer remembered.");
+      },
+    );
+  }
+
+  return (
+    <Section title="Earlier scans">
+      <label className="mt-1 flex items-start gap-2 font-semibold">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(event) => {
+            save(event.target.checked);
+          }}
+          aria-describedby={hintId}
+          className="mt-1 size-4 shrink-0 accent-primary"
+        />
+        Remember scans to see later what has grown
+      </label>
+      <p id={hintId} className="mt-1 max-w-prose text-sm text-pretty text-muted-foreground">
+        Stored are sizes, dates and the names of folders from 1 MiB and files from 16 MiB, never
+        what is in them. All of it stays on this computer. Turning this off keeps what is already
+        there.
+      </p>
+    </Section>
+  );
+}
+
 function Section({
   title,
   intro,
@@ -250,7 +301,7 @@ function Section({
   children,
 }: {
   title: string;
-  intro: string;
+  intro?: string;
   headingRef?: Ref<HTMLHeadingElement>;
   children: ReactNode;
 }) {
@@ -260,7 +311,9 @@ function Section({
       <h2 ref={headingRef} id={id} tabIndex={-1} className="text-lg font-semibold outline-none">
         {title}
       </h2>
-      <p className="max-w-prose text-pretty text-muted-foreground">{intro}</p>
+      {intro !== undefined && (
+        <p className="max-w-prose text-pretty text-muted-foreground">{intro}</p>
+      )}
       {children}
     </section>
   );

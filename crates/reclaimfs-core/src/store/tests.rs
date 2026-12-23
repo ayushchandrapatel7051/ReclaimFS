@@ -9,6 +9,11 @@ use std::thread;
 use rusqlite::OpenFlags;
 
 use super::*;
+use crate::snapshots::{Details, Record, SeriesKey, Snapshot, SnapshotId};
+use crate::volumes::Capacity;
+
+mod snapshots;
+use snapshots::{save, series, small_tree};
 
 /// A directory of its own for one test, removed when the test ends.
 struct Directory(PathBuf);
@@ -137,7 +142,7 @@ fn a_new_database_is_only_for_its_user_and_set_up_as_documented() {
     let connection = &store.connection;
     for (pragma, expected) in [
         ("application_id", 1_380_340_529),
-        ("user_version", 1),
+        ("user_version", VERSION),
         ("auto_vacuum", 2),
         ("foreign_keys", 1),
         ("busy_timeout", 5000),
@@ -381,7 +386,7 @@ fn what_is_not_ours_stays_byte_for_byte() {
         ),
         (
             "a newer version",
-            other(&format!("{ours} PRAGMA user_version = 2;")),
+            other(&format!("{ours} PRAGMA user_version = {};", VERSION + 1)),
             "by a newer version",
         ),
     ];
@@ -443,16 +448,32 @@ fn is_copy(name: &str) -> bool {
     Path::new(name).extension() == Some(OsStr::new("bak"))
 }
 
-/// A second migration that needs the table of the first one.
-const SECOND: &str = "ALTER TABLE file_hash ADD COLUMN more INTEGER;";
+/// The version after all migrations.
+const VERSION: i64 = 2;
+
+/// One more migration than there are, which needs the table of the first one.
+const NEXT: &str = "ALTER TABLE file_hash ADD COLUMN more INTEGER;";
+
+fn with_next(next: &'static str) -> Vec<&'static str> {
+    let mut migrations = database::MIGRATIONS.to_vec();
+    migrations.push(next);
+    migrations
+}
+
+/// A database of version 1 with one hash in it.
+fn version_1(directory: &Directory) {
+    Store::open_with(&directory.database(), &database::MIGRATIONS[..1])
+        .unwrap()
+        .remember("uuid:a", &[(state(1), read_of(1))], NOW)
+        .unwrap();
+}
 
 #[test]
 fn a_database_is_copied_before_it_is_changed() {
     let directory = Directory::new();
     let path = directory.database();
-    let migrations = [database::MIGRATIONS[0], SECOND];
     // A new database needs no copy.
-    drop(Store::open_with(&path, &migrations).unwrap());
+    drop(Store::open_with(&path, &with_next(NEXT)).unwrap());
     assert!(!directory.names().iter().any(|name| is_copy(name)));
 
     let directory = Directory::new();
@@ -461,14 +482,31 @@ fn a_database_is_copied_before_it_is_changed() {
         .open()
         .remember("uuid:a", &[(state(1), read_of(1))], NOW)
         .unwrap();
-    let store = Store::open_with(&path, &migrations).unwrap();
-    assert_eq!(number(&store.connection, "PRAGMA user_version"), 2);
+    let store = Store::open_with(&path, &with_next(NEXT)).unwrap();
+    assert_eq!(
+        number(&store.connection, "PRAGMA user_version"),
+        VERSION + 1
+    );
 
-    let copy = directory.0.join("data/reclaimfs.db.v1-1.bak");
+    let copy = directory.0.join("data/reclaimfs.db.v2-1.bak");
     assert_eq!(mode(&copy), 0o600);
     let copy = raw(&copy);
-    assert_eq!(number(&copy, "PRAGMA user_version"), 1);
+    assert_eq!(number(&copy, "PRAGMA user_version"), VERSION);
     assert_eq!(number(&copy, "SELECT count(*) FROM file_hash"), 1);
+}
+
+#[test]
+fn version_1_becomes_version_2_keeps_its_hashes_and_takes_snapshots() {
+    let directory = Directory::new();
+    version_1(&directory);
+
+    let mut store = directory.open();
+    assert_eq!(number(&store.connection, "PRAGMA user_version"), VERSION);
+    assert_eq!(known(&store, "uuid:a", &[state(1)]), [Some(read_of(1))]);
+    // Only hashes were in it, which can be read again.
+    assert!(!directory.names().iter().any(|name| is_copy(name)));
+    let id = save(&mut store, &series("/data"), NOW, &small_tree());
+    assert_eq!(store.records(id).unwrap().len(), small_tree().len());
 }
 
 #[test]
@@ -476,7 +514,7 @@ fn a_migration_that_fails_changes_nothing_and_no_copy_is_written_over() {
     let directory = Directory::new();
     let path = directory.database();
     drop(directory.open());
-    let migrations = [database::MIGRATIONS[0], "CREATE TABLE a (x); nonsense;"];
+    let migrations = with_next("CREATE TABLE a (x); nonsense;");
     for _ in 0..2 {
         let error = Store::open_with(&path, &migrations)
             .unwrap_err()
@@ -488,7 +526,7 @@ fn a_migration_that_fails_changes_nothing_and_no_copy_is_written_over() {
     let copies = copies.iter().filter(|name| is_copy(name));
     assert_eq!(copies.count(), 2);
     let store = directory.open();
-    assert_eq!(number(&store.connection, "PRAGMA user_version"), 1);
+    assert_eq!(number(&store.connection, "PRAGMA user_version"), VERSION);
     let tables = "SELECT count(*) FROM sqlite_schema WHERE name = 'a'";
     assert_eq!(number(&store.connection, tables), 0);
 }
@@ -502,7 +540,7 @@ fn many_can_create_the_database_at_the_same_moment() {
             let openers: Vec<_> = (0..8).map(|_| scope.spawn(|| Store::open(&path))).collect();
             for opener in openers {
                 let store = opener.join().unwrap().unwrap();
-                assert_eq!(number(&store.connection, "PRAGMA user_version"), 1);
+                assert_eq!(number(&store.connection, "PRAGMA user_version"), VERSION);
                 assert_eq!(number(&store.connection, "PRAGMA auto_vacuum"), 2);
             }
         });

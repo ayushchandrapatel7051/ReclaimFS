@@ -9,6 +9,7 @@ import type { FinishedScan } from "@/features/scan/scan";
 import { formatBytes, formatCount, formatDateTime, formatQuantity } from "@/lib/format";
 import { useAnswer } from "@/lib/use-answer";
 import { Categories } from "./categories";
+import { Growth } from "./growth";
 import { Suggestions } from "./suggestions";
 
 /** Too little to matter is what a filesystem needs for itself, or what changed during the scan. */
@@ -23,11 +24,12 @@ interface LastScanProps {
   scan: FinishedScan;
   onOpen: () => void;
   onShowProjects: () => void;
+  onShowChanges: () => void;
   onScan: (root: ScanRoot) => void;
 }
 
 /** Where the space of the last scan went, and what of it can be freed. */
-export function LastScan({ scan, onOpen, onShowProjects, onScan }: LastScanProps) {
+export function LastScan({ scan, onOpen, onShowProjects, onShowChanges, onScan }: LastScanProps) {
   const { scanId, root, report, finishedAt } = scan;
   const ask = useCallback(() => getAnalysis(scanId), [scanId]);
   const { value, error, loading, retry } = useAnswer(ask);
@@ -84,6 +86,7 @@ export function LastScan({ scan, onOpen, onShowProjects, onScan }: LastScanProps
           <Button variant="outline" className="mt-3" onClick={onOpen}>
             Open result
           </Button>
+          <Growth scanId={scanId} onShowChanges={onShowChanges} />
           {/* Stays in place, so that the start of the wait is announced. */}
           <div role="status" className="mt-6 empty:hidden">
             {loading && (

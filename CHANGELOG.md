@@ -18,6 +18,10 @@ This file lists what changes for people who use ReclaimFS. It follows [Keep a Ch
 - The overview shows what the space is used for, and what frees the most.
 - `reclaimfs duplicates <path>` finds files with exactly the same content, and says how much space comes back if one of each stays. Several names of one file do not count as copies, and copies that share their space on Btrfs or XFS promise nothing. Folders that belong to programs, such as package stores and Git repositories, are left out. What was read is remembered in `~/.local/share/reclaimfs`, so the next search reads only what is new.
 - A page in the window that looks for duplicates in the scanned folder and shows each copy in its folder.
+- Every finished scan is remembered, so that later ones can say what has grown. `reclaimfs snapshots` lists the earlier scans, and `reclaimfs compare 41 42` names the folders and files that explain the difference between two of them, with new, deleted and moved large files and fast-growing logs. Older scans are thinned out, and `reclaimfs snapshots pin` keeps one for good. The database holds sizes, dates and the names of folders from 1 MiB and of files from 16 MiB, never contents. `snapshots = false` in the settings or `--no-snapshot` turns it off.
+- `reclaimfs scan` also says how the folder has changed since the last scan. [docs/DAILY-SCANS.md](docs/DAILY-SCANS.md) explains how to scan every day.
+- A page in the window with the size of the folder over time and what has changed between two scans. The list and the map can show the change since an earlier scan, and the overview names what has grown the most.
+- The overview lists the folders that were scanned before, to scan them again with one click.
 - Settings for folders and names that scans leave out. They are saved in `~/.config/reclaimfs/config.toml`, which you can also edit by hand, and count for the window and the command line.
 
 [Unreleased]: https://github.com/ayushchandrapatel7051/ReclaimFS/commits/main

@@ -12,7 +12,7 @@ message: string, };
 /**
  * What went wrong. The UI reacts to these and never to the message.
  */
-export type ErrorCode = "volumes_unreadable" | "unknown_root" | "root_unavailable" | "scan_already_running" | "scan_failed" | "unknown_scan" | "unknown_directory" | "settings_unreadable" | "settings_not_saved" | "invalid_entry";
+export type ErrorCode = "volumes_unreadable" | "unknown_root" | "root_unavailable" | "scan_already_running" | "scan_failed" | "unknown_scan" | "unknown_directory" | "unknown_snapshot" | "history_unavailable" | "settings_unreadable" | "settings_not_saved" | "invalid_entry";
 
 /**
  * A mounted, device-backed filesystem.
@@ -279,6 +279,11 @@ export type Item = {
  */
 id: NodeId,
 /**
+ * How its size has changed since the snapshot that the listing is compared with. `None` without
+ * one, and for an entry that has no size of its own.
+ */
+change: Change | null,
+/**
  * Its name, for display only. For the scanned directory this is the whole path.
  */
 name: string,
@@ -362,9 +367,9 @@ offset: number,
 items: Array<Item>, };
 
 /**
- * The order of a listing. Entries that were not measured come last when sorting by size or files, in
- * both directions, because their value is unknown. Entries that are otherwise equal are sorted by
- * name.
+ * The order of a listing. What has no known value comes last in both directions: entries that were not
+ * measured when sorting by size or files, and those with an unknown change when sorting by change.
+ * Entries that are otherwise equal are sorted by name.
  */
 export type Sort = {
 /**
@@ -379,7 +384,7 @@ descending: boolean, };
 /**
  * What a listing is sorted by.
  */
-export type SortKey = "name" | "size" | "files" | "modified";
+export type SortKey = "name" | "size" | "files" | "modified" | "change";
 
 /**
  * One area of the map. Its size stands for the disk space in use.
@@ -413,7 +418,12 @@ fileCount: number,
 /**
  * Whether everything below could be read. If not, the size is a lower limit.
  */
-complete: boolean, } | { "type": "smaller",
+complete: boolean,
+/**
+ * How its size has changed since the snapshot that the map is compared with. `None` without
+ * one.
+ */
+change: Change | null, } | { "type": "smaller",
 /**
  * How many entries of that directory it stands for.
  */
@@ -442,7 +452,12 @@ fileCount: number,
 /**
  * Whether everything below could be read. If not, the size is a lower limit.
  */
-complete: boolean, } | { "type": "smaller",
+complete: boolean,
+/**
+ * How its size has changed since the snapshot that the map is compared with. `None` without
+ * one.
+ */
+change: Change | null, } | { "type": "smaller",
 /**
  * How many entries of that directory it stands for.
  */
@@ -979,6 +994,349 @@ protected: Protection | null, };
 export type Protection = "kept" | "otherUser";
 
 /**
+ * The scans that a result can be compared with.
+ */
+export type History = {
+/**
+ * Whether the settings say that finished scans are saved.
+ */
+enabled: boolean,
+/**
+ * The snapshot of the result itself. `None` if it was not saved.
+ */
+current: SnapshotId | null,
+/**
+ * Every snapshot that the result can be compared with, newest first, with its own among them.
+ */
+snapshots: Array<Snapshot>,
+/**
+ * Why the result could not be saved or the earlier ones not be read, for display only.
+ */
+problem: string | null, };
+
+/**
+ * An earlier scan and its totals.
+ */
+export type Snapshot = {
+/**
+ * Identifies it in the database.
+ */
+id: SnapshotId,
+/**
+ * The scanned directory.
+ */
+root: string,
+/**
+ * When the scan ended, in Unix seconds.
+ */
+takenAt: number,
+/**
+ * Disk space in use.
+ */
+allocatedBytes: number,
+/**
+ * Everything that is not a directory.
+ */
+fileCount: number,
+/**
+ * Directories, including the scanned one.
+ */
+directoryCount: number,
+/**
+ * How many directories could not be read completely. If there are any, the sizes are lower limits.
+ */
+unreadableCount: number,
+/**
+ * How full the filesystem was that holds the directory, if it said so.
+ */
+volume: Capacity | null,
+/**
+ * Whether it stays until somebody removes it. The others are thinned out as they get older.
+ */
+pinned: boolean, };
+
+/**
+ * Identifies a snapshot in the database. People type it, so it is short, and it is never given to
+ * another snapshot.
+ */
+export type SnapshotId = number;
+
+/**
+ * How the size of an entry has changed since an earlier scan.
+ */
+export type Change = { "type": "known",
+/**
+ * How much it has grown. Negative if it has shrunk.
+ */
+bytes: number,
+/**
+ * Whether both sizes are exact. If not, something in it could not be read then or now.
+ */
+exact: boolean, } | { "type": "new" } | { "type": "small" };
+
+/**
+ * Two snapshots compared, and where to find what the comparison names.
+ */
+export type ComparisonReport = {
+/**
+ * The places of `grown` in the result, in the same order. `None` for what is not in it.
+ */
+grownPlaces: Array<Place | null>,
+/**
+ * The same for `shrunk`.
+ */
+shrunkPlaces: Array<Place | null>,
+/**
+ * The same for the files in `newFiles`.
+ */
+newPlaces: Array<Place | null>,
+/**
+ * The same for the present paths in `movedFiles`.
+ */
+movedPlaces: Array<Place | null>,
+/**
+ * The same for `growingLogs`.
+ */
+logPlaces: Array<Place | null>,
+/**
+ * The earlier snapshot.
+ */
+before: Snapshot,
+/**
+ * The later one.
+ */
+after: Snapshot,
+/**
+ * All growth together. Without what has shrunk, which is counted apart, so that a loss in one
+ * place does not hide a growth in another.
+ */
+grownBytes: number,
+/**
+ * Everything that has shrunk, together.
+ */
+shrunkBytes: number,
+/**
+ * Where the growth was, most first. No byte is counted in two of these.
+ */
+grown: Array<Growth>,
+/**
+ * The same for what has shrunk. The bytes say by how much.
+ */
+shrunk: Array<Growth>,
+/**
+ * Files that are large now, and were not there or small before. Without those that were moved.
+ */
+newFiles: FileChanges,
+/**
+ * Files that were large before, and are not there now or small. Without those that were moved.
+ */
+deletedFiles: FileChanges,
+/**
+ * Large files that have another path now, largest first.
+ */
+movedFiles: Array<MovedFile>,
+/**
+ * How many were moved, also those that are not listed.
+ */
+movedCount: number,
+/**
+ * Log files that have grown, those that grow the fastest first.
+ */
+growingLogs: Array<LogGrowth>, };
+
+/**
+ * What has changed from one snapshot to a later one.
+ *
+ * A snapshot leaves out small things, so where something is missing on one side, its size there was
+ * anything from zero up to just under [`DIRECTORY_BYTES`](super::DIRECTORY_BYTES) or
+ * [`FILE_BYTES`](super::FILE_BYTES). The sizes of the directories around it are exact. Of all the
+ * sizes that fit both, the ones with the least change are taken. So:
+ *
+ * - [`Self::grown_bytes`] minus [`Self::shrunk_bytes`] is exactly the difference of the two totals.
+ * - Neither is more than what really grew or shrunk. A change that the records cannot show, such as
+ *   one file growing while its small neighbour shrinks, is missing from both.
+ * - The same holds for the change inside a directory that both snapshots have. Of an entry that only
+ *   one has, the row can be off by less than the limit above.
+ *
+ * Sizes are only as good as the scans: see [`Growth::exact`].
+ *
+ * A moved file is neither growth nor loss, because it takes no more space than before.
+ */
+export type Comparison = {
+/**
+ * The earlier snapshot.
+ */
+before: Snapshot,
+/**
+ * The later one.
+ */
+after: Snapshot,
+/**
+ * All growth together. Without what has shrunk, which is counted apart, so that a loss in one
+ * place does not hide a growth in another.
+ */
+grownBytes: number,
+/**
+ * Everything that has shrunk, together.
+ */
+shrunkBytes: number,
+/**
+ * Where the growth was, most first. No byte is counted in two of these.
+ */
+grown: Array<Growth>,
+/**
+ * The same for what has shrunk. The bytes say by how much.
+ */
+shrunk: Array<Growth>,
+/**
+ * Files that are large now, and were not there or small before. Without those that were moved.
+ */
+newFiles: FileChanges,
+/**
+ * Files that were large before, and are not there now or small. Without those that were moved.
+ */
+deletedFiles: FileChanges,
+/**
+ * Large files that have another path now, largest first.
+ */
+movedFiles: Array<MovedFile>,
+/**
+ * How many were moved, also those that are not listed.
+ */
+movedCount: number,
+/**
+ * Log files that have grown, those that grow the fastest first.
+ */
+growingLogs: Array<LogGrowth>, };
+
+/**
+ * A directory or a file that explains a part of the change.
+ */
+export type Growth = {
+/**
+ * For display only.
+ */
+path: string,
+/**
+ * A directory or a file.
+ */
+kind: Kind,
+/**
+ * By how much it has grown or shrunk. Without what other rows explain, if [`Self::is_rest`].
+ */
+bytes: number,
+/**
+ * How large it was. `None` if it was not there or too small to be recorded.
+ */
+beforeBytes: number | null,
+/**
+ * How large it is now, in the same way.
+ */
+afterBytes: number | null,
+/**
+ * Whether something in this directory has a row of its own. Then this row is about the rest.
+ */
+isRest: boolean,
+/**
+ * Whether everything in it could be read both times. If not, the change may only seem to be one.
+ */
+exact: boolean, };
+
+/**
+ * Files that appeared or disappeared.
+ */
+export type FileChanges = {
+/**
+ * How many there are, also those that are not listed.
+ */
+count: number,
+/**
+ * Disk space of all of them.
+ */
+allocatedBytes: number,
+/**
+ * The largest ones, largest first.
+ */
+files: Array<FileChange>, };
+
+/**
+ * One of the [`FileChanges`].
+ */
+export type FileChange = {
+/**
+ * For display only.
+ */
+path: string,
+/**
+ * Disk space in use, in the snapshot that has the file.
+ */
+allocatedBytes: number,
+/**
+ * When the content last changed, in Unix seconds.
+ */
+modified: number, };
+
+/**
+ * A file with another path than before.
+ */
+export type MovedFile = {
+/**
+ * Where it was, for display only.
+ */
+from: string,
+/**
+ * Where it is now, for display only.
+ */
+to: string,
+/**
+ * Disk space in use.
+ */
+allocatedBytes: number, };
+
+/**
+ * A log file that has grown.
+ */
+export type LogGrowth = {
+/**
+ * For display only.
+ */
+path: string,
+/**
+ * How large it was. `None` if it was not there or too small to be recorded.
+ */
+beforeBytes: number | null,
+/**
+ * How large it is now.
+ */
+afterBytes: number,
+/**
+ * How much it has grown per day, on average. At least this much if the earlier size is `None`.
+ */
+bytesPerDay: number, };
+
+/**
+ * Where an entry is in the result.
+ */
+export type Place = { id: NodeId,
+/**
+ * The folder that holds it. For the scanned folder this is the folder itself.
+ */
+directory: NodeId, };
+
+/**
+ * A folder that was scanned before, with what the last scan of it found.
+ */
+export type ScannedFolder = {
+/**
+ * To scan it again.
+ */
+root: ScanRoot,
+/**
+ * Its newest snapshot.
+ */
+snapshot: Snapshot, };
+
+/**
  * What the user chose.
  */
 export type SettingsReport = {
@@ -993,4 +1351,8 @@ exclude: Array<string>,
 /**
  * Folders in which nothing is suggested for removal. Scans still measure them.
  */
-keep: Array<string>, };
+keep: Array<string>,
+/**
+ * Whether every finished scan is saved as a snapshot.
+ */
+snapshots: boolean, };

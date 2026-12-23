@@ -233,6 +233,8 @@ mod tests {
             volume_used_bytes: Some(30_000),
             vanished_count: 3,
             elapsed: Duration::from_micros(1_234_999),
+            left_out: [0; 32],
+            inodes: Vec::new(),
         };
 
         let expected = serde_json::json!({

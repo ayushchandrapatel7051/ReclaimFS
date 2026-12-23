@@ -121,19 +121,17 @@ function rejectWith(code: string, message: string) {
 
 describe("last scan", () => {
   const nothing = () => undefined;
-  const props = { onOpen: nothing, onShowProjects: nothing, onScan: nothing };
+  const props = {
+    onOpen: nothing,
+    onShowProjects: nothing,
+    onShowChanges: nothing,
+    onScan: nothing,
+  };
 
   it("does not mention a gap that is too small to matter", () => {
     rejectWith("scan_failed", "no");
     const volume = { usedBytes: 100 * GIB, missingBytes: GIB / 2 };
-    render(
-      <LastScan
-        scan={lastScan({ volume })}
-        onOpen={nothing}
-        onShowProjects={nothing}
-        onScan={nothing}
-      />,
-    );
+    render(<LastScan {...props} scan={lastScan({ volume })} />);
     expect(screen.queryByText(/did not find/)).not.toBeInTheDocument();
   });
 

@@ -5,6 +5,8 @@ use std::error::Error;
 use reclaimfs_core::duplicates::SearchError;
 use reclaimfs_core::scan::ScanError;
 use reclaimfs_core::settings::SettingsError;
+use reclaimfs_core::snapshots::SnapshotError;
+use reclaimfs_core::store::StoreError;
 use reclaimfs_core::volumes::VolumeError;
 use serde::Serialize;
 
@@ -21,6 +23,10 @@ pub(crate) enum ErrorCode {
     /// The result was replaced by that of a newer scan.
     UnknownScan,
     UnknownDirectory,
+    /// The snapshot was removed, or it cannot be compared with this scan.
+    UnknownSnapshot,
+    /// The database with the snapshots cannot be used.
+    HistoryUnavailable,
     /// The settings cannot be read or are not valid. Nothing is scanned or analysed then, because the
     /// user relies on what is in them.
     SettingsUnreadable,
@@ -68,6 +74,22 @@ impl From<SearchError> for CommandError {
     fn from(error: SearchError) -> Self {
         // A cancelled search is no error for the UI, so only failures get here.
         Self::new(ErrorCode::ScanFailed, describe(&error))
+    }
+}
+
+impl From<SnapshotError> for CommandError {
+    fn from(error: SnapshotError) -> Self {
+        let code = match error {
+            SnapshotError::Store(_) => ErrorCode::HistoryUnavailable,
+            _ => ErrorCode::UnknownSnapshot,
+        };
+        Self::new(code, describe(&error))
+    }
+}
+
+impl From<StoreError> for CommandError {
+    fn from(error: StoreError) -> Self {
+        Self::new(ErrorCode::HistoryUnavailable, describe(&error))
     }
 }
 
@@ -127,6 +149,8 @@ mod tests {
             ErrorCode::ScanFailed,
             ErrorCode::UnknownScan,
             ErrorCode::UnknownDirectory,
+            ErrorCode::UnknownSnapshot,
+            ErrorCode::HistoryUnavailable,
             ErrorCode::SettingsUnreadable,
             ErrorCode::SettingsNotSaved,
             ErrorCode::InvalidEntry,
@@ -141,6 +165,8 @@ mod tests {
                 "scan_failed",
                 "unknown_scan",
                 "unknown_directory",
+                "unknown_snapshot",
+                "history_unavailable",
                 "settings_unreadable",
                 "settings_not_saved",
                 "invalid_entry",

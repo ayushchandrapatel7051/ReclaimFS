@@ -16,11 +16,17 @@
     "allow-find-duplicates",
     "allow-cancel-duplicates",
     "allow-list-duplicate-groups",
+    "allow-get-history",
+    "allow-compare-snapshots",
+    "allow-pin-snapshot",
+    "allow-remove-snapshot",
+    "allow-list-scanned-folders",
     "allow-get-settings",
     "allow-exclude-folder",
     "allow-exclude-name",
     "allow-stop-excluding",
     "allow-keep-folder",
-    "allow-stop-keeping"
+    "allow-stop-keeping",
+    "allow-save-snapshots"
   ]
 }

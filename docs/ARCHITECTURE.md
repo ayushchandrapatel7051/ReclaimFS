@@ -46,9 +46,8 @@ Core is one crate with modules because module boundaries are cheap to move while
 | `detect` | Detectors, projects, Git state, categories | exists |
 | `settings` | Reads and changes `config.toml` | exists |
 | `duplicates` | Files with the same content | exists |
-| `store` | SQLite, migrations, hash cache | exists |
-| `store` | Snapshots and their retention | 5 |
-| `compare` | Differences between snapshots | 5 |
+| `store` | SQLite, migrations, hash cache, the tables of snapshots and their retention | exists |
+| `snapshots` | Saves and lists earlier scans, and explains the difference between two | exists |
 | `plan` | Cleanup plans as data, protection rules | 6 |
 | `forecast` | Trends and estimates | 9 |
 
@@ -90,7 +89,7 @@ The access times of files are the evidence for "last used", so ReclaimFS must no
 
 ### Incremental scans
 
-Not planned for v0.1. A directory's mtime changes when a name is added or removed, but not when a file inside grows. An "unchanged" directory therefore still needs a `stat` for every file in it, and only the listing is saved. Phase 5 measures whether that is worth the complexity.
+Not planned for v0.1. A directory's mtime changes when a name is added or removed, but not when a file inside grows. An "unchanged" directory therefore still needs a `stat` for every file in it, and only the listing is saved. [Measured](BENCHMARKS.md#incremental-scans), that saves 8% with an empty cache and 20% with a warm one, which is not worth the complexity.
 
 ## Scan tree
 
@@ -195,7 +194,7 @@ The stages are in [SPEC.md](SPEC.md#6-duplicate-detection).
 
 ## Database
 
-`rusqlite` with the `bundled` feature, so every build uses the same SQLite version. The file is `$XDG_DATA_HOME/reclaimfs/reclaimfs.db`. The directory has mode `0700` and the file `0600`, because from Phase 5 on it contains the names of the user's files. The hash cache has no names. The command line and the desktop app share it, which is why it does not live in Tauri's per-application directory. Settings and exclusions are in `$XDG_CONFIG_HOME/reclaimfs/config.toml`, where they can be read and edited without the app. One function in core saves that file, and one opens the database ([decision 1](DECISIONS.md#1-read-only-until-phase-6)).
+`rusqlite` with the `bundled` feature, so every build uses the same SQLite version. The file is `$XDG_DATA_HOME/reclaimfs/reclaimfs.db`. The directory has mode `0700` and the file `0600`, because it contains the names of the user's folders and large files. The hash cache has no names. The command line and the desktop app share it, which is why it does not live in Tauri's per-application directory. Settings and exclusions are in `$XDG_CONFIG_HOME/reclaimfs/config.toml`, where they can be read and edited without the app. One function in core saves that file, and one opens the database ([decision 1](DECISIONS.md#1-read-only-until-phase-6)).
 
 Analysis works without the database. If it cannot be opened, a search reads everything again and says why.
 
@@ -229,71 +228,70 @@ CREATE TABLE file_hash (
 
 `volume_key` names a filesystem in a way that survives a restart, which device numbers do not. It is the UUID that udev lists for its block device, or else the id that `statvfs` returns, which on Btrfs differs for each subvolume. Files on a filesystem that has neither are not cached, and neither are files in memory, on the network or behind FUSE, whose inode numbers do not last. Rows that no search has needed for 90 days are removed.
 
-**Migration 2, Phase 5: snapshots**
+**Migration 2: snapshots**
 
 ```sql
-CREATE TABLE volume (
+-- What earlier scans found.
+--
+-- A series is made of the scans that can be compared with each other: those of one folder on one
+-- filesystem that left out the same things. left_out is a hash of what that was.
+CREATE TABLE series (
     id         INTEGER PRIMARY KEY,
-    volume_key TEXT NOT NULL UNIQUE,  -- as in file_hash
-    device     TEXT NOT NULL,         -- can change between boots, for display only
-    fs_type    TEXT NOT NULL
+    volume_key TEXT    NOT NULL,
+    root_id    INTEGER NOT NULL REFERENCES path (id),
+    left_out   BLOB    NOT NULL CHECK (length(left_out) = 32),
+    UNIQUE (volume_key, root_id, left_out)
 ) STRICT;
 
+-- People type the ids, so the id of a removed snapshot is never given to another one.
 CREATE TABLE snapshot (
-    id               INTEGER PRIMARY KEY,
-    volume_id        INTEGER NOT NULL REFERENCES volume (id),
-    root             BLOB    NOT NULL,
-    options          TEXT    NOT NULL,  -- scan options as canonical JSON
-    taken_at         INTEGER NOT NULL,  -- Unix seconds
-    duration_ms      INTEGER NOT NULL,
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    series_id        INTEGER NOT NULL REFERENCES series (id),
+    taken_at         INTEGER NOT NULL,       -- Unix seconds
     allocated_bytes  INTEGER NOT NULL,
-    apparent_bytes   INTEGER NOT NULL,
     file_count       INTEGER NOT NULL,
-    dir_count        INTEGER NOT NULL,
+    directory_count  INTEGER NOT NULL,
     unreadable_count INTEGER NOT NULL,
-    volume_total     INTEGER NOT NULL,
-    volume_used      INTEGER NOT NULL,
-    volume_available INTEGER NOT NULL,
+    volume_total     INTEGER,                -- NULL in all four if the filesystem did not say
+    volume_used      INTEGER,
+    volume_available INTEGER,
+    volume_reserved  INTEGER,
+    entry_count      INTEGER NOT NULL,       -- rows below, to know its size without counting them
     pinned           INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1))
 ) STRICT;
-CREATE INDEX snapshot_series ON snapshot (volume_id, root, options, taken_at);
+CREATE INDEX snapshot_series ON snapshot (series_id, taken_at);
 
--- Paths repeat in every snapshot, so each one is stored once.
+-- Paths repeat in every snapshot, so each one is stored once. A directory always has a lower id than
+-- what is in it.
 CREATE TABLE path (
     id        INTEGER PRIMARY KEY,
-    parent_id INTEGER REFERENCES path (id),  -- NULL for a scan root
-    name      BLOB NOT NULL                  -- a scan root holds its absolute path
+    parent_id INTEGER REFERENCES path (id),  -- NULL for a scanned folder
+    name      BLOB NOT NULL                  -- of a scanned folder the whole path
 ) STRICT;
 -- Two indexes, because SQLite treats NULLs as different from each other.
 CREATE UNIQUE INDEX path_child ON path (parent_id, name) WHERE parent_id IS NOT NULL;
 CREATE UNIQUE INDEX path_root  ON path (name)            WHERE parent_id IS NULL;
 
-CREATE TABLE snapshot_dir (
+CREATE TABLE snapshot_directory (
     snapshot_id     INTEGER NOT NULL REFERENCES snapshot (id) ON DELETE CASCADE,
     path_id         INTEGER NOT NULL REFERENCES path (id),
     allocated_bytes INTEGER NOT NULL,        -- including everything below
     file_count      INTEGER NOT NULL,
+    complete        INTEGER NOT NULL CHECK (complete IN (0, 1)),
     PRIMARY KEY (snapshot_id, path_id)
 ) STRICT, WITHOUT ROWID;
-CREATE INDEX snapshot_dir_path ON snapshot_dir (path_id);
+CREATE INDEX snapshot_directory_path ON snapshot_directory (path_id);
 
+-- inode is unsigned and stored bit for bit, as in file_hash.
 CREATE TABLE snapshot_file (
     snapshot_id     INTEGER NOT NULL REFERENCES snapshot (id) ON DELETE CASCADE,
     path_id         INTEGER NOT NULL REFERENCES path (id),
     allocated_bytes INTEGER NOT NULL,
-    mtime_ns        INTEGER NOT NULL,
+    modified        INTEGER NOT NULL,        -- Unix seconds
     inode           INTEGER NOT NULL,
     PRIMARY KEY (snapshot_id, path_id)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX snapshot_file_path ON snapshot_file (path_id);
-
-CREATE TABLE snapshot_category (
-    snapshot_id       INTEGER NOT NULL REFERENCES snapshot (id) ON DELETE CASCADE,
-    category          TEXT    NOT NULL,
-    allocated_bytes   INTEGER NOT NULL,
-    reclaimable_bytes INTEGER,               -- NULL means unknown
-    PRIMARY KEY (snapshot_id, category)
-) STRICT, WITHOUT ROWID;
 ```
 
 **Migration 3, Phase 6: cleanup journal**
@@ -327,23 +325,29 @@ CREATE TABLE cleanup_item (
 CREATE INDEX cleanup_item_open ON cleanup_item (id) WHERE state = 'started';
 ```
 
-**Migrations** are SQL files embedded in the binary. Each runs in one transaction that also raises `PRAGMA user_version`. A database with a newer version than the program knows is not opened. Before migrating, the file is copied with `VACUUM INTO`, because restoring items depends on the journal.
+**Migrations** are SQL files embedded in the binary. Each runs in one transaction that also raises `PRAGMA user_version`. A database with a newer version than the program knows is not opened. From version 2 on, the file is copied with `VACUUM INTO` before migrating, because earlier scans cannot be repeated and restoring items will depend on the journal. Version 1 holds only hashes, which can be read again.
 
-**Durability.** A snapshot is written in one transaction after its scan has completed, so there are no half-written or cancelled snapshots. The connection that writes the journal uses `synchronous = FULL`. With WAL and `NORMAL`, a committed row can be lost in a power failure.
+**Durability.** A snapshot is written in one transaction after its scan has completed, so there are no half-written or cancelled snapshots. A test kills the process at 100 random moments while it writes. The connection that writes the journal uses `synchronous = FULL`. With WAL and `NORMAL`, a committed row can be lost in a power failure.
 
 ## Snapshots and comparison
 
-Phase 5.
+Every scan that finishes is saved as a snapshot, whichever command or window started it. A cancelled scan is not. `snapshots = false` in the settings turns this off, and `--no-snapshot` does so for one command. If saving fails, the scan still counts, and the reason is shown.
 
-**What is stored.** Directories of at least 1 MiB and files of at least 16 MiB. Everything smaller is contained in its directory's total. A directory missing from one side of a comparison is shown as "new or below 1 MiB before", since the data cannot tell the two apart.
+**What is stored.** The totals, directories of at least 1 MiB and files of at least 16 MiB. Everything smaller is contained in its directory's total. A directory missing from one side of a comparison is shown as "new or small before", since the data cannot tell the two apart.
 
-**Retention.** Everything from the last 48 hours, then the newest snapshot per day for 14 days, per week for 12 weeks and per month for 12 months. That is about 40 per root. With this schema and generated data of 20,000 directories and 3,000 large files, 40 snapshots took 33 MB. Pinned snapshots stay. Afterwards, unused `path` rows are removed and `PRAGMA incremental_vacuum` returns the space. The journal is never pruned.
+**Only like is compared with like.** Two snapshots can be compared if they are of one series: the same folder, on the same filesystem, with the same things left out. The filesystem is recognised by its `volume_key`. Where there is none that lasts, its type has to do. What was left out is compared as a hash, so the database does not repeat the settings.
 
-**Only like is compared with like.** Two snapshots need the same volume, root and options.
+**Retention.** Everything from the last 48 hours, then the newest snapshot per day for 14 days, per week for 12 weeks and per 30 days for 12 of those. The two newest of a series always stay, so a folder that is scanned again after two years can still be compared. Days, weeks and months are fixed blocks of Unix time. If they were counted back from now, their limits would move with every scan, and thinning out daily would keep other snapshots than doing it once. Pinned snapshots stay. If all snapshots together have more than 10 million entries, the oldest ones go as well, but never the two newest of a series. Afterwards, unused `path` rows are removed and `PRAGMA incremental_vacuum` returns the space. The journal is never pruned.
 
-**Explaining a change.** If a cache grew by 28 GB, so did every directory above it, and listing them all explains nothing. Starting at the root, the comparison follows any child that accounts for at least 80% of its parent's change. The directory where no single child does is the one reported. This repeats for the rest until 90% of the change is explained or ten rows are listed.
+**Explaining a change.** From the scanned directory down, everything that makes up at least a twentieth of the whole change is looked into. A directory in which nothing is that large gets one row for all of it. A directory with such entries gets a row for the rest only if the rest is that large itself. So growth deep inside a tree is named where it happened, many small changes all over a directory are one row, and no byte is in two rows. Growth and loss are explained apart, with at most ten rows each.
 
-**Moved files.** Same volume, inode, size and mtime under another path.
+**Sizes that were not recorded.** An entry that only one snapshot has was anything from nothing to just under the limit in the other one. The directories around it have exact sizes, so of all values that fit, the ones with the least change are taken. A folder that crosses the limit of 1 MiB therefore counts only with what it really grew. What grew minus what shrunk is always the difference of the two totals, and neither is ever more than what really grew or shrunk. A test checks this on 1,500 pairs of random trees.
+
+**Logs.** A file counts as a log by its name, or by a folder called `log`, `logs` or `journal` around it. The growth per day is an average. Two scans less than an hour apart count as an hour, because a few minutes would turn one burst of messages into an absurd rate. If the earlier size is unknown, the rate is shown as "at least".
+
+**Moved files.** The same inode, size and mtime under another path, if the old path does not have that file any more. A moved file is listed as moved and is neither growth nor loss, because it takes no more space than before. Moved directories are not recognised as such. Their files are.
+
+**Change since an earlier scan.** The list and the map can show for every entry how it has changed since a snapshot. That snapshot is read once per result and matched to the tree by name, directory by directory.
 
 ## IPC
 
@@ -354,7 +358,7 @@ Commands return plain data types. Errors have the form `{ "code": "scan_already_
 | `list_volumes`, `pick_root`, `start_scan`, `cancel_scan`, `get_children`, `find_child`, `get_treemap`, `list_large_files`, `get_analysis` | exists |
 | `get_settings`, `exclude_folder`, `exclude_name`, `stop_excluding`, `keep_folder`, `stop_keeping` | exists |
 | `find_duplicates`, `cancel_duplicates`, `list_duplicate_groups` | exists |
-| `list_snapshots`, `compare_snapshots` | 5 |
+| `get_history`, `compare_snapshots`, `pin_snapshot`, `remove_snapshot`, `list_scanned_folders`, `save_snapshots` | exists |
 | `preview_cleanup`, `run_cleanup`, `list_history`, `preview_restore`, `preview_purge` | 6 |
 
 - **The tree stays in Rust.** `get_children` returns one page of one directory, at most 1,000 entries. The order of the last four directories is kept, so scrolling does not sort again. `find_child` tells the UI in which row an entry is, so the list can jump to what was picked on the map. `get_treemap` returns at most 2,000 tiles: the largest entries at any depth, the directories around them, and one tile per directory for everything smaller.

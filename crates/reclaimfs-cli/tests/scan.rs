@@ -443,6 +443,8 @@ fn ctrl_c_during_the_scan_exits_with_130() {
             .unwrap();
         assert_eq!(out, "");
         assert_eq!(err, "reclaimfs: the scan was cancelled\n");
+        // Nor is it remembered for later comparisons.
+        assert!(!common::no_home().join("data").exists(), "{command}");
     }
 }
 

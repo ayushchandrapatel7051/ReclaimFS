@@ -46,7 +46,7 @@ A scan stays on its filesystem and reads `/proc/self/mountinfo` to find mounts b
 Directory totals and files above a size threshold, not one row per file.
 
 **Why:** a million rows per scan would make a storage tool a storage problem. The cost is that small new files show up only as growth of their directory.
-**Changes if:** the thresholds turn out to hide what users look for. They are settings.
+**Changes if:** the thresholds turn out to hide what users look for.
 
 ### 7. Evidence over age
 
@@ -76,7 +76,8 @@ Commands return data types, progress streams over a Tauri `Channel` at no more t
 `dua-core`, used in one file only, `scan/walk.rs`. A [benchmark](BENCHMARKS.md#traversal-library) compared it with `ignore` and with a small walker built on `rayon` and `std::fs`.
 
 **Why:** with a warm cache it is as fast as the small walker, to within about 4%, and `ignore` takes about a third longer. All three need about the same memory and stop at paths longer than 4,096 bytes. `dua-core` brings `crossbeam` and nothing else, while `ignore` also brings a regular expression engine, and a walker of our own would be ours to maintain. It delivers a directory before its contents, which the scan tree needs. The original choice, `jwalk`, was declared unmaintained in its 0.9.0 release of August 2026, which recommends `dua-core` instead.
-**Changes if:** a cold cache gives a different picture, which has not been measured, or if paths longer than 4,096 bytes turn out to matter to people. Those need a walker that opens directories relative to each other.
+With an empty cache the disk sets the pace: ReclaimFS takes 1.5 s for a million entries, and a bare C program that only lists and measures them 1.4 s.
+**Changes if:** paths longer than 4,096 bytes turn out to matter to people. Those need a walker that opens directories relative to each other.
 
 ### 11. Volume sizes from `mountinfo` and `statvfs`
 
@@ -140,9 +141,9 @@ A small implementation of the FreeDesktop.org specification inside `reclaimfs-cl
 
 ### 21. Drawing the treemap
 
-`d3-hierarchy` calculates the layout and a canvas draws it. Apache ECharts comes in Phase 5 for timelines and comparisons.
+`d3-hierarchy` calculates the layout and a canvas draws it.
 
-**Why:** the treemap needs its own zoom, hit testing and keyboard control. The other charts are standard. With 2,000 tiles the layout takes about 1 ms and the drawing 2 to 4 ms, so the map is simply drawn again whenever its size changes.
+**Why:** the treemap needs its own zoom, hit testing and keyboard control. With 2,000 tiles the layout takes about 1 ms and the drawing 2 to 4 ms, so the map is simply drawn again whenever its size changes.
 **Changes if:** a map has to show far more tiles at once.
 
 ### 22. Two tools for UI tests
@@ -193,3 +194,17 @@ The crate `fiemap` asks the kernel which blocks of a file are shared.
 
 **Why:** a copy made by `cp` on Btrfs or XFS frees nothing, and the sizes do not show it. The call needs `unsafe` code, which this project does not allow in its own crates. The crate has about 200 lines, does only this, and depends on nothing that is not there already.
 **Changes if:** `rustix` offers the call, or a filesystem gives a better answer.
+
+### 29. The timeline is drawn without a chart library
+
+One SVG line with at most a few dozen points, written by hand. Apache ECharts was planned for this.
+
+**Why:** a series has about 40 snapshots and one value for each. ECharts would add about 1 MB of JavaScript to the start of the app, draws on a canvas that screen readers cannot read, and has its own idea of keyboard control and of light and dark. The SVG is about as much code as adapting it would be.
+**Changes if:** there are charts with several series, zooming or thousands of points. The forecast in Phase 9 is the next one to look at.
+
+### 30. Dates on the command line come from `jiff`
+
+The crate `jiff`, only in the CLI, without its bundled time zones.
+
+**Why:** the standard library knows no time zones, and a scan "at 23:30 UTC" is on the wrong day for many people. `jiff` reads the time zone of the system and brings only its own two crates on Linux. The core and the JSON output keep Unix seconds, and the window formats dates itself.
+**Changes if:** the standard library learns about time zones.

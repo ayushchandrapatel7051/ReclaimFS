@@ -12,6 +12,7 @@ const item = (parent: number | null, allocatedBytes: number, id: number): Tile =
   kind: "directory",
   fileCount: 0,
   complete: true,
+  change: null,
 });
 
 const outer = buildMap([item(null, 100, 0), item(0, 50, 1), item(0, 50, 2)], 202, 100);

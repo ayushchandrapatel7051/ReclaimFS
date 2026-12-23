@@ -88,6 +88,10 @@ async function show(disk: Draft = small(), path = "/data", selected?: string) {
     navigate = setLocation;
     return (
       <ExploreView
+        history={null}
+        since={null}
+        onSince={vi.fn()}
+        onGone={vi.fn()}
         scanId={scanId}
         location={location}
         onNavigate={(next) => {
@@ -176,7 +180,7 @@ describe("the list", () => {
     expect(await findRow("f01000")).toHaveAttribute("aria-rowindex", "1002");
     // The rows in view, and the tab stop at the top.
     expect(rows().length).toBeLessThanOrEqual(28);
-    const offsets = vi.mocked(getChildren).mock.calls.map((call) => call[3]);
+    const offsets = vi.mocked(getChildren).mock.calls.map((call) => call[4]);
     expect(offsets).toEqual([0, 800, 1000]);
   });
 
@@ -246,7 +250,7 @@ describe("sorting", () => {
     });
     // The item is not looked for in the new order.
     expect(findChild).not.toHaveBeenCalled();
-    expect(vi.mocked(getChildren).mock.calls.map((call) => call[3])).toEqual([0]);
+    expect(vi.mocked(getChildren).mock.calls.map((call) => call[4])).toEqual([0]);
     expect(screen.getByRole("grid").scrollTop).toBe(0);
     expect(names()[0]).toBe("File: f00000");
     expect(visited).toEqual([]);
@@ -452,7 +456,7 @@ describe("a highlight from outside", () => {
 
     goTo(at("/data/cache", "/data/cache/f06500"));
     expect(await findRow("f06500")).toHaveAttribute("aria-selected", "true");
-    const offsets = vi.mocked(getChildren).mock.calls.map((call) => call[3]);
+    const offsets = vi.mocked(getChildren).mock.calls.map((call) => call[4]);
     expect(offsets).toEqual([0, 6400]);
   });
 
@@ -511,7 +515,7 @@ describe("states", () => {
     const { at, goTo, scanId } = await show();
     await grid();
 
-    const late = await getChildren(scanId, at("/data/photos").directory, bySize, 0, 200);
+    const late = await getChildren(scanId, at("/data/photos").directory, bySize, null, 0, 200);
     let answer: () => void = () => undefined;
     vi.mocked(getChildren).mockReturnValueOnce(
       new Promise((resolve) => {
@@ -590,7 +594,15 @@ describe("the map", () => {
     await user.click(choice().getByRole("radio", { name: "Map" }));
     unmount();
     const again = (id: number) => (
-      <ExploreView scanId={id} location={{ directory: 0, selected: null }} onNavigate={vi.fn()} />
+      <ExploreView
+        scanId={id}
+        location={{ directory: 0, selected: null }}
+        onNavigate={vi.fn()}
+        history={null}
+        since={null}
+        onSince={vi.fn()}
+        onGone={vi.fn()}
+      />
     );
     const view = render(again(scanId));
     expect(choice().getByRole("radio", { name: "Map" })).toBeChecked();

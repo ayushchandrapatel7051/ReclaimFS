@@ -4,7 +4,6 @@
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Args;
 use reclaimfs_core::detect::{
@@ -16,7 +15,7 @@ use reclaimfs_core::settings::Settings;
 use serde_json::{Value, json};
 
 use crate::format::{iec, printable};
-use crate::scan::{self, Stdout, Target};
+use crate::scan::{self, Stdout, Target, now};
 use crate::summary::counted;
 use crate::{CliError, EXIT_CODES};
 
@@ -56,16 +55,7 @@ pub(crate) fn run(args: &ProjectsArgs) -> Result<ExitCode, CliError> {
             write_table(out, report, args.top, &analysis)
         }
     };
-    scan::run_and_print(&args.target, 0, args.json, examine, print)
-}
-
-/// The present, in Unix seconds.
-pub(crate) fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|since| i64::try_from(since.as_secs()).ok())
-        .unwrap_or(0)
+    scan::run_and_print(&args.target, 0, args.json, false, examine, print)
 }
 
 /// Everything, whatever `--top` says. The identifiers of the core are left out: they mean nothing

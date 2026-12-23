@@ -332,7 +332,7 @@ mod tests {
         };
         let page = scans
             .results()
-            .children(id, NodeId::ROOT, by_name, 1, 1)
+            .children(id, NodeId::ROOT, by_name, None, 1, 1)
             .unwrap();
         assert_eq!(risk(), Risk::Low);
 

@@ -1,5 +1,5 @@
 //! Measures the questions about a finished scan: opening a directory, sorting, the map, the large
-//! files, and looking for projects. Run it with `--release`.
+//! files, looking for projects, and comparing with an earlier scan. Run it with `--release`.
 //!
 //! ```text
 //! cargo run --release -p reclaimfs-core --example make_tree -- target/tree --entries 1000000
@@ -7,6 +7,9 @@
 //! ```
 //!
 //! The same seed picks the same random directories in the same tree.
+//!
+//! For the comparison it saves the scan in a new database in the temporary directory, and says where.
+//! It does not remove it.
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -14,11 +17,13 @@ use std::io::{self, Write};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reclaimfs_core::detect::{AnalysisOptions, Places, analyse};
 use reclaimfs_core::explore::{Listing, Sort, SortKey, large_files, treemap};
 use reclaimfs_core::scan::{CancelToken, Scan, ScanOptions, scan};
+use reclaimfs_core::snapshots::{self, Since};
+use reclaimfs_core::store::Store;
 use reclaimfs_core::tree::{Kind, NodeId};
 
 const USAGE: &str = "usage: bench_explore <directory> [--directories 1000] [--seed 1]";
@@ -103,17 +108,43 @@ fn open(scan: &Scan, directory: NodeId) -> Result<(), Box<dyn Error>> {
         key: SortKey::Size,
         descending: true,
     };
-    let listing = Listing::new(scan, directory, sort).ok_or("not a directory")?;
-    std::hint::black_box(serde_json::to_vec(&listing.page(scan, 0, PAGE))?);
+    let listing = Listing::new(scan, directory, sort, None).ok_or("not a directory")?;
+    std::hint::black_box(serde_json::to_vec(&listing.page(scan, None, 0, PAGE))?);
     Ok(())
 }
 
 /// Makes the map of a directory as JSON and counts its tiles.
 fn map(scan: &Scan, directory: NodeId, most_tiles: &mut usize) -> Result<(), Box<dyn Error>> {
-    let tiles = treemap(scan, directory).ok_or("not a directory")?;
+    let tiles = treemap(scan, directory, None).ok_or("not a directory")?;
     *most_tiles = (*most_tiles).max(tiles.len());
     std::hint::black_box(serde_json::to_vec(&tiles)?);
     Ok(())
+}
+
+/// Saves the scan and measures what comparing with it costs.
+fn compare(out: &mut impl Write, scan: &Scan, fullest: NodeId) -> Result<PathBuf, Box<dyn Error>> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    let name = format!("reclaimfs-bench-{}-{}", std::process::id(), now.as_nanos());
+    let database = std::env::temp_dir().join(name).join("reclaimfs.db");
+    let mut store = Store::open(&database)?;
+    let snapshot = snapshots::save(&mut store, scan, i64::try_from(now.as_secs())?)?;
+
+    let mut since = None;
+    row(out, "read an earlier scan", 0..RUNS, |_| {
+        since = Some(Since::new(&store, snapshot, scan)?);
+        Ok(())
+    })?;
+    let since = since.as_ref();
+    let sort = Sort {
+        key: SortKey::Change,
+        descending: true,
+    };
+    row(out, "open the fullest directory by change", 0..RUNS, |_| {
+        let listing = Listing::new(scan, fullest, sort, since).ok_or("not a directory")?;
+        std::hint::black_box(serde_json::to_vec(&listing.page(scan, since, 0, PAGE))?);
+        Ok(())
+    })?;
+    Ok(database)
 }
 
 fn measure(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
@@ -170,7 +201,7 @@ fn measure(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
     ] {
         row(&mut out, label, 0..RUNS, |_| {
             let sort = Sort { key, descending };
-            std::hint::black_box(Listing::new(&scan, fullest, sort));
+            std::hint::black_box(Listing::new(&scan, fullest, sort, None));
             Ok(())
         })?;
     }
@@ -205,8 +236,10 @@ fn measure(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         found = (analysis.projects.len(), analysis.findings.len());
         Ok(())
     })?;
+    let database = compare(&mut out, &scan, fullest)?;
     writeln!(out, "\nmost tiles in a map: {most_tiles}")?;
     writeln!(out, "projects: {}, findings: {}", found.0, found.1)?;
+    writeln!(out, "database left at {}", database.display())?;
     Ok(())
 }
 

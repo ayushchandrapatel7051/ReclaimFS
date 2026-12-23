@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use super::{Entry, Mounted, NamePattern};
@@ -72,6 +73,36 @@ impl Boundaries {
         }
     }
 
+    /// A hash of what the options leave out below the scanned directory, whatever its order.
+    pub(super) fn left_out(&self) -> [u8; 32] {
+        // Written in one way: a path that does not exist can still end in a slash, for example.
+        let paths: Vec<PathBuf> = self
+            .excluded
+            .iter()
+            .map(|path| path.components().collect())
+            .collect();
+        let paths = paths.iter().map(|path| path.as_os_str().as_bytes());
+        let names = self
+            .excluded_names
+            .iter()
+            .map(|pattern| pattern.as_str().as_bytes());
+        let mut hasher = blake3::Hasher::new();
+        for (list, mut entries) in [
+            (b"path", paths.collect::<Vec<_>>()),
+            (b"name", names.collect()),
+        ] {
+            entries.sort_unstable();
+            entries.dedup();
+            for entry in entries {
+                hasher.update(list);
+                // With its length, so that two entries are never taken for one.
+                hasher.update(&(entry.len() as u64).to_le_bytes());
+                hasher.update(entry);
+            }
+        }
+        *hasher.finalize().as_bytes()
+    }
+
     /// What is mounted at `path`, if it is a mount point inside the scanned directory.
     pub(super) fn mounted(&self, path: &Path) -> Option<&Mounted> {
         self.mount_points.get(path)
@@ -116,6 +147,54 @@ mod tests {
 
     fn of(boundaries: &Boundaries, parent: &str, name: &str, entry: Entry) -> Option<Boundary> {
         boundaries.of(Path::new(parent), OsStr::new(name), &entry)
+    }
+
+    /// The hash of what these exclusions leave out below `root`.
+    fn left_out(root: &str, paths: &[&str], names: &[&str]) -> [u8; 32] {
+        let names = names.iter().map(|name| name.parse().unwrap()).collect();
+        let excluded = paths.iter().map(PathBuf::from);
+        Boundaries::new(Path::new(root), 1, [], excluded, names).left_out()
+    }
+
+    #[test]
+    fn the_same_exclusions_have_the_same_hash_however_they_are_written() {
+        let expected = left_out("/data", &["/data/a", "/data/b"], &["*.iso", "tmp"]);
+        for (paths, names) in [
+            (&["/data/b", "/data/a"][..], &["tmp", "*.iso"][..]),
+            (&["/data/a", "/data/b", "/data/a"], &["*.iso", "tmp", "tmp"]),
+            (&["/data/a/", "/data/./b"], &["*.iso", "tmp"]),
+            // Outside the scanned directory, or the directory itself, they leave out nothing.
+            (
+                &["/data/a", "/data/b", "/other", "/data", "/"],
+                &["*.iso", "tmp"],
+            ),
+        ] {
+            assert_eq!(
+                left_out("/data", paths, names),
+                expected,
+                "{paths:?} {names:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_exclusions_have_another_hash() {
+        // With an empty root, a relative path can have the same text as a name.
+        let lists: [(&[&str], &[&str]); 8] = [
+            (&[], &[]),
+            (&["a"], &[]),
+            (&[], &["a"]),
+            (&["a"], &["a"]),
+            (&["ab"], &[]),
+            (&["a", "b"], &[]),
+            (&[], &["ab"]),
+            (&[], &["a", "b"]),
+        ];
+        let hashes: HashSet<_> = lists
+            .iter()
+            .map(|(paths, names)| left_out("", paths, names))
+            .collect();
+        assert_eq!(hashes.len(), lists.len());
     }
 
     #[test]

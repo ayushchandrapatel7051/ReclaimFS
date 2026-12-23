@@ -4,6 +4,7 @@
 
 mod analysis;
 mod duplicates;
+mod history;
 mod results;
 
 use std::collections::HashMap;
@@ -27,6 +28,9 @@ use crate::settings::{SettingsReport, UserSettings};
 
 pub(crate) use crate::scans::analysis::AnalysisReport;
 pub(crate) use crate::scans::duplicates::DuplicateEvent;
+#[cfg(test)]
+pub(crate) use crate::scans::history::Place;
+pub(crate) use crate::scans::history::{ComparisonReport, History, ScannedFolder};
 
 /// How many of the largest entries a report lists.
 const LARGEST_ENTRIES: usize = 10;
@@ -147,15 +151,16 @@ impl Scans {
         Ok(self.settings.change(|file| file.keep(&path))?)
     }
 
-    /// Remembers a folder that the user picked.
+    /// Remembers a folder that can be scanned. A folder that is known keeps its id.
     pub(crate) fn add_root(&self, path: PathBuf) -> ScanRoot {
         let display = path.to_string_lossy().into_owned();
         let mut registry = self.lock();
-        registry.roots.push(path);
-        ScanRoot {
-            id: registry.roots.len() - 1,
-            path: display,
-        }
+        let known = registry.roots.iter().position(|root| *root == path);
+        let id = known.unwrap_or_else(|| {
+            registry.roots.push(path);
+            registry.roots.len() - 1
+        });
+        ScanRoot { id, path: display }
     }
 
     /// Scans a picked folder on a thread of its own and returns the id of the scan.
@@ -282,10 +287,12 @@ fn run(
     let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
         scan_root(root, root_readable, settings, cancel, &mut emit)
     }));
+    let mut unsaved = None;
     let last = match outcome {
         Ok(Ok((scan, report))) => {
             // Before the event, because the UI asks about the result as soon as it has it.
-            reservation.scans.results.keep(reservation.id, scan);
+            let kept = reservation.scans.results.keep(reservation.id, scan);
+            unsaved = Some((kept, unix_seconds()));
             finished(reservation.id, report)
         }
         Ok(Err(Stopped::Cancelled)) => ScanEvent::Cancelled,
@@ -294,10 +301,16 @@ fn run(
             error: CommandError::new(ErrorCode::ScanFailed, "the scan stopped unexpectedly"),
         },
     };
+    let scans = reservation.scans.clone();
     // Before the last event, so that the UI can start the next scan as soon as it has it.
     drop(reservation);
     // There is nothing left to cancel if this cannot be delivered.
     emit(last);
+    // After the event, so that the result does not wait for the database.
+    if let Some((unsaved, ended_at)) = unsaved {
+        let saved = scans.save(&unsaved.scan, ended_at);
+        unsaved.end(saved);
+    }
 }
 
 fn finished(scan_id: u64, mut report: ScanReport) -> ScanEvent {

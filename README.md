@@ -12,7 +12,7 @@ ReclaimFS is an open source storage analyser for developers, AI engineers and an
 
 ## Status
 
-**Pre-alpha.** Today ReclaimFS lists your volumes, measures a folder of your choice, finds its largest files and files with the same content, and recognises projects with what can be rebuilt, such as `node_modules` and build output. It does so in the terminal and in a desktop window, which also shows what fills the folder as a list next to a treemap. The totals match GNU `du` to the byte. Next it learns to compare scans, so it can tell what grew.
+**Pre-alpha.** Today ReclaimFS lists your volumes, measures a folder of your choice, finds its largest files and files with the same content, and recognises projects with what can be rebuilt, such as `node_modules` and build output. It remembers every scan and shows what has grown since. It does so in the terminal and in a desktop window, which also shows what fills the folder as a list next to a treemap. The totals match GNU `du` to the byte. Next it learns to remove what you approve, with a preview and a way back.
 
 It cannot delete anything. Cleanup arrives later, and it will always show a preview and ask first. [docs/SAFETY.md](docs/SAFETY.md) has the rules.
 
@@ -39,6 +39,7 @@ cargo run --release -p reclaimfs-cli -- scan ~/Downloads
 cargo run --release -p reclaimfs-cli -- large ~ --min-size 500M
 cargo run --release -p reclaimfs-cli -- projects ~
 cargo run --release -p reclaimfs-cli -- duplicates ~
+cargo run --release -p reclaimfs-cli -- snapshots
 ```
 
 The desktop app also needs Node.js 22 (22.22.2 or later), 24 (24.15 or later), or 26 and newer, plus the WebKitGTK headers. On Debian or Ubuntu:

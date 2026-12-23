@@ -9,12 +9,16 @@
  * - `cached`: how many files the fullest folder holds
  * - `pairs`: how many more groups of duplicates there are
  * - `keep`: a folder that the user keeps already
+ * - `earlier`: how many earlier scans of the folder there are, at most 12
+ * - `folders`: how many folders were scanned before, at most 6, in place of the one of the disk
+ * - `problem`: why a scan could not be saved for later comparisons
+ * - `snapshots`: `off` if the settings say that scans are not saved
  * - `volumes`: `none` or `error`
  * - `fail`: a command that rejects every call, for example `get_children`
  * - `code`: the error code of that rejection, for example `unknown_scan`
  */
 import type { ErrorCode } from "@/bindings";
-import { installBackend, VOLUMES, type BackendOptions } from "./backend";
+import { installBackend, SCANNED, VOLUMES, type BackendOptions } from "./backend";
 import { inventedDisk } from "./disk";
 
 const parameters = new URLSearchParams(window.location.search);
@@ -42,9 +46,17 @@ function failing(): BackendOptions["failing"] {
 }
 
 const kept = parameters.get("keep");
+const folders = parameters.get("folders");
 
 installBackend({
-  settings: { exclude: ["/data/backups/old", "*.iso"], keep: kept === null ? [] : [kept] },
+  settings: {
+    exclude: ["/data/backups/old", "*.iso"],
+    keep: kept === null ? [] : [kept],
+    snapshots: parameters.get("snapshots") !== "off",
+  },
+  earlier: number("earlier", 12),
+  ...(folders !== null && { scanned: SCANNED.slice(0, Number(folders)) }),
+  problem: parameters.get("problem"),
   disk: inventedDisk(number("cached", 100_000), number("pairs", 0)),
   volumes: volumes(),
   scanMs: number("scan", 800),

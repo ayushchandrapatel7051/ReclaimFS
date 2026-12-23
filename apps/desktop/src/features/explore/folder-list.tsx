@@ -8,8 +8,9 @@ import {
   type KeyboardEvent,
   type Ref,
 } from "react";
-import type { Item, Sort, SortKey } from "@/bindings";
+import type { Change, Item, Sort, SortKey } from "@/bindings";
 import { formatBytes, formatCount, formatDate, formatShare } from "@/lib/format";
+import { changeNote, changeText } from "./change";
 import { EntryIcon, reasonWithoutSize } from "./entry";
 import type { Location } from "./location";
 import { itemAt, type Listing, type useListing } from "./use-listing";
@@ -29,24 +30,63 @@ const ASSUMED_HEIGHT = 600;
 
 /** The narrow list has name, size and the button to open. Files and date join as it widens. */
 // WebKitGTK lays the scroll bar over the right 21 pixels of the list, and it takes the clicks there.
-const COLUMNS =
-  "grid grid-cols-[minmax(0,1fr)_9rem_1.5rem] items-center gap-x-3 pr-5.5 pl-3 " +
-  "@[30rem]:grid-cols-[minmax(0,1fr)_9rem_4.5rem_1.5rem] " +
-  "@[35rem]:grid-cols-[minmax(0,1fr)_9rem_4.5rem_6.5rem_1.5rem]";
-const FILES_CELL = "hidden text-right tabular-nums @[30rem]:block";
-const CHANGED_CELL = "hidden text-right tabular-nums @[35rem]:block";
+const PLAIN = {
+  row:
+    "grid grid-cols-[minmax(0,1fr)_9rem_1.5rem] items-center gap-x-3 pr-5.5 pl-3 " +
+    "@[30rem]:grid-cols-[minmax(0,1fr)_9rem_4.5rem_1.5rem] " +
+    "@[35rem]:grid-cols-[minmax(0,1fr)_9rem_4.5rem_6.5rem_1.5rem]",
+  files: "hidden text-right tabular-nums @[30rem]:block",
+  filesHeader: "hidden justify-end @[30rem]:flex",
+  modified: "hidden text-right tabular-nums @[35rem]:block",
+  modifiedHeader: "hidden justify-end @[35rem]:flex",
+  share: "w-10 shrink-0 text-right text-muted-foreground",
+  reason: "@[30rem]:col-span-2 @[35rem]:col-span-3",
+};
 
-const HEADERS: { key: SortKey; label: string; className: string }[] = [
-  { key: "name", label: "Name", className: "min-w-0" },
-  { key: "size", label: "Size", className: "flex justify-end" },
-  { key: "files", label: "Files", className: "hidden justify-end @[30rem]:flex" },
-  { key: "modified", label: "Changed", className: "hidden justify-end @[35rem]:flex" },
-];
+/**
+ * While comparing, the change matters more than files and date, which join later. The narrowest list
+ * also leaves out the share, so that names stay readable.
+ */
+const COMPARING: typeof PLAIN = {
+  row:
+    "grid grid-cols-[minmax(0,1fr)_4.75rem_5.75rem_1.5rem] items-center gap-x-2 pr-5.5 pl-3 " +
+    "@[26rem]:grid-cols-[minmax(0,1fr)_8rem_6.5rem_1.5rem] @[26rem]:gap-x-3 " +
+    "@[34rem]:grid-cols-[minmax(0,1fr)_8.5rem_6.5rem_4.5rem_1.5rem] " +
+    "@[41rem]:grid-cols-[minmax(0,1fr)_9rem_6.5rem_4.5rem_6.5rem_1.5rem]",
+  files: "hidden text-right tabular-nums @[34rem]:block",
+  filesHeader: "hidden justify-end @[34rem]:flex",
+  modified: "hidden text-right tabular-nums @[41rem]:block",
+  modifiedHeader: "hidden justify-end @[41rem]:flex",
+  share: "hidden w-10 shrink-0 text-right text-muted-foreground @[26rem]:block",
+  reason: "col-span-2 @[34rem]:col-span-3 @[41rem]:col-span-4",
+};
+
+/** `moment` is when the earlier scan was made, `null` without one. */
+function headers(moment: string | null): { key: SortKey; label: string; className: string }[] {
+  const columns = moment === null ? PLAIN : COMPARING;
+  const change = { key: "change", label: "Change", className: "flex justify-end" } as const;
+  return [
+    { key: "name", label: "Name", className: "min-w-0" },
+    { key: "size", label: "Size", className: "flex justify-end" },
+    ...(moment === null ? [] : [change]),
+    { key: "files", label: "Files", className: columns.filesHeader },
+    // Next to "Change", the word "Changed" would be taken for the same thing.
+    {
+      key: "modified",
+      label: moment === null ? "Changed" : "Modified",
+      className: columns.modifiedHeader,
+    },
+  ];
+}
 
 interface FolderListProps {
   listing: Listing;
   /** Whether `listing` is the folder that is open. If not, it is about to be replaced. */
   current: boolean;
+  /** Whether the next one is on its way. */
+  busy: boolean;
+  /** When the scan was made that `listing` is compared with. `null` if it is not compared. */
+  comparedWith: string | null;
   sort: Sort;
   onSort: (sort: Sort) => void;
   load: ReturnType<typeof useListing>["load"];
@@ -56,7 +96,9 @@ interface FolderListProps {
 }
 
 export function FolderList(props: FolderListProps) {
-  const { listing, current, sort, onSort, load, location, onNavigate, onUp } = props;
+  const { listing, current, busy, sort, onSort, load, location, onNavigate, onUp } = props;
+  const { comparedWith } = props;
+  const columns = comparedWith === null ? PLAIN : COMPARING;
   const { total, directory, positions } = listing;
   const grid = useRef<HTMLDivElement>(null);
   const activeRow = useRef<HTMLDivElement>(null);
@@ -216,7 +258,7 @@ export function FolderList(props: FolderListProps) {
         role="grid"
         aria-label={`Contents of ${directory.name}`}
         aria-rowcount={total + 1}
-        aria-busy={!current}
+        aria-busy={busy}
         tabIndex={total === 0 ? 0 : -1}
         onKeyDown={onKeyDown}
         onScroll={(event) => {
@@ -228,8 +270,8 @@ export function FolderList(props: FolderListProps) {
         className={`relative min-h-0 overflow-x-hidden overflow-y-auto text-sm transition-opacity delay-150 focus-visible:outline-2 focus-visible:-outline-offset-2 aria-busy:opacity-60 ${total === 0 ? "flex-none" : "flex-1"}`}
       >
         <div role="rowgroup" className="sticky top-0 z-10 border-b bg-background">
-          <div role="row" aria-rowindex={1} className={`${COLUMNS} h-9`}>
-            {HEADERS.map(({ key, label, className }) => (
+          <div role="row" aria-rowindex={1} className={`${columns.row} h-9`}>
+            {headers(comparedWith).map(({ key, label, className }) => (
               <div
                 key={key}
                 role="columnheader"
@@ -271,6 +313,7 @@ export function FolderList(props: FolderListProps) {
                   index={index}
                   top={top - offset + index * ROW_HEIGHT}
                   whole={directory.allocatedBytes}
+                  comparedWith={comparedWith}
                   tabStop={index === active}
                   selected={item !== undefined && item.id === selected}
                   onFocus={() => {
@@ -313,6 +356,7 @@ interface RowProps {
   top: number;
   /** The size of the open folder. */
   whole: number;
+  comparedWith: string | null;
   tabStop: boolean;
   selected: boolean;
   onFocus: () => void;
@@ -321,7 +365,8 @@ interface RowProps {
 }
 
 function Row(props: RowProps) {
-  const { rowRef, item, index, top, whole, tabStop, selected } = props;
+  const { rowRef, item, index, top, whole, comparedWith, tabStop, selected } = props;
+  const columns = comparedWith === null ? PLAIN : COMPARING;
   return (
     <div
       ref={rowRef}
@@ -337,10 +382,10 @@ function Row(props: RowProps) {
       }}
       onDoubleClick={props.onOpen}
       style={{ top }}
-      className={`${COLUMNS} absolute inset-x-0 h-9 cursor-default select-none hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 aria-selected:bg-primary/15 aria-selected:shadow-[inset_3px_0_0_var(--primary)] forced-colors:aria-selected:bg-[Highlight] forced-colors:aria-selected:text-[HighlightText] forced-colors:aria-selected:forced-color-adjust-none`}
+      className={`${columns.row} absolute inset-x-0 h-9 cursor-default select-none hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 aria-selected:bg-primary/15 aria-selected:shadow-[inset_3px_0_0_var(--primary)] forced-colors:aria-selected:bg-[Highlight] forced-colors:aria-selected:text-[HighlightText] forced-colors:aria-selected:forced-color-adjust-none`}
     >
       {item ? (
-        <Cells item={item} whole={whole} onOpen={props.onOpen} />
+        <Cells item={item} whole={whole} comparedWith={comparedWith} onOpen={props.onOpen} />
       ) : (
         <div role="gridcell" className="col-span-full">
           <span className="sr-only">Loading</span>
@@ -351,7 +396,15 @@ function Row(props: RowProps) {
   );
 }
 
-function Cells({ item, whole, onOpen }: { item: Item; whole: number; onOpen: () => void }) {
+interface CellsProps {
+  item: Item;
+  whole: number;
+  comparedWith: string | null;
+  onOpen: () => void;
+}
+
+function Cells({ item, whole, comparedWith, onOpen }: CellsProps) {
+  const columns = comparedWith === null ? PLAIN : COMPARING;
   const reason = reasonWithoutSize(item);
   const atLeast = !item.complete && (
     <>
@@ -386,9 +439,7 @@ function Cells({ item, whole, onOpen }: { item: Item; whole: number; onOpen: () 
                 {atLeast}
                 {formatBytes(item.allocatedBytes)}
               </span>
-              <span className="w-10 shrink-0 text-right text-muted-foreground">
-                {formatShare(item.allocatedBytes, whole)}
-              </span>
+              <span className={columns.share}>{formatShare(item.allocatedBytes, whole)}</span>
             </div>
             <div
               aria-hidden
@@ -400,7 +451,8 @@ function Cells({ item, whole, onOpen }: { item: Item; whole: number; onOpen: () 
               />
             </div>
           </div>
-          <div role="gridcell" className={FILES_CELL}>
+          {comparedWith !== null && <ChangeCell change={item.change} moment={comparedWith} />}
+          <div role="gridcell" className={columns.files}>
             {item.kind === "directory" && (
               <>
                 {atLeast}
@@ -408,7 +460,7 @@ function Cells({ item, whole, onOpen }: { item: Item; whole: number; onOpen: () 
               </>
             )}
           </div>
-          <div role="gridcell" className={`${CHANGED_CELL} text-muted-foreground`}>
+          <div role="gridcell" className={`${columns.modified} text-muted-foreground`}>
             {formatDate(item.modified)}
           </div>
         </>
@@ -417,7 +469,7 @@ function Cells({ item, whole, onOpen }: { item: Item; whole: number; onOpen: () 
         <div
           role="gridcell"
           title={reason}
-          className="line-clamp-2 text-right text-xs/4 wrap-anywhere text-muted-foreground @[30rem]:col-span-2 @[35rem]:col-span-3"
+          className={`line-clamp-2 text-right text-xs/4 wrap-anywhere text-muted-foreground ${columns.reason}`}
         >
           {reason}
         </div>
@@ -443,5 +495,35 @@ function Cells({ item, whole, onOpen }: { item: Item; whole: number; onOpen: () 
         )}
       </div>
     </>
+  );
+}
+
+/** A sign tells growth from loss, so that it does not take colour to see it. */
+function ChangeCell({ change, moment }: { change: Change | null; moment: string }) {
+  const text = changeText(change);
+  const note = changeNote(change, moment);
+  const about = change?.type === "known" && !change.exact;
+  const quiet = text === null || (change?.type === "known" && change.bytes === 0);
+  return (
+    <div
+      role="gridcell"
+      title={note}
+      className={`text-right whitespace-nowrap tabular-nums ${quiet ? "text-muted-foreground" : ""}`}
+    >
+      {about && (
+        <>
+          <span aria-hidden>≈ </span>
+          <span className="sr-only">about </span>
+        </>
+      )}
+      {text ?? (
+        <>
+          <span aria-hidden>—</span>
+          <span className="sr-only">{note.toLowerCase()}</span>
+        </>
+      )}
+      {/* A title is not read out. */}
+      {(about || change?.type === "new") && <span className="sr-only">. {note}</span>}
+    </div>
   );
 }

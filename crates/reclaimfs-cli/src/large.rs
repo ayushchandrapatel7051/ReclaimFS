@@ -50,7 +50,7 @@ pub(crate) fn run(args: &LargeArgs) -> Result<ExitCode, CliError> {
             write_table(out, report, args.min_size, args.top, &found)
         }
     };
-    scan::run_and_print(&args.target, 0, args.json, nothing_more, print)
+    scan::run_and_print(&args.target, 0, args.json, false, nothing_more, print)
 }
 
 /// The identifiers of the core are left out: they mean nothing outside this process.

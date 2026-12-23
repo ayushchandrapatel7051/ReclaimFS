@@ -14,6 +14,7 @@ import { formatTime } from "@/lib/format";
 import { AppearanceChoice } from "./appearance-choice";
 import { Largest } from "./largest";
 import { LastScan } from "./last-scan";
+import { ScannedFolders, useScannedFolders } from "./scanned-folders";
 
 interface OverviewPageProps {
   lastScan: FinishedScan | null;
@@ -45,6 +46,7 @@ export function OverviewPage({
   const { reading, error, loading, refresh } = useVolumes();
   const volumes = reading?.volumes ?? [];
   const lastScanId = useId();
+  const folders = useScannedFolders(lastScan === null);
 
   let title = "Reading volumes…";
   if (reading) title = count(volumes);
@@ -116,36 +118,42 @@ export function OverviewPage({
           lastScan && "md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]",
         )}
       >
-        <section
-          aria-labelledby={lastScanId}
-          // Without a scan it is one sentence, which reads best before the volumes.
-          className={cn("min-w-0", lastScan ? "md:order-last" : "-mb-2")}
-        >
-          <h2
-            id={lastScanId}
-            className={lastScan ? "mb-1 text-sm font-semibold text-muted-foreground" : "sr-only"}
+        {/* Gives way to the folders scanned before, which come after the volumes. */}
+        {(lastScan !== null || folders.length === 0) && (
+          <section
+            aria-labelledby={lastScanId}
+            // Without a scan it is one sentence, which reads best before the volumes.
+            className={cn("min-w-0", lastScan ? "md:order-last" : "-mb-2")}
           >
-            Last scan
-          </h2>
-          {lastScan ? (
-            <LastScan
-              key={lastScan.scanId}
-              scan={lastScan}
-              onOpen={() => {
-                onOpenResult();
-              }}
-              onShowProjects={() => {
-                onOpenResult("projects");
-              }}
-              onScan={onScan}
-            />
-          ) : (
-            <p className="max-w-prose text-pretty">
-              Scan a folder to see which folders and files take up its space. Nothing is changed or
-              deleted.
-            </p>
-          )}
-        </section>
+            <h2
+              id={lastScanId}
+              className={lastScan ? "mb-1 text-sm font-semibold text-muted-foreground" : "sr-only"}
+            >
+              Last scan
+            </h2>
+            {lastScan ? (
+              <LastScan
+                key={lastScan.scanId}
+                scan={lastScan}
+                onOpen={() => {
+                  onOpenResult();
+                }}
+                onShowProjects={() => {
+                  onOpenResult("projects");
+                }}
+                onShowChanges={() => {
+                  onOpenResult("changes");
+                }}
+                onScan={onScan}
+              />
+            ) : (
+              <p className="max-w-prose text-pretty">
+                Scan a folder to see which folders and files take up its space. Nothing is changed
+                or deleted.
+              </p>
+            )}
+          </section>
+        )}
 
         {/* Below each other, a line shows where the last scan ends and the volumes begin. */}
         <div className={cn("min-w-0", lastScan && "max-md:border-t max-md:pt-6")}>
@@ -162,6 +170,12 @@ export function OverviewPage({
             </div>
           )}
         </div>
+
+        {folders.length > 0 && (
+          <div className="min-w-0 border-t pt-6">
+            <ScannedFolders folders={folders} onScan={onScan} />
+          </div>
+        )}
       </div>
 
       <footer className="mt-auto flex flex-wrap items-end justify-between gap-x-8 gap-y-3 pt-6">

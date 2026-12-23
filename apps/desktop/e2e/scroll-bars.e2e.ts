@@ -44,6 +44,10 @@ for (const width of [1000, 400]) {
     await expect(list(page, "checkpoints")).toBeVisible();
     await expectButtonsFree(page);
 
+    await tab(page, "Changes").click();
+    await expect(page.getByRole("heading", { name: "What has grown" })).toBeVisible();
+    await expectButtonsFree(page);
+
     await tab(page, "Large files").click();
     await expect(page.getByRole("table", { name: "Large files" })).toBeVisible();
     await expectButtonsFree(page);
@@ -77,7 +81,14 @@ test("the mouse wheel moves a long path", async ({ page }) => {
   await expect(first).toBeInViewport({ ratio: 1 });
 });
 
-for (const name of ["Folders", "Projects", "Large files", "Duplicates", "About this scan"]) {
+for (const name of [
+  "Folders",
+  "Changes",
+  "Projects",
+  "Large files",
+  "Duplicates",
+  "About this scan",
+]) {
   test(`the page itself never scrolls with ${name} open`, async ({ page }) => {
     await page.setViewportSize({ width: 1000, height: 600 });
     await openResultOf(page, { pairs: "40" });
@@ -85,6 +96,9 @@ for (const name of ["Folders", "Projects", "Large files", "Duplicates", "About t
     if (name === "Duplicates") {
       await button(page, "Look for duplicates").click();
       await expect(button(page, "Search again")).toBeVisible();
+    }
+    if (name === "Changes") {
+      await expect(page.getByRole("heading", { name: "Earlier scans" })).toBeVisible();
     }
     if (name === "Projects") {
       await button(page, "web-app").click();

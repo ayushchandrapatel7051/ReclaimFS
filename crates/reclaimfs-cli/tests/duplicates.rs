@@ -344,7 +344,8 @@ fn without_a_place_for_the_database_the_search_works_and_warns() {
     assert_eq!(
         stderr(&output),
         "reclaimfs: the next search has to read the same files again: could not find the home \
-         directory\n"
+         directory\n\
+         reclaimfs: this scan was not remembered: could not find the home directory\n"
     );
     assert!(output.stdout.starts_with(b"2 groups "));
 
@@ -366,7 +367,8 @@ fn a_database_that_cannot_be_created_is_no_reason_to_stop() {
         message.starts_with("reclaimfs: the next search has to read the same files again: "),
         "{message}"
     );
-    assert_eq!(message.lines().count(), 1, "{message}");
+    // One line for the search, one for the scan that was not remembered.
+    assert_eq!(message.lines().count(), 2, "{message}");
     assert!(output.stdout.starts_with(b"2 groups "));
 }
 

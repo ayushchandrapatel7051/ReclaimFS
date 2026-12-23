@@ -1,9 +1,13 @@
 import { CircleAlert } from "lucide-react";
 import { useState } from "react";
-import type { Crumb, Sort } from "@/bindings";
+import type { Crumb, History, SnapshotId, Sort } from "@/bindings";
 import { Failure } from "@/components/failure";
+import { Notice } from "@/components/notice";
+import { Button } from "@/components/ui/button";
+import { momentOf } from "@/features/history/describe";
 import { Treemap } from "@/features/treemap/treemap";
 import { formatQuantity } from "@/lib/format";
+import { CompareChoice } from "./compare-choice";
 import { FolderList } from "./folder-list";
 import { SCANNED_FOLDER, type Location } from "./location";
 import { PathBar } from "./path-bar";
@@ -13,17 +17,48 @@ export interface ExploreViewProps {
   scanId: number;
   location: Location;
   onNavigate: (location: Location) => void;
+  /** The earlier scans that this one can be compared with. */
+  history: History | null;
+  /** The snapshot that every size is compared with. */
+  since: SnapshotId | null;
+  onSince: (since: SnapshotId | null) => void;
+  /** The snapshot does not exist any more, and the user knows. */
+  onGone: (snapshot: SnapshotId) => void;
 }
 
 type View = "list" | "map";
+
+const BY_SIZE: Sort = { key: "size", descending: true };
+/** Largest growth first. */
+const BY_CHANGE: Sort = { key: "change", descending: true };
 
 /** The choice between list and map of the result that was last shown. It outlives the tab. */
 let chosen: { scanId: number; view: View } | null = null;
 
 /** The folder explorer: the path, the list of the open folder, and the map next to it. */
-export function ExploreView({ scanId, location, onNavigate }: ExploreViewProps) {
-  const [sort, setSort] = useState<Sort>({ key: "size", descending: true });
-  const { listing, current, error, load, retry } = useListing(scanId, location.directory, sort);
+export function ExploreView(props: ExploreViewProps) {
+  const { scanId, location, onNavigate, history, since, onSince, onGone } = props;
+  const [sort, setSort] = useState(since === null ? BY_SIZE : BY_CHANGE);
+  /** What `since` was, and the order to go back to when comparing ends. */
+  const [compared, setCompared] = useState({ since, before: BY_SIZE });
+  if (compared.since !== since) {
+    setCompared({ since, before: compared.since === null ? sort : compared.before });
+    if (compared.since === null) setSort(BY_CHANGE);
+    else if (since === null) setSort(compared.before);
+  }
+  const { listing, current, error, load, retry } = useListing(
+    scanId,
+    location.directory,
+    sort,
+    since,
+  );
+  /** The snapshot that the map found to be gone. */
+  const [goneForMap, setGoneForMap] = useState<SnapshotId | null>(null);
+  const gone = since !== null && (error?.code === "unknown_snapshot" || goneForMap === since);
+  const momentFor = (id: SnapshotId) => {
+    const snapshot = history?.snapshots.find((one) => one.id === id);
+    return snapshot ? momentOf(snapshot) : "the earlier scan";
+  };
   const [view, setView] = useState<View>(() => (chosen?.scanId === scanId ? chosen.view : "list"));
   const [start] = useState(location.directory);
   const [moved, setMoved] = useState(false);
@@ -54,12 +89,19 @@ export function ExploreView({ scanId, location, onNavigate }: ExploreViewProps) 
 
   return (
     <div className="@container flex h-full min-h-72 min-w-0 flex-col">
-      <div className="flex min-h-10 items-center gap-3 border-b">
+      {/* A narrow view has no room for the choice next to the path, so it gets its own line. */}
+      <div className="flex min-h-10 flex-wrap items-center gap-x-3 border-b">
         <PathBar
           crumbs={crumbs}
           // After a failure the last folder is not the open one, and has to stay a way back.
           current={error === null && open ? open.id : location.directory}
           onOpen={openCrumb}
+        />
+        <CompareChoice
+          history={history}
+          since={since}
+          onSince={onSince}
+          className="order-last flex basis-full py-1 @min-[45rem]:order-none @min-[45rem]:basis-auto"
         />
         <div
           role="group"
@@ -93,7 +135,23 @@ export function ExploreView({ scanId, location, onNavigate }: ExploreViewProps) 
           : ""}
       </p>
 
-      {error !== null && !current ? (
+      {gone && (
+        <Notice role="alert" className="border-b p-3">
+          <p>This earlier scan was removed, so there is nothing to compare with.</p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-2"
+            onClick={() => {
+              onGone(since);
+            }}
+          >
+            Stop comparing
+          </Button>
+        </Notice>
+      )}
+
+      {error !== null && !current && error.code !== "unknown_snapshot" ? (
         <Failure
           error={error}
           what="The folder could not be shown."
@@ -101,7 +159,7 @@ export function ExploreView({ scanId, location, onNavigate }: ExploreViewProps) 
           className="p-3"
         />
       ) : !listing ? (
-        <p className="p-3 text-muted-foreground">Reading the folder…</p>
+        !gone && <p className="p-3 text-muted-foreground">Reading the folder…</p>
       ) : (
         // In a narrow view both lie on top of each other, so that each keeps its size and scroll
         // position while it is hidden.
@@ -118,6 +176,8 @@ export function ExploreView({ scanId, location, onNavigate }: ExploreViewProps) 
             <FolderList
               listing={listing}
               current={current}
+              busy={!current && !gone}
+              comparedWith={listing.since === null ? null : momentFor(listing.since)}
               sort={sort}
               onSort={setSort}
               load={load}
@@ -125,7 +185,7 @@ export function ExploreView({ scanId, location, onNavigate }: ExploreViewProps) 
               onNavigate={onNavigate}
               onUp={up}
             />
-            {error !== null && (
+            {error !== null && error.code !== "unknown_snapshot" && (
               <Failure
                 error={error}
                 what="The rest could not be shown."
@@ -140,6 +200,9 @@ export function ExploreView({ scanId, location, onNavigate }: ExploreViewProps) 
             <Treemap
               scanId={scanId}
               location={location}
+              since={since}
+              momentFor={momentFor}
+              onGone={setGoneForMap}
               name={listing.directory.name}
               onNavigate={onNavigate}
               onUp={up}

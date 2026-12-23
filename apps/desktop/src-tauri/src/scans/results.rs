@@ -4,11 +4,12 @@
 //! Sorting, searching and dropping happen outside it.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use reclaimfs_core::detect::{Analysis, Cancelled};
-use reclaimfs_core::explore::{self, DirectoryPage, LargeFiles, Listing, Sort, Tile};
+use reclaimfs_core::explore::{self, DirectoryPage, LargeFiles, Listing, Sort, SortKey, Tile};
 use reclaimfs_core::scan::{CancelToken, Scan};
+use reclaimfs_core::snapshots::{Since, SnapshotId};
 use reclaimfs_core::tree::{Kind, NodeId, NodeRef};
 
 use crate::error::{CommandError, ErrorCode};
@@ -42,9 +43,45 @@ struct Kept {
     search: Option<Arc<Search>>,
     /// What the last search that finished has found.
     found: Option<Arc<Found>>,
+    /// Set once the result is saved, which is after it can be asked about.
+    saved: Arc<OnceLock<Saved>>,
+    /// The snapshot that the result is compared with, being read or read.
+    since: Option<(SnapshotId, Arc<SinceCell>)>,
 }
 
-type ListingKey = (NodeId, Sort);
+/// The snapshot that the result was saved as, or why it could not be saved. `None` if the settings say
+/// that scans are not saved.
+pub(super) type Saved = Result<Option<SnapshotId>, CommandError>;
+
+/// Filled by the first who asks. The others wait for it.
+type SinceCell = OnceLock<Result<Arc<Since>, CommandError>>;
+
+/// A kept result that still has to be saved. Dropping it without an end, as a panic does, ends the
+/// wait for it with a failure.
+pub(super) struct Unsaved {
+    pub(super) scan: Arc<Scan>,
+    saved: Arc<OnceLock<Saved>>,
+}
+
+impl Unsaved {
+    /// Does nothing to the answers of a result that was replaced meanwhile.
+    pub(super) fn end(self, saved: Saved) {
+        let _ = self.saved.set(saved);
+    }
+}
+
+impl Drop for Unsaved {
+    fn drop(&mut self) {
+        // Does nothing after `end`.
+        let _ = self.saved.set(Err(CommandError::new(
+            ErrorCode::HistoryUnavailable,
+            "saving this scan stopped unexpectedly",
+        )));
+    }
+}
+
+/// The order depends on the snapshot only if it is by change.
+type ListingKey = (NodeId, Sort, Option<SnapshotId>);
 
 /// A result and what a search has found in it.
 type Searched = (Arc<Scan>, Arc<Found>);
@@ -56,39 +93,50 @@ impl Results {
     }
 
     /// Replaces the kept result.
-    pub(super) fn keep(&self, scan_id: u64, scan: Scan) {
+    pub(super) fn keep(&self, scan_id: u64, scan: Scan) -> Unsaved {
+        let unsaved = Unsaved {
+            scan: Arc::new(scan),
+            saved: Arc::default(),
+        };
         let kept = Kept {
             scan_id,
-            scan: Arc::new(scan),
+            scan: Arc::clone(&unsaved.scan),
             listings: Vec::new(),
             analysis: None,
             cancel: CancelToken::default(),
             search: None,
             found: None,
+            saved: Arc::clone(&unsaved.saved),
+            since: None,
         };
         let replaced = self.lock().replace(kept);
         if let Some(replaced) = &replaced {
             // Nobody can use what its analysis would find.
             replaced.cancel.cancel();
+            // Nobody waits for the saving of a result that they can no longer ask about.
+            let _ = replaced.saved.set(Err(unknown_scan()));
             if let Some(search) = &replaced.search {
                 search.stop();
             }
         }
         // A statement of its own, so that the lock is released before the old tree is dropped.
         drop(replaced);
+        unsaved
     }
 
-    /// One page of the contents of a directory.
+    /// One page of the contents of a directory, compared with a snapshot if there is one.
     pub(crate) fn children(
         &self,
         scan_id: u64,
         directory: NodeId,
         sort: Sort,
+        since: Option<&Arc<Since>>,
         offset: usize,
         limit: usize,
     ) -> Result<DirectoryPage, CommandError> {
-        let (scan, listing) = self.listing(scan_id, (directory, sort))?;
-        Ok(listing.page(&scan, offset, limit.min(MAX_PAGE_ENTRIES)))
+        let (scan, listing) = self.listing(scan_id, directory, sort, since)?;
+        let limit = limit.min(MAX_PAGE_ENTRIES);
+        Ok(listing.page(&scan, since.map(Arc::as_ref), offset, limit))
     }
 
     /// The position of an entry among the sorted contents of a directory. `None` if it is not
@@ -98,9 +146,10 @@ impl Results {
         scan_id: u64,
         directory: NodeId,
         sort: Sort,
+        since: Option<&Arc<Since>>,
         child: NodeId,
     ) -> Result<Option<usize>, CommandError> {
-        let (_, listing) = self.listing(scan_id, (directory, sort))?;
+        let (_, listing) = self.listing(scan_id, directory, sort, since)?;
         Ok(listing.position(child))
     }
 
@@ -109,9 +158,10 @@ impl Results {
         &self,
         scan_id: u64,
         directory: NodeId,
+        since: Option<&Arc<Since>>,
     ) -> Result<Vec<Tile>, CommandError> {
         let scan = self.scan(scan_id)?;
-        explore::treemap(&scan, directory).ok_or_else(unknown_directory)
+        explore::treemap(&scan, directory, since.map(Arc::as_ref)).ok_or_else(unknown_directory)
     }
 
     /// The files that use at least `min_bytes`.
@@ -247,6 +297,53 @@ impl Results {
             .ok_or_else(unknown_directory)
     }
 
+    /// The result, and the snapshot that it was saved as. This blocks until it is saved.
+    pub(super) fn saved(&self, scan_id: u64) -> Result<(Arc<Scan>, Saved), CommandError> {
+        let (scan, saved) = match &*self.lock() {
+            Some(kept) if kept.scan_id == scan_id => {
+                (Arc::clone(&kept.scan), Arc::clone(&kept.saved))
+            }
+            _ => return Err(unknown_scan()),
+        };
+        match saved.wait() {
+            Err(error) if error.code == ErrorCode::UnknownScan => Err(error.clone()),
+            saved => Ok((scan, saved.clone())),
+        }
+    }
+
+    /// What a snapshot says about the result. `read` runs once, also for callers that ask while it
+    /// runs, and again after it failed or another snapshot was asked for.
+    pub(super) fn since(
+        &self,
+        scan_id: u64,
+        snapshot: SnapshotId,
+        read: impl FnOnce(&Scan) -> Result<Since, CommandError>,
+    ) -> Result<Arc<Since>, CommandError> {
+        let mut guard = self.lock();
+        let Some(kept) = guard.as_mut().filter(|kept| kept.scan_id == scan_id) else {
+            return Err(unknown_scan());
+        };
+        let scan = Arc::clone(&kept.scan);
+        let known = kept.since.as_ref().filter(|(known, _)| *known == snapshot);
+        let (cell, outdated) = if let Some((_, cell)) = known {
+            (Arc::clone(cell), None)
+        } else {
+            let cell = Arc::default();
+            let outdated = kept.since.replace((snapshot, Arc::clone(&cell)));
+            (cell, outdated)
+        };
+        drop(guard);
+        drop(outdated);
+
+        let outcome = cell.get_or_init(|| read(&scan).map(Arc::new)).clone();
+        if outcome.is_err()
+            && let Some(kept) = self.lock().as_mut()
+        {
+            kept.since.take_if(|(_, stored)| Arc::ptr_eq(stored, &cell));
+        }
+        outcome
+    }
+
     pub(super) fn scan(&self, scan_id: u64) -> Result<Arc<Scan>, CommandError> {
         match &*self.lock() {
             Some(kept) if kept.scan_id == scan_id => Ok(Arc::clone(&kept.scan)),
@@ -258,9 +355,13 @@ impl Results {
     fn listing(
         &self,
         scan_id: u64,
-        key: ListingKey,
+        directory: NodeId,
+        sort: Sort,
+        since: Option<&Arc<Since>>,
     ) -> Result<(Arc<Scan>, Arc<Listing>), CommandError> {
         let scan = self.scan(scan_id)?;
+        let since = since.filter(|_| sort.key == SortKey::Change);
+        let key = (directory, sort, since.map(|since| since.snapshot().id));
         let cached = self.lock().as_ref().and_then(|kept| {
             if kept.scan_id != scan_id {
                 return None;
@@ -268,10 +369,13 @@ impl Results {
             let found = kept.listings.iter().find(|(kept_key, _)| *kept_key == key);
             found.map(|(_, listing)| Arc::clone(listing))
         });
-        let listing = match cached {
-            Some(listing) => listing,
+        let listing = if let Some(listing) = cached {
+            listing
+        } else {
             // Two requests can both get here. Each sorts, and the second replaces the first.
-            None => Arc::new(Listing::new(&scan, key.0, key.1).ok_or_else(unknown_directory)?),
+            let since = since.map(Arc::as_ref);
+            let listing = Listing::new(&scan, directory, sort, since);
+            Arc::new(listing.ok_or_else(unknown_directory)?)
         };
         self.remember(scan_id, key, Arc::clone(&listing));
         Ok((scan, listing))
@@ -355,12 +459,12 @@ mod tests {
         let results = scans.results();
         let errors = [
             results
-                .children(scan_id, NodeId::ROOT, BY_NAME, 0, 10)
+                .children(scan_id, NodeId::ROOT, BY_NAME, None, 0, 10)
                 .unwrap_err(),
             results
-                .position(scan_id, NodeId::ROOT, BY_NAME, NodeId::ROOT)
+                .position(scan_id, NodeId::ROOT, BY_NAME, None, NodeId::ROOT)
                 .unwrap_err(),
-            results.treemap(scan_id, NodeId::ROOT).unwrap_err(),
+            results.treemap(scan_id, NodeId::ROOT, None).unwrap_err(),
             results.large_files(scan_id, 0, 10).unwrap_err(),
         ];
         for error in errors {
@@ -371,7 +475,7 @@ mod tests {
     fn assert_kept(scans: &Scans, scan_id: u64) {
         let page = scans
             .results()
-            .children(scan_id, NodeId::ROOT, BY_NAME, 0, 10);
+            .children(scan_id, NodeId::ROOT, BY_NAME, None, 0, 10);
         assert_eq!(page.unwrap().total, 2);
     }
 
@@ -383,17 +487,19 @@ mod tests {
         let (_, id) = scanned(&scans, &fixture);
         let results = scans.results();
 
-        let page = results.children(id, NodeId::ROOT, BY_NAME, 1, 10).unwrap();
+        let page = results
+            .children(id, NodeId::ROOT, BY_NAME, None, 1, 10)
+            .unwrap();
         assert_eq!((page.total, page.offset), (2, 1));
         assert_eq!(names(&page), ["web-app"]);
         let web_app = page.items[0].id;
-        let position = |child| results.position(id, NodeId::ROOT, BY_NAME, child);
+        let position = |child| results.position(id, NodeId::ROOT, BY_NAME, None, child);
         assert_eq!(position(web_app), Ok(Some(1)));
         assert_eq!(position(NodeId::ROOT), Ok(None));
-        let inside = results.children(id, web_app, BY_NAME, 0, 10).unwrap();
+        let inside = results.children(id, web_app, BY_NAME, None, 0, 10).unwrap();
         assert_eq!(names(&inside), ["bundle"]);
 
-        let tiles = results.treemap(id, web_app).unwrap();
+        let tiles = results.treemap(id, web_app, None).unwrap();
         assert_eq!(tiles.len(), 2, "{tiles:?}");
         assert!(
             matches!(&tiles[1].content, TileContent::Item { name, .. } if name == "bundle"),
@@ -421,18 +527,22 @@ mod tests {
         let scans = Scans::default();
         let (_, id) = scanned(&scans, &fixture);
         let results = scans.results();
-        let page = results.children(id, NodeId::ROOT, BY_NAME, 0, 1).unwrap();
+        let page = results
+            .children(id, NodeId::ROOT, BY_NAME, None, 0, 1)
+            .unwrap();
         assert_eq!(names(&page), ["notes"]);
         // There is no way to make an id but to receive one, as the UI sends it.
         let missing: NodeId = serde_json::from_str("999").unwrap();
 
         for directory in [page.items[0].id, missing] {
             let errors = [
-                results.children(id, directory, BY_NAME, 0, 10).unwrap_err(),
                 results
-                    .position(id, directory, BY_NAME, directory)
+                    .children(id, directory, BY_NAME, None, 0, 10)
                     .unwrap_err(),
-                results.treemap(id, directory).unwrap_err(),
+                results
+                    .position(id, directory, BY_NAME, None, directory)
+                    .unwrap_err(),
+                results.treemap(id, directory, None).unwrap_err(),
             ];
             for error in errors {
                 assert_eq!(error.code, ErrorCode::UnknownDirectory, "{error:?}");
@@ -475,9 +585,10 @@ mod tests {
         scans
             .start(root, move |event| {
                 if let ScanEvent::Finished { scan_id, .. } = event {
-                    let page = asking
-                        .results()
-                        .children(scan_id, NodeId::ROOT, BY_NAME, 0, 10);
+                    let page =
+                        asking
+                            .results()
+                            .children(scan_id, NodeId::ROOT, BY_NAME, None, 0, 10);
                     sender.send(page.map(|page| page.total)).unwrap();
                 }
                 true
@@ -495,7 +606,7 @@ mod tests {
         let results = scans.results();
         let listing = |key, descending| {
             let sort = Sort { key, descending };
-            results.listing(id, (NodeId::ROOT, sort)).unwrap().1
+            results.listing(id, NodeId::ROOT, sort, None).unwrap().1
         };
 
         let first = listing(SortKey::Name, false);
@@ -517,8 +628,7 @@ mod tests {
         let scans = Scans::default();
         let (root, first) = scanned(&scans, &fixture);
         let results = scans.results();
-        let key = (NodeId::ROOT, BY_NAME);
-        let (_, listing) = results.listing(first, key).unwrap();
+        let (_, listing) = results.listing(first, NodeId::ROOT, BY_NAME, None).unwrap();
         let watched = Arc::downgrade(&listing);
         drop(listing);
         assert!(watched.upgrade().is_some());
@@ -528,7 +638,7 @@ mod tests {
 
         assert!(watched.upgrade().is_none());
         let page = results
-            .children(second, NodeId::ROOT, BY_NAME, 0, 10)
+            .children(second, NodeId::ROOT, BY_NAME, None, 0, 10)
             .unwrap();
         assert_eq!(names(&page), ["added", "notes", "web-app"]);
     }
@@ -539,13 +649,15 @@ mod tests {
         let scans = Scans::default();
         let (root, first) = scanned(&scans, &fixture);
         let results = scans.results();
-        let key = (NodeId::ROOT, BY_NAME);
-        let (_, late) = results.listing(first, key).unwrap();
+        let key = (NodeId::ROOT, BY_NAME, None);
+        let (_, late) = results.listing(first, NodeId::ROOT, BY_NAME, None).unwrap();
 
         let second = finished_id(&scan_all(&scans, root));
         results.remember(first, key, Arc::clone(&late));
 
-        let (_, fresh) = results.listing(second, key).unwrap();
+        let (_, fresh) = results
+            .listing(second, NodeId::ROOT, BY_NAME, None)
+            .unwrap();
         assert!(!Arc::ptr_eq(&late, &fresh));
     }
 
@@ -558,11 +670,13 @@ mod tests {
         let scans = Scans::default();
         let (_, id) = scanned(&scans, &fixture);
         let results = scans.results();
-        let top = results.children(id, NodeId::ROOT, BY_NAME, 1, 1).unwrap();
+        let top = results
+            .children(id, NodeId::ROOT, BY_NAME, None, 1, 1)
+            .unwrap();
         assert_eq!(names(&top), ["web-app"]);
 
         let page = results
-            .children(id, top.items[0].id, BY_NAME, 0, usize::MAX)
+            .children(id, top.items[0].id, BY_NAME, None, 0, usize::MAX)
             .unwrap();
         assert_eq!((page.total, page.items.len()), (1001, 1000));
 

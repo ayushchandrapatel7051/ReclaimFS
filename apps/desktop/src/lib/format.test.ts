@@ -42,6 +42,12 @@ describe("formatBytes", () => {
     expect(formatBytes(bytes)).toBe(expected);
   });
 
+  it("uses the unit of another size if asked to", () => {
+    expect(formatBytes(0.8 * GIB, GIB)).toBe("0.8 GiB");
+    expect(formatBytes(1100 * MIB, MIB)).toBe("1100.0 MiB");
+    expect(formatBytes(0, GIB)).toBe("0.0 GiB");
+  });
+
   it("rounds to the nearest tenth", () => {
     expect(formatBytes(1.94 * GIB)).toBe("1.9 GiB");
     expect(formatBytes(1.96 * GIB)).toBe("2.0 GiB");

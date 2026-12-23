@@ -10,11 +10,12 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from "react";
-import type { Tile } from "@/bindings";
+import type { SnapshotId, Tile } from "@/bindings";
 import { Failure } from "@/components/failure";
 import type { Location } from "@/features/explore/location";
 import { useAnswer } from "@/lib/use-answer";
 import { describeTile } from "./describe";
+import { Legend } from "./legend";
 import { drawHighlight, drawMap, fontOf, prepare, readTheme, type Theme } from "./draw";
 import { buildMap, hitTest, topItem, type Rect, type TreeMap } from "./layout";
 import { neighbour, type Direction } from "./neighbour";
@@ -26,6 +27,12 @@ import { zoom } from "./zoom";
 export interface TreemapProps {
   scanId: number;
   location: Location;
+  /** The snapshot that the sizes are compared with. */
+  since: SnapshotId | null;
+  /** When the scan of a snapshot was made, in words. */
+  momentFor?: (snapshot: SnapshotId) => string;
+  /** The snapshot that was to be compared with is gone. */
+  onGone?: (snapshot: SnapshotId) => void;
   /** Name of the open folder. */
   name: string;
   /** Highlights another item, or opens another folder. */
@@ -60,10 +67,30 @@ interface Reached {
 }
 
 /** A map of everything below the open folder. The area of a tile is the space it uses. */
-export function Treemap({ scanId, location, name, onNavigate, onUp }: TreemapProps) {
+export function Treemap(props: TreemapProps) {
+  const { scanId, location, since, momentFor, onGone, name, onNavigate, onUp } = props;
   const { directory } = location;
-  const ask = useCallback(() => getTreemap(scanId, directory), [scanId, directory]);
-  const { value: tiles, error, loading, retry } = useAnswer(ask);
+  // The answer says what it was compared with, as the old map stays while the next one is read.
+  const ask = useCallback(
+    async () => ({ tiles: await getTreemap(scanId, directory, since), since }),
+    [scanId, directory, since],
+  );
+  const answer = useAnswer(ask);
+  const { loading, retry } = answer;
+  const [last, setLast] = useState(answer.value);
+  if (answer.value !== null && answer.value !== last) setLast(answer.value);
+  // Without its earlier scan the last map stays, and the view around it says what happened.
+  const gone = answer.error?.code === "unknown_snapshot";
+  const error = gone ? null : answer.error;
+  const shown = gone ? last : answer.value;
+  const tiles = shown?.tiles ?? null;
+  const comparing = shown !== null && shown.since !== null;
+  const moment = comparing ? (momentFor?.(shown.since ?? 0) ?? "the earlier scan") : null;
+
+  useEffect(() => {
+    if (gone && since !== null) onGone?.(since);
+  }, [gone, since, onGone]);
+
   const [ref, surface] = useSurface();
   const { width, height, ratio, look } = surface;
   const map = useMemo(
@@ -83,11 +110,12 @@ export function Treemap({ scanId, location, name, onNavigate, onUp }: TreemapPro
   const id = useId();
 
   const empty = map !== null && !loading && map.tiles.length <= 1;
+  const legend = map !== null && !empty && error === null ? moment : null;
   // The map of the folder before stays visible, but it can no longer be used.
-  const usable = loading || empty ? null : map;
+  const usable = loading || empty || gone ? null : map;
   const hovered = usable !== null && hover?.map === usable ? hover : null;
   const active = usable ? activeTile(usable.tiles, location, rest) : null;
-  const activeText = usable && active !== null ? describeTile(usable.tiles, active) : null;
+  const activeText = usable && active !== null ? describeTile(usable.tiles, active, moment) : null;
 
   useLayoutEffect(() => {
     const element = canvas.current;
@@ -98,12 +126,12 @@ export function Treemap({ scanId, location, name, onNavigate, onUp }: TreemapPro
       // Canvas does not ask for a font by itself. Loading it brings another drawing.
       void document.fonts.load(fontOf(theme.current, false));
       void document.fonts.load(fontOf(theme.current, true));
-      drawMap(context, map, theme.current, ratio);
+      drawMap(context, map, theme.current, ratio, comparing);
     }
     const before = drawn.current;
     drawn.current = map;
     if (before && layers.current) zoom(layers.current, before, map);
-  }, [map, width, height, ratio, look]);
+  }, [map, comparing, width, height, ratio, look]);
 
   const hoveredIndex = hovered?.index ?? null;
   useLayoutEffect(() => {
@@ -214,7 +242,7 @@ export function Treemap({ scanId, location, name, onNavigate, onUp }: TreemapPro
   const tooltip =
     usable && hovered
       ? {
-          description: describeTile(usable.tiles, hovered.index),
+          description: describeTile(usable.tiles, hovered.index, moment),
           avoid: {
             x0: hovered.x - POINTER.before,
             y0: hovered.y - POINTER.before,
@@ -229,7 +257,7 @@ export function Treemap({ scanId, location, name, onNavigate, onUp }: TreemapPro
   const optionId = `${id}-${String(active)}-${String(directory)}`;
 
   return (
-    <div className="relative flex h-full min-h-20 w-full min-w-0 flex-1 p-1">
+    <div className="relative flex h-full min-h-20 w-full min-w-0 flex-1 flex-col p-1">
       <div
         ref={ref}
         role="listbox"
@@ -259,7 +287,7 @@ export function Treemap({ scanId, location, name, onNavigate, onUp }: TreemapPro
         onBlur={() => {
           setReached(null);
         }}
-        className="relative min-w-0 flex-1 overflow-hidden rounded-sm outline-offset-2 select-none focus-visible:outline-2"
+        className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-sm outline-offset-2 select-none focus-visible:outline-2"
       >
         {activeText && (
           <div
@@ -285,6 +313,7 @@ export function Treemap({ scanId, location, name, onNavigate, onUp }: TreemapPro
           <canvas ref={overlay} className="absolute inset-0 size-full" />
         </div>
       </div>
+      {legend !== null && <Legend moment={legend} />}
       {error ? (
         <Failure
           error={error}

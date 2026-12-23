@@ -122,4 +122,36 @@ describe("settings", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("line 3");
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
+
+  const remember = () =>
+    screen.getByRole("checkbox", { name: "Remember scans to see later what has grown" });
+
+  it("says what is stored and saves the choice, keeping the focus", async () => {
+    await loaded();
+    expect(remember()).toBeChecked();
+    expect(remember()).toHaveAccessibleDescription(/folders from 1 MiB and files from 16 MiB/);
+    expect(remember()).toHaveAccessibleDescription(/Turning this off keeps what is already there/);
+
+    await userEvent.click(remember());
+    expect(remember()).not.toBeChecked();
+    expect(remember()).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent("Scans are no longer remembered.");
+
+    await userEvent.keyboard(" ");
+    expect(remember()).toBeChecked();
+    expect(screen.getByRole("status")).toHaveTextContent("Scans are remembered.");
+  });
+
+  it("shows that scans are not remembered", async () => {
+    await loaded({ settings: { exclude: [], keep: [], snapshots: false } });
+    expect(remember()).not.toBeChecked();
+  });
+
+  it("keeps showing what is saved when the choice could not be saved", async () => {
+    const message = "the disk is full";
+    await loaded({ failing: { save_snapshots: { code: "settings_not_saved", message } } });
+    await userEvent.click(remember());
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(remember()).toBeChecked();
+  });
 });

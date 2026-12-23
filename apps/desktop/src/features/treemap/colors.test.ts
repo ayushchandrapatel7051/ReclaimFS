@@ -51,3 +51,31 @@ describe.each([
     expect(steps).toEqual([...steps].sort((a, b) => b - a));
   });
 });
+
+describe.each([
+  ["light", 0],
+  ["dark", 1],
+] as const)("the map while comparing, in the %s appearance", (_, appearance) => {
+  it.each([
+    ["change-shrunk-much", "foreground"],
+    ["change-shrunk", "foreground"],
+    ["change-same", "foreground"],
+    ["change-grown", "foreground"],
+    ["change-grown-much", "foreground"],
+    ["change-new", "foreground"],
+    ["change-new-stripe", "foreground"],
+    ["change-unknown", "foreground"],
+    ["change-unknown", "muted-foreground"],
+  ])("keeps labels on %s readable in %s", (tile, text) => {
+    expect(contrast(colors(tile)[appearance], colors(text)[appearance])).toBeGreaterThanOrEqual(
+      4.5,
+    );
+  });
+
+  it.each(["shrunk", "grown"])("sets a big change further from the middle when %s", (side) => {
+    const same = colors("change-same")[appearance];
+    expect(contrast(colors(`change-${side}-much`)[appearance], same)).toBeGreaterThan(
+      contrast(colors(`change-${side}`)[appearance], same),
+    );
+  });
+});

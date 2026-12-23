@@ -1,4 +1,5 @@
 import type { Tile } from "@/bindings";
+import { changeText } from "@/features/explore/change";
 import { formatBytes, formatCount, formatQuantity } from "@/lib/format";
 import { STRIP_HEIGHT, type Box } from "./layout";
 
@@ -64,11 +65,19 @@ function sizeOf(tile: Tile): string {
   return limit + formatBytes(tile.allocatedBytes);
 }
 
+/** The change of a tile in a few words, or `null` if nothing is known about it. */
+function differenceOf(tile: Tile): string | null {
+  if (tile.type !== "item") return null;
+  const text = changeText(tile.change)?.replace(/^N/, "n");
+  const about = tile.change?.type === "known" && !tile.change.exact ? "≈ " : "";
+  return text === undefined ? null : about + text;
+}
+
 /**
  * What is written on a tile: the name, and the size under or next to it if there is room. A folder
  * with contents on the map is named in its strip only.
  */
-export function labelsFor(box: Box, tile: Tile, measure: Measure): Label[] {
+export function labelsFor(box: Box, tile: Tile, measure: Measure, comparing = false): Label[] {
   const width = box.x1 - box.x0 - 2 * PAD_X;
   const height = box.y1 - box.y0;
   const folder = tile.type === "item" && tile.kind === "directory";
@@ -78,18 +87,33 @@ export function labelsFor(box: Box, tile: Tile, measure: Measure): Label[] {
   const name = nameOf(tile, width, (text) => measure(text, folder));
   if (name === null) return [];
   const x = box.x0 + PAD_X;
-  const stacked = !box.strip && height >= 2 * LINE + 2 * PAD_Y;
-  const y = box.y0 + (box.strip ? STRIP_HEIGHT / 2 : PAD_Y + LINE / 2);
+  const lines = box.strip ? 1 : Math.floor((height - 2 * PAD_Y) / LINE);
+  // A strip is lower while comparing, as the frame takes its last pixels.
+  const middle = box.strip ? (STRIP_HEIGHT - (comparing ? 2 : 0)) / 2 : PAD_Y + LINE / 2;
+  const y = box.y0 + middle;
   const labels = [{ text: name, x, y, bold: folder }];
 
   const size = sizeOf(tile);
-  if (stacked && measure(size, false) <= width) {
-    labels.push({ text: size, x, y: y + LINE, bold: false });
-  } else if (!stacked) {
+  const difference = comparing ? differenceOf(tile) : null;
+  /** The first of these that fits in the space, so that the change is dropped last. */
+  const fitting = (space: number) =>
+    (difference === null ? [size] : [`${size} · ${difference}`, difference, size]).find(
+      (text) => measure(text, false) <= space,
+    );
+
+  if (lines >= 3 && difference !== null) {
+    [size, difference].forEach((text, line) => {
+      if (measure(text, false) <= width) {
+        labels.push({ text, x, y: y + (line + 1) * LINE, bold: false });
+      }
+    });
+  } else if (lines >= 2) {
+    const text = fitting(width);
+    if (text !== undefined) labels.push({ text, x, y: y + LINE, bold: false });
+  } else {
     const after = measure(name, folder) + 2 * PAD_X;
-    if (after + measure(size, false) <= width) {
-      labels.push({ text: size, x: x + after, y, bold: false });
-    }
+    const text = fitting(width - after);
+    if (text !== undefined) labels.push({ text, x: x + after, y, bold: false });
   }
   return labels;
 }

@@ -16,6 +16,8 @@ pub(crate) struct SettingsReport {
     pub(crate) exclude: Vec<String>,
     /// Folders in which nothing is suggested for removal. Scans still measure them.
     pub(crate) keep: Vec<String>,
+    /// Whether every finished scan is saved as a snapshot.
+    pub(crate) snapshots: bool,
 }
 
 /// Where the settings of the user are. Without a home directory there are none: then the defaults
@@ -62,6 +64,7 @@ fn describe(file: Option<&Path>, settings: &Settings) -> SettingsReport {
         file: file.map_or_else(String::new, |file| file.to_string_lossy().into_owned()),
         exclude: settings.exclude().to_vec(),
         keep: settings.keep().to_vec(),
+        snapshots: settings.saves_snapshots(),
     }
 }
 
@@ -94,6 +97,7 @@ mod tests {
             file: path.to_str().unwrap().to_owned(),
             exclude: exclude.iter().map(|&entry| entry.to_owned()).collect(),
             keep: keep.iter().map(|&entry| entry.to_owned()).collect(),
+            snapshots: true,
         };
         assert_eq!(settings.report().unwrap(), report(&[], &[]));
 
@@ -116,6 +120,19 @@ mod tests {
             .unwrap();
         assert_eq!(after, report(&["/data/backups"], &[]));
         assert_eq!(settings.report().unwrap(), after);
+    }
+
+    #[test]
+    fn saving_scans_can_be_turned_off_and_on() {
+        let fixture = Fixture::new("settings-snapshots");
+        let settings = in_fixture(&fixture);
+        for enabled in [false, true] {
+            let report = settings
+                .change(|file| file.save_snapshots(enabled))
+                .unwrap();
+            assert_eq!(report.snapshots, enabled);
+            assert_eq!(settings.report().unwrap(), report);
+        }
     }
 
     #[test]
@@ -158,6 +175,7 @@ mod tests {
             file: "/home/user/.config/reclaimfs/config.toml".into(),
             exclude: vec!["*.iso".into()],
             keep: vec!["/data/web-app".into()],
+            snapshots: true,
         };
         assert_eq!(
             serde_json::to_value(report).unwrap(),
@@ -165,6 +183,7 @@ mod tests {
                 "file": "/home/user/.config/reclaimfs/config.toml",
                 "exclude": ["*.iso"],
                 "keep": ["/data/web-app"],
+                "snapshots": true,
             }),
         );
     }

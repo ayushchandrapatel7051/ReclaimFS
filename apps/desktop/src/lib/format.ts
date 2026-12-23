@@ -5,19 +5,24 @@ const DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", 
 const DATE_TIME = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
 const TIME = new Intl.DateTimeFormat("en-GB", { timeStyle: "medium" });
 
-/** Formats a byte count the way `reclaimfs volumes` prints it, for example `1.5 GiB`. */
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${String(bytes)} B`;
+/**
+ * Formats a byte count the way `reclaimfs volumes` prints it, for example `1.5 GiB`. Sizes that stand
+ * together, as on an axis, can all have the unit of one of them, `unitOf`.
+ */
+export function formatBytes(bytes: number, unitOf = bytes): string {
+  if (unitOf < 1024) return `${String(bytes)} B`;
 
-  let value = bytes / 1024;
+  let size = unitOf / 1024;
+  let divisor = 1024;
   let unit: string = UNITS[0];
   for (const larger of UNITS.slice(1)) {
     // Compare after rounding, so that the output never says 1024.0 KiB.
-    if (Number(value.toFixed(1)) < 1024) break;
-    value /= 1024;
+    if (Number(size.toFixed(1)) < 1024) break;
+    size /= 1024;
+    divisor *= 1024;
     unit = larger;
   }
-  return `${value.toFixed(1)} ${unit}`;
+  return `${(bytes / divisor).toFixed(1)} ${unit}`;
 }
 
 /** Formats a share of a whole. Only nothing reads as 0%, and only everything reads as 100%. */
@@ -32,6 +37,12 @@ export function formatShare(part: number, whole: number): string {
 /** Formats a size that is a lower limit if something below could not be read. */
 export function formatSize(bytes: number, complete: boolean): string {
   return `${complete ? "" : "at least "}${formatBytes(bytes)}`;
+}
+
+/** Formats by how much a size has changed, for example `+1.5 GiB` or `−300.0 MiB`. */
+export function formatDifference(bytes: number): string {
+  if (bytes === 0) return "no change";
+  return `${bytes > 0 ? "+" : "−"}${formatBytes(Math.abs(bytes))}`;
 }
 
 /** Formats a whole number with thousands separators. */

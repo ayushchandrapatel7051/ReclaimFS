@@ -1,6 +1,10 @@
-//! Text shared by the outputs: names that are safe to print, and sizes.
+//! Text shared by the outputs: names that are safe to print, sizes, dates and tables.
 
 use std::ffi::OsStr;
+use std::io::{self, Write};
+
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 
 /// Makes a name safe to print. A file name can contain newlines and terminal escape sequences.
 pub(crate) fn printable(name: &OsStr) -> String {
@@ -33,6 +37,44 @@ pub(crate) fn iec(bytes: u64) -> String {
     }
     let tenths = tenths_of(unit);
     format!("{}.{} {name}", tenths / 10, tenths % 10)
+}
+
+/// A time in Unix seconds as `2026-12-21 14:05`, in the time zone of the user.
+pub(crate) fn date(seconds: i64) -> String {
+    Timestamp::from_second(seconds).map_or_else(
+        |_| "an unknown date".to_owned(),
+        |time| {
+            time.to_zoned_datetime(TimeZone::system())
+                .strftime("%Y-%m-%d %H:%M")
+                .to_string()
+        },
+    )
+}
+
+/// Writes a header and rows in columns. All are aligned to the right except the last one, which holds
+/// the path and can have any width.
+pub(crate) fn write_columns<const N: usize>(
+    out: &mut impl Write,
+    header: [&str; N],
+    rows: &[[String; N]],
+) -> io::Result<()> {
+    let mut widths = header.map(str::len);
+    for row in rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    let header = header.map(str::to_owned);
+    for row in std::iter::once(&header).chain(rows) {
+        for (column, (cell, width)) in row.iter().zip(widths).enumerate() {
+            if column + 1 < N {
+                write!(out, "{cell:>width$}  ")?;
+            } else {
+                writeln!(out, "{cell}")?;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

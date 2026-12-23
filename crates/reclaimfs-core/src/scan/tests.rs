@@ -1,9 +1,11 @@
 //! Scans of real directories: `/dev`, which has mount points in it, and trees built here.
 
 use std::fs::{self, File};
+use std::io::Write;
 use std::sync::atomic::AtomicUsize;
 
 use super::*;
+use crate::snapshots;
 use crate::tree::Boundary;
 
 /// A new directory under the temporary directory. It is removed again when the test ends.
@@ -213,5 +215,40 @@ fn only_filesystems_that_never_share_blocks_are_ruled_out() {
     ] {
         scan.file_system = file_system.map(str::to_owned);
         assert_eq!(scan.can_share_blocks(), can_share, "{file_system:?}");
+    }
+}
+
+#[test]
+fn the_inodes_of_the_files_that_a_snapshot_holds_are_those_of_the_files() {
+    let fixture = Fixture::new();
+    let large = usize::try_from(snapshots::FILE_BYTES).unwrap();
+    let write = |path: &str, length| {
+        let mut file = File::create_new(fixture.0.join(path)).unwrap();
+        file.write_all(&vec![1; length]).unwrap();
+    };
+    fixture.fill(2, 3);
+    write("0/large", large);
+    write("1/large", large);
+    write("large", large);
+    write("small", large / 2);
+    // Only the first of the two names carries the size.
+    fs::hard_link(fixture.0.join("large"), fixture.0.join("1/linked")).unwrap();
+
+    for threads in [1, 8] {
+        let options = ScanOptions {
+            threads: NonZeroUsize::new(threads),
+            ..ScanOptions::default()
+        };
+        let scan = run(&fixture.0, &options).unwrap();
+        let mut found = Vec::new();
+        for node in scan.tree.nodes() {
+            if let Some(inode) = scan.inode(node.id()) {
+                assert_eq!(inode, fs::symlink_metadata(node.path()).unwrap().ino());
+                found.push(node.path().strip_prefix(&fixture.0).unwrap().to_path_buf());
+            }
+        }
+        found.sort();
+        assert_eq!(found, ["0/large", "1/large", "1/linked"].map(PathBuf::from));
+        assert_eq!(scan.inodes.len(), found.len());
     }
 }

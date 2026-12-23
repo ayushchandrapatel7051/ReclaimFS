@@ -9,6 +9,7 @@ use std::time::Instant;
 use super::boundary::Boundaries;
 use super::walk::Found;
 use super::{Entry, Mounted, Scan, ScanError};
+use crate::snapshots;
 use crate::tree::{Boundary, Kind, NodeId, TreeBuilder};
 
 pub(super) struct Collector<'a> {
@@ -26,6 +27,8 @@ pub(super) struct Collector<'a> {
     unreadable: Vec<(NodeId, io::Error)>,
     marked: HashSet<NodeId>,
     mounted: HashMap<NodeId, Mounted>,
+    /// Of the files that are large enough for a snapshot, in the order of their ids.
+    inodes: Vec<(NodeId, u64)>,
     vanished_count: u64,
     current_directory: Arc<Path>,
 }
@@ -48,6 +51,7 @@ impl<'a> Collector<'a> {
             unreadable: Vec::new(),
             marked: HashSet::new(),
             mounted: HashMap::new(),
+            inodes: Vec::new(),
             vanished_count: 0,
         }
     }
@@ -74,6 +78,12 @@ impl<'a> Collector<'a> {
                     Ok(entry) => {
                         let boundary = self.boundaries.of(&self.current_directory, &name, &entry);
                         let id = self.builder.add(parent, &name, &entry, boundary)?;
+                        if entry.kind == Kind::File
+                            && boundary.is_none()
+                            && entry.allocated_bytes >= snapshots::FILE_BYTES
+                        {
+                            self.inodes.push((id, entry.inode));
+                        }
                         // Only here is a path built, since almost no entry is a mount point.
                         if boundary == Some(Boundary::MountPoint)
                             && let Some(mounted) =
@@ -146,14 +156,20 @@ impl<'a> Collector<'a> {
                 self.failed(directory, error);
             }
         }
+        let tree = self.builder.finish();
+        // Only now is it known which name of a hard-linked file carries its size.
+        self.inodes
+            .retain(|&(id, _)| !tree.node(id).is_counted_elsewhere());
         Ok(Scan {
-            tree: self.builder.finish(),
+            tree,
             unreadable: self.unreadable,
             mounted: self.mounted,
             file_system: None,
             volume_used_bytes: None,
             vanished_count: self.vanished_count,
             elapsed: started.elapsed(),
+            left_out: self.boundaries.left_out(),
+            inodes: self.inodes,
         })
     }
 }

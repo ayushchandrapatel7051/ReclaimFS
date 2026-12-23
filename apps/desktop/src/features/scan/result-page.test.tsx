@@ -8,7 +8,7 @@ import { file, folder, GIB, unreadableFolder } from "@/test/disk";
 
 // The explorer has its own tests. This stand-in shows where the page says the user is.
 vi.mock("@/features/explore/explore-view", () => ({
-  ExploreView: ({ location, onNavigate }: ExploreViewProps) => (
+  ExploreView: ({ location, onNavigate, history, since, onSince, onGone }: ExploreViewProps) => (
     <>
       <p>
         open {location.directory}, highlighted {location.selected?.child ?? "nothing"}
@@ -20,6 +20,25 @@ vi.mock("@/features/explore/explore-view", () => ({
         }}
       >
         Open a folder
+      </button>
+      <p>
+        {history?.snapshots.length ?? 0} scans, compared with {since ?? "nothing"}
+      </p>
+      <button
+        type="button"
+        onClick={() => {
+          onSince(history?.snapshots[1]?.id ?? null);
+        }}
+      >
+        Compare
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          if (since !== null) onGone(since);
+        }}
+      >
+        It is gone
       </button>
     </>
   ),
@@ -55,6 +74,19 @@ describe("result page", () => {
     expect(screen.queryByText(/^open /)).not.toBeInTheDocument();
     await userEvent.click(tab("Folders"));
     expect(screen.getByRole("tabpanel")).toHaveTextContent("open 1,");
+  });
+
+  it("forgets an earlier scan that was removed meanwhile", async () => {
+    await open();
+    const scans = async () => {
+      const text = (await screen.findByText(/[1-9]\d* scans, compared with/)).textContent;
+      return { count: Number.parseInt(text), text };
+    };
+    const { count } = await scans();
+    await userEvent.click(screen.getByRole("button", { name: "Compare" }));
+    expect((await scans()).text).not.toContain("nothing");
+    await userEvent.click(screen.getByRole("button", { name: "It is gone" }));
+    expect((await scans()).text).toBe(`${String(count - 1)} scans, compared with nothing`);
   });
 
   it("leads from the header to what could not be read", async () => {

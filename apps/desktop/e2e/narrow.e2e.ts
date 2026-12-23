@@ -11,7 +11,7 @@ async function expectNothingCutOff(page: Page) {
       const found: string[] = [];
       if (document.documentElement.scrollWidth > width) found.push("the page scrolls sideways");
       const parts =
-        "h1, h2, h3, p, li, code, button, input, " +
+        "h1, h2, h3, p, li, code, button, input, select, svg, " +
         "[role=tab], [role=radio], [role=combobox], [role=meter], ";
       const boxes = "[role=grid], [role=listbox], table";
       for (const element of document.querySelectorAll<HTMLElement>(parts + boxes)) {
@@ -44,6 +44,14 @@ test("a window of 400 by 600 shows everything", async ({ page }) => {
   await expect(map(page, "/data")).toBeVisible();
   await expectNothingCutOff(page);
 
+  await tab(page, "Changes").click();
+  await expect(page.getByRole("heading", { name: "What has grown" })).toBeVisible();
+  await expectNothingCutOff(page);
+  // With every group, the longest paths included.
+  await page.getByRole("combobox", { name: "Compare the earlier scan" }).selectOption({ index: 8 });
+  await expect(page.getByRole("heading", { name: "Large files that have moved" })).toBeVisible();
+  await expectNothingCutOff(page);
+
   for (const name of ["Large files", "About this scan"]) {
     await tab(page, name).click();
     await expect(page.getByRole("tabpanel", { name })).toBeVisible();
@@ -56,11 +64,11 @@ test("a window of 400 by 600 shows everything", async ({ page }) => {
   await expect(button(page, "Search again")).toBeVisible();
   await expectNothingCutOff(page);
 
-  // The tabs stay in one line.
+  // The tabs stand in two rows.
   const tops = await page
     .getByRole("tab")
     .evaluateAll((tabs) => tabs.map((one) => one.getBoundingClientRect().top));
-  expect(new Set(tops).size).toBe(1);
+  expect(new Set(tops).size).toBe(2);
 
   await tab(page, "Projects").click();
   for (const name of ["web-app", "game-engine"]) await button(page, name).click();

@@ -25,7 +25,10 @@ const HEADER_BYTES: u64 = 100;
 
 /// Each takes the database to the next `user_version`, starting from 0. Never change one that was
 /// released, add another one.
-pub(super) const MIGRATIONS: &[&str] = &[include_str!("1-hashes.sql")];
+pub(super) const MIGRATIONS: &[&str] = &[
+    include_str!("1-hashes.sql"),
+    include_str!("2-snapshots.sql"),
+];
 
 /// Opens the database at `path` and returns it with the path that it was opened by.
 pub(super) fn open(path: &Path, migrations: &[&str]) -> Result<(Connection, PathBuf), StoreError> {
@@ -164,7 +167,9 @@ fn migrate(connection: &Connection, path: &Path, migrations: &[&str]) -> Result<
         .zip(1_i64..)
         .filter(|&(_, number)| number > version)
         .collect();
-    if version > 0 && !pending.is_empty() {
+    // Version 1 holds only hashes, which can be read from the files again. A copy of it would only
+    // take up space, and nobody would ever remove it.
+    if version >= 2 && !pending.is_empty() {
         copy(connection, path, version)?;
     }
     for (sql, number) in pending {

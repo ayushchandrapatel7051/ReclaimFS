@@ -15,6 +15,7 @@ mod lossy;
 mod open;
 pub mod scan;
 pub mod settings;
+pub mod snapshots;
 pub mod store;
 pub mod tree;
 pub mod volumes;

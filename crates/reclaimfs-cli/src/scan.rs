@@ -1,5 +1,6 @@
 //! The `scan` command, and how every command that scans does it: leaves out what the settings say,
-//! shows that the scan is running, stops on Ctrl-C and reports what could not be read.
+//! shows that the scan is running, stops on Ctrl-C, remembers the finished scan and reports what
+//! could not be read.
 
 use std::io::{self, BufWriter, IsTerminal, StdoutLock, Write};
 use std::num::NonZeroUsize;
@@ -7,6 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Args;
 use reclaimfs_core::scan::{self, CancelToken, Progress, Scan, ScanError, ScanOptions, ScanReport};
@@ -15,7 +17,7 @@ use signal_hook::consts::SIGINT;
 
 use crate::format::iec;
 use crate::summary::{self, Rest};
-use crate::{CliError, EXIT_CODES};
+use crate::{CliError, EXIT_CODES, snapshots};
 
 /// Exit code of a scan that finished but could not read everything.
 const INCOMPLETE: u8 = 3;
@@ -35,6 +37,9 @@ pub(crate) struct Target {
     /// Threads that read directories, 1 to 256 [default: chosen by the disk type]
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..=256))]
     threads: Option<u16>,
+    /// Do not remember this scan for later comparisons
+    #[arg(long)]
+    no_snapshot: bool,
 }
 
 #[derive(Debug, Args)]
@@ -61,7 +66,15 @@ pub(crate) fn run(args: &ScanArgs) -> Result<ExitCode, CliError> {
             summary::write(out, report, rest)
         }
     };
-    run_and_print(&args.target, args.top, args.json, nothing_more, print)
+    let say_change = !args.json;
+    run_and_print(
+        &args.target,
+        args.top,
+        args.json,
+        say_change,
+        nothing_more,
+        print,
+    )
 }
 
 /// Scans the target, without what the settings leave out, and lets `print` write the result to
@@ -69,10 +82,14 @@ pub(crate) fn run(args: &ScanArgs) -> Result<ExitCode, CliError> {
 /// scan. `examine` returns `None` if it was cancelled. Unless the output is JSON, a line after it
 /// says that something was left out. What could not be read goes to stderr and decides the exit
 /// code.
+///
+/// The finished scan is remembered for later comparisons, after the output, so that nobody waits
+/// for it. With `say_change` a last line then says how the size differs from the scan before.
 pub(crate) fn run_and_print<T>(
     target: &Target,
     largest: usize,
     json: bool,
+    say_change: bool,
     examine: impl FnOnce(&Scan, &Settings, &CancelToken) -> Result<Option<T>, CliError>,
     print: impl FnOnce(&mut Stdout, &Scan, &ScanReport, T) -> io::Result<()>,
 ) -> Result<ExitCode, CliError> {
@@ -101,6 +118,7 @@ pub(crate) fn run_and_print<T>(
         _ if cancel.is_cancelled() => return Ok(cancelled()),
         result => result?,
     };
+    let taken_at = now();
     let Some(examined) = examine(&scan, &settings, &cancel)? else {
         return Ok(cancelled());
     };
@@ -112,6 +130,19 @@ pub(crate) fn run_and_print<T>(
             _ => Ok(()),
         })
         .and_then(|()| out.flush());
+    // Also if the output could not be written: the scan is finished all the same.
+    let remembered = (settings.saves_snapshots() && !target.no_snapshot)
+        .then(|| snapshots::remember(&scan, taken_at))
+        .flatten();
+    let written = written.and_then(|()| {
+        let line = remembered
+            .filter(|_| say_change)
+            .and_then(|(store, id)| snapshots::change_line(&store, id));
+        match line {
+            Some(line) => writeln!(out, "{line}").and_then(|()| out.flush()),
+            None => Ok(()),
+        }
+    });
     match written {
         // The reader has seen enough. What could not be read still has to be said.
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
@@ -134,6 +165,13 @@ fn load_settings() -> Result<(Settings, Option<PathBuf>), SettingsError> {
         Err(SettingsError::NoHome) => Ok((Settings::default(), None)),
         Err(error) => Err(error),
     }
+}
+
+/// The present, in Unix seconds.
+pub(crate) fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs().cast_signed())
 }
 
 /// Runs `work` and shows `message` meanwhile, if stderr is a terminal.

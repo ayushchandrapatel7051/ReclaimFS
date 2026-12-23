@@ -16,12 +16,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "find_duplicates",
         "cancel_duplicates",
         "list_duplicate_groups",
+        "get_history",
+        "compare_snapshots",
+        "pin_snapshot",
+        "remove_snapshot",
+        "list_scanned_folders",
         "get_settings",
         "exclude_folder",
         "exclude_name",
         "stop_excluding",
         "keep_folder",
         "stop_keeping",
+        "save_snapshots",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))?;
     Ok(())

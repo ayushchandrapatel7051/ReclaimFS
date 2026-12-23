@@ -539,6 +539,9 @@ mod tests {
                 "commit.gpgsign=false",
                 "-c",
                 "init.defaultBranch=main",
+                // Git would tidy up in the background after a commit, and change files during a test.
+                "-c",
+                "maintenance.auto=false",
             ])
             .args(["-c", "protocol.file.allow=always"])
             .args(arguments)

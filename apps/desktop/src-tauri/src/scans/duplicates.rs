@@ -424,7 +424,7 @@ mod tests {
         };
         let page = scans
             .results()
-            .children(scan_id, NodeId::ROOT, by_name, 0, 100)
+            .children(scan_id, NodeId::ROOT, by_name, None, 0, 100)
             .unwrap();
         let found = page.items.iter().find(|item| item.info.name == *name);
         found.unwrap().id

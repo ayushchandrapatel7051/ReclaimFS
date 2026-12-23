@@ -221,13 +221,13 @@ Files inside managed stores (package stores, model caches, Git, Docker) are left
 | The directories that explain the change, without listing all their parents | P5 |
 | New, deleted and moved large files | P5 |
 | Fast-growing log files | P5 |
-| Retention limits | P5 |
+| Retention limits, and keeping a snapshot for good | P5 |
 | Daily and weekly snapshots through a documented systemd user timer | P5 |
 | Scheduling inside the app | Later |
 | Growth per application | Later |
 | Weekly report | Later |
 
-Snapshots hold directory totals and individual files above a size threshold. Naming every new small file would need a full file list per snapshot, so smaller files appear as growth of their directory. File contents are never stored.
+Snapshots hold directory totals and individual files above a size threshold. Naming every new small file would need a full file list per snapshot, so smaller files appear as growth of their directory. File contents are never stored, and snapshots can be turned off.
 
 ## 8. Cleanup planner
 

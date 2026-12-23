@@ -44,7 +44,7 @@ const box = (width: number, height: number, over: Partial<Box> = {}): Box => ({
   ...over,
 });
 
-const file: Tile = {
+const file = {
   type: "item",
   parent: 0,
   allocatedBytes: 2048,
@@ -53,7 +53,8 @@ const file: Tile = {
   kind: "file",
   fileCount: 0,
   complete: true,
-};
+  change: null,
+} satisfies Tile;
 
 const texts = (at: Box, tile: Tile) => labelsFor(at, tile, measure).map(({ text }) => text);
 
@@ -83,5 +84,36 @@ describe("labelsFor", () => {
     expect(texts(box(200, 60), rest)[0]).toBe("85 smaller items");
     expect(texts(box(120, 60), rest)[0]).toBe("85 smaller");
     expect(texts(box(60, 60), rest)).toEqual([]);
+  });
+});
+
+describe("labelsFor while comparing", () => {
+  const grown = { ...file, change: { type: "known", bytes: 1024, exact: true } } satisfies Tile;
+  const compared = (at: Box, tile: Tile) =>
+    labelsFor(at, tile, measure, true).map(({ text }) => text);
+
+  it("adds the change under the size, or on one line with it", () => {
+    expect(compared(box(100, 60), grown)).toEqual(["notes.md", "2.0 KiB", "+1.0 KiB"]);
+    expect(compared(box(200, 40), grown)).toEqual(["notes.md", "2.0 KiB · +1.0 KiB"]);
+  });
+
+  it("drops the size before the change where only one of them fits", () => {
+    expect(compared(box(100, 40), grown)).toEqual(["notes.md", "+1.0 KiB"]);
+    expect(compared(box(180, 20), grown)).toEqual(["notes.md", "+1.0 KiB"]);
+  });
+
+  it.each([
+    [{ type: "new" }, "new"],
+    [{ type: "known", bytes: 0, exact: true }, "no change"],
+    [{ type: "known", bytes: -1024, exact: false }, "≈ −1.0 KiB"],
+  ] as const)("words %o as %s", (change, expected) => {
+    expect(compared(box(160, 60), { ...file, change })).toContain(expected);
+  });
+
+  it("says nothing about a tile too small to be recorded", () => {
+    expect(compared(box(100, 60), { ...file, change: { type: "small" } })).toEqual([
+      "notes.md",
+      "2.0 KiB",
+    ]);
   });
 });

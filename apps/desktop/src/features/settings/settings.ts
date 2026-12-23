@@ -5,6 +5,11 @@ export function getSettings(): Promise<SettingsReport> {
   return invoke<SettingsReport>("get_settings");
 }
 
+/** Saves finished scans from now on, or no longer. */
+export function saveSnapshots(enabled: boolean): Promise<SettingsReport> {
+  return invoke<SettingsReport>("save_snapshots", { enabled });
+}
+
 /** Lets the user choose a folder that scans leave out from now on. `null` if the dialog was closed. */
 export function excludeFolder(): Promise<SettingsReport | null> {
   return invoke<SettingsReport | null>("exclude_folder");

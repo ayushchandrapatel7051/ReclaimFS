@@ -1,13 +1,15 @@
 import { ArrowLeft, CircleAlert, FolderSearch, RotateCw } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { ScanReport, ScanRoot } from "@/bindings";
+import type { ScanReport, ScanRoot, SnapshotId } from "@/bindings";
 import { PathLine } from "@/components/path-line";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DuplicatesView } from "@/features/duplicates/duplicates-view";
 import { ExploreView } from "@/features/explore/explore-view";
 import { SCANNED_FOLDER, type Location } from "@/features/explore/location";
+import { ChangesView } from "@/features/history/changes-view";
+import { useHistory } from "@/features/history/use-history";
 import { LargeFilesView } from "@/features/large-files/large-files-view";
 import { ProjectsView } from "@/features/projects/projects-view";
 import { formatBytes, formatQuantity } from "@/lib/format";
@@ -16,7 +18,7 @@ import { PickError } from "./pick-error";
 import type { FinishedScan } from "./scan";
 import { usePickRoot } from "./use-pick-root";
 
-export type ResultTab = "folders" | "projects" | "large" | "duplicates" | "about";
+export type ResultTab = "folders" | "changes" | "projects" | "large" | "duplicates" | "about";
 
 interface ResultPageProps {
   scan: FinishedScan;
@@ -36,6 +38,9 @@ export function ResultPage({ scan, initialTab = "folders", onScan, onClose }: Re
     directory: SCANNED_FOLDER,
     selected: null,
   });
+  const { history, error: historyError, retry: retryHistory, onChange } = useHistory(scanId);
+  /** The snapshot that the list and the map of the folders are compared with. */
+  const [since, setSince] = useState<SnapshotId | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const foldersPanel = useRef<HTMLDivElement>(null);
   const aboutPanel = useRef<HTMLDivElement>(null);
@@ -124,22 +129,60 @@ export function ResultPage({ scan, initialTab = "folders", onScan, onClose }: Re
         // The height of a small window is not enough for the lists. The page then scrolls.
         className="mt-2 min-h-80 flex-1"
       >
-        {/* In one line at 400 pixels, with room for text that is drawn a little wider. */}
-        <TabsList aria-label="Result" className="gap-x-4 sm:gap-x-6">
+        {/* Too many for one line of a narrow window, where they stand in two even rows. */}
+        <TabsList
+          aria-label="Result"
+          className="gap-x-4 max-sm:grid max-sm:grid-cols-3 max-sm:justify-items-start sm:gap-x-6"
+        >
           <TabsTrigger value="folders">Folders</TabsTrigger>
+          <TabsTrigger value="changes">Changes</TabsTrigger>
           <TabsTrigger value="projects">Projects</TabsTrigger>
           <TabsTrigger value="large">Large files</TabsTrigger>
           <TabsTrigger value="duplicates">Duplicates</TabsTrigger>
-          <TabsTrigger value="about">
-            About <span className="max-sm:sr-only">this scan</span>
-          </TabsTrigger>
+          <TabsTrigger value="about">About this scan</TabsTrigger>
         </TabsList>
         <TabsContent
           ref={foldersPanel}
           value="folders"
           className="flex min-h-0 flex-1 flex-col pt-3 data-[state=inactive]:hidden"
         >
-          <ExploreView scanId={scanId} location={location} onNavigate={setLocation} />
+          <ExploreView
+            scanId={scanId}
+            location={location}
+            onNavigate={setLocation}
+            history={history}
+            since={since}
+            onSince={setSince}
+            onGone={(gone) => {
+              setSince(null);
+              if (!history) return;
+              const snapshots = history.snapshots.filter(({ id }) => id !== gone);
+              onChange({ ...history, snapshots });
+            }}
+          />
+        </TabsContent>
+        <TabsContent
+          value="changes"
+          forceMount
+          hidden={tab !== "changes"}
+          className="flex min-h-0 flex-1 flex-col pt-3 data-[state=inactive]:hidden"
+        >
+          {opened.has("changes") && (
+            <ChangesView
+              scanId={scanId}
+              history={history}
+              error={historyError}
+              onRetry={retryHistory}
+              onHistory={(changed) => {
+                onChange(changed);
+                // A snapshot that was removed cannot be compared with any more.
+                if (!changed.snapshots.some(({ id }) => id === since)) setSince(null);
+              }}
+              onShow={(to) => {
+                goTo("folders", to);
+              }}
+            />
+          )}
         </TabsContent>
         <TabsContent
           value="projects"

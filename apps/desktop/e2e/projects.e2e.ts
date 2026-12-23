@@ -89,6 +89,7 @@ test("the keyboard opens a project and what was found in it", async ({ page }) =
   await openResultOf(page);
   await tabTo(page, tab(page, "Folders"));
   await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
   await expect(projects(page)).toBeVisible();
 
   await tabTo(page, button(page, "web-app"));

@@ -61,6 +61,20 @@
   --tile-folder-4: light-dark(#c1dcdd, #1d454e);
   --tile-file: light-dark(#d3e8e6, #173b44);
   --tile-smaller: light-dark(#dde4e3, #172c31);
+
+  /*
+   * The map while comparing: two hues around a neutral middle, orange for growth and blue for loss.
+   * Labels on each keep a contrast of 4.5:1, which a test checks.
+   */
+  --change-shrunk-much: light-dark(#5b9fda, #20679f);
+  --change-shrunk: light-dark(#aecfec, #1c4566);
+  --change-same: light-dark(#cdd3d2, #38474a);
+  --change-grown: light-dark(#f4cba3, #5f3d1f);
+  --change-grown-much: light-dark(#e68a3f, #95500f);
+  --change-new: light-dark(#e68a3f, #95500f);
+  --change-new-stripe: light-dark(#f7d7b6, #6d3a12);
+  --change-unknown: light-dark(#e6edec, #172c31);
+  --change-frame: light-dark(#fbfdfd, #0b2127);
 }
 
 :root[data-appearance="light"] {

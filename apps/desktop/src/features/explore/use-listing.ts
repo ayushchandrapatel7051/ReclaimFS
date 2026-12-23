@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Crumb, Item, NodeId, Sort } from "@/bindings";
+import type { Crumb, Item, NodeId, SnapshotId, Sort } from "@/bindings";
 import { toCommandError, type UiError } from "@/lib/command-error";
 import { findChild, getChildren } from "./directory";
 import { PAGE_SIZE } from "./virtual";
@@ -8,6 +8,8 @@ import { PAGE_SIZE } from "./virtual";
 export interface Listing {
   /** Tells the folder and the order. */
   key: string;
+  /** The snapshot that the items are compared with. It is that of this listing, not the wanted one. */
+  since: SnapshotId | null;
   directory: Item;
   ancestors: Crumb[];
   total: number;
@@ -36,8 +38,13 @@ interface Requests {
 }
 
 /** Reads a folder page by page, as its rows are asked for. */
-export function useListing(scanId: number, directory: NodeId, sort: Sort) {
-  const key = [scanId, directory, sort.key, sort.descending].join(" ");
+export function useListing(
+  scanId: number,
+  directory: NodeId,
+  sort: Sort,
+  since: SnapshotId | null,
+) {
+  const key = [scanId, directory, sort.key, sort.descending, since].join(" ");
   const [shown, setShown] = useState<Listing | null>(null);
   const [failure, setFailure] = useState<{ key: string; error: UiError } | null>(null);
   const requests = useRef<Requests>(null);
@@ -49,7 +56,7 @@ export function useListing(scanId: number, directory: NodeId, sort: Sort) {
       into.asked.add(page);
       into.running += 1;
       const order = { key: sortKey, descending };
-      getChildren(scanId, directory, order, page * PAGE_SIZE, PAGE_SIZE).then(
+      getChildren(scanId, directory, order, since, page * PAGE_SIZE, PAGE_SIZE).then(
         (answer) => {
           into.running -= 1;
           if (requests.current !== into) return;
@@ -57,6 +64,7 @@ export function useListing(scanId: number, directory: NodeId, sort: Sort) {
           answer.items.forEach((item, row) => positions.set(item.id, page * PAGE_SIZE + row));
           into.listing = {
             key: into.key,
+            since,
             directory: answer.directory,
             ancestors: answer.ancestors,
             total: answer.total,
@@ -74,13 +82,13 @@ export function useListing(scanId: number, directory: NodeId, sort: Sort) {
         },
       );
     },
-    [scanId, directory, sortKey, descending],
+    [scanId, directory, sortKey, descending, since],
   );
 
   const find = useCallback(
     (into: Requests, child: NodeId) => {
       into.sought = child;
-      findChild(scanId, directory, { key: sortKey, descending }, child).then(
+      findChild(scanId, directory, { key: sortKey, descending }, since, child).then(
         (row) => {
           if (requests.current !== into || !into.listing || row === null) return;
           const positions = new Map(into.listing.positions).set(child, row);
@@ -95,7 +103,7 @@ export function useListing(scanId: number, directory: NodeId, sort: Sort) {
         },
       );
     },
-    [scanId, directory, sortKey, descending],
+    [scanId, directory, sortKey, descending, since],
   );
 
   // The first page tells how long the folder is.

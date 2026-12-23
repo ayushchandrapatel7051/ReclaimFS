@@ -14,6 +14,7 @@ const item = (parent: number | null, allocatedBytes: number, id: number): Tile =
   kind: "directory",
   fileCount: 0,
   complete: true,
+  change: null,
 });
 
 const area = ({ x0, y0, x1, y1 }: Box) => (x1 - x0) * (y1 - y0);
@@ -31,7 +32,7 @@ async function inventedTiles(): Promise<Tile[]> {
     };
     void invoke("start_scan", { rootId: 0, onEvent });
   });
-  return getTreemap(scanId, 0);
+  return getTreemap(scanId, 0, null);
 }
 
 describe("buildMap", () => {

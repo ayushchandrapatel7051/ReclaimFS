@@ -1,21 +1,26 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type {
+  Change,
   CommandError,
   DirectoryPage,
   DuplicateEvent,
+  History,
   LargeFiles,
   NodeId,
   ScanEvent,
+  ScannedFolder,
   ScanReport,
   SearchStep,
   SettingsReport,
+  SnapshotId,
   Sort,
   Tile,
   Volume,
 } from "@/bindings";
 import { analysisOf } from "./analysis";
-import { GIB, inventedDisk, pathOf, scanned, type Draft, type Entry } from "./disk";
+import { DAY, GIB, inventedDisk, NOW, pathOf, scanned, type Draft, type Entry } from "./disk";
 import { duplicatesOf } from "./duplicates";
+import { InventedHistory } from "./history";
 
 /**
  * A stand-in for the Rust side, so that the UI runs in a browser and in tests. It answers every command
@@ -32,7 +37,13 @@ export interface BackendOptions {
   /** How long every other answer takes, in milliseconds. */
   latencyMs?: number;
   /** What the user left out of scans and wants to keep. The scans of the invented disk ignore it. */
-  settings?: Pick<SettingsReport, "exclude" | "keep">;
+  settings?: Pick<SettingsReport, "exclude" | "keep"> & { snapshots?: boolean };
+  /** How many earlier scans of the disk there are, at most 12. */
+  earlier?: number;
+  /** The folders scanned before. Without them it is the disk, if it has an earlier scan. */
+  scanned?: ScannedFolder[];
+  /** Why the result of a scan could not be saved. */
+  problem?: string | null;
   /** The folder that is chosen to be left out. `null` closes the dialog. */
   excludedFolder?: string | null;
   /** Commands that reject every call, each with its error. */
@@ -87,19 +98,59 @@ export const VOLUMES: Volume[] = [
   },
 ];
 
+const before = (
+  id: number,
+  path: string,
+  days: number,
+  gib: number,
+  unreadableCount = 0,
+): ScannedFolder => ({
+  root: { id, path },
+  snapshot: {
+    id,
+    root: path,
+    takenAt: NOW - days * DAY,
+    allocatedBytes: gib * GIB,
+    fileCount: 1000,
+    directoryCount: 100,
+    unreadableCount,
+    volume: null,
+    pinned: false,
+  },
+});
+
+/** Several folders that were scanned before, the last one first. */
+export const SCANNED: ScannedFolder[] = [
+  before(1, "/data", 1, 58),
+  before(2, "/home/user/projects/web-app", 3, 4.5, 2),
+  before(3, "/data/ml-lab", 8, 31),
+  before(4, "/data/backups/archive/2026/machines/build-server/cli-tool", 20, 12),
+  before(5, "/home/user", 45, 97),
+  before(6, "/data/photos", 90, 7),
+];
+
 export function installBackend({
   disk = inventedDisk(),
   volumes = VOLUMES,
   scanMs = 0,
   searchMs = 0,
   latencyMs = 0,
-  settings: { exclude, keep } = { exclude: ["/data/backups/old", "*.iso"], keep: [] },
+  settings: { exclude, keep, snapshots = true } = {
+    exclude: ["/data/backups/old", "*.iso"],
+    keep: [],
+  },
+  earlier = 12,
+  scanned: scannedBefore,
+  problem = null,
   excludedFolder = "/data/photos",
   failing = {},
 }: BackendOptions = {}): void {
   const entries = scanned(disk);
   const root = entries[0];
   if (!root) throw new Error("the disk has no entries");
+  const history = new InventedHistory(entries, { earlier });
+  /** The snapshot of the finished scan. */
+  let current: SnapshotId | null = null;
   const running = new Map<number, () => void>();
   let lastScanId = 0;
   let finishedId: number | null = null;
@@ -111,6 +162,7 @@ export function installBackend({
     file: "/home/user/.config/reclaimfs/config.toml",
     exclude: [...exclude],
     keep: [...keep],
+    snapshots,
   });
   const enter = (list: string[], entry: string) => (list.includes(entry) ? list : [...list, entry]);
 
@@ -126,6 +178,27 @@ export function installBackend({
     return entry;
   }
 
+  function historyOf(scanId: unknown): History {
+    directory(scanId, 0);
+    return { enabled: snapshots, current, snapshots: history.list(), problem };
+  }
+
+  /** The id of a snapshot, or the error that Rust would return. */
+  function known(id: unknown): SnapshotId {
+    if (!history.has(id as SnapshotId)) {
+      throw new Rejection({
+        code: "unknown_snapshot",
+        message: `there is no earlier scan ${String(id)}`,
+      });
+    }
+    return id as SnapshotId;
+  }
+
+  /** How entries have changed since the snapshot with this id. Without one, nothing is said. */
+  function changes(since: unknown): (entry: Entry) => Change | null {
+    return since == null ? () => null : history.since(known(since));
+  }
+
   function startScan(send: (event: ScanEvent) => void): number {
     const scanId = ++lastScanId;
     const steps = scanMs > 0 ? Math.max(1, Math.round(scanMs / 100)) : 1;
@@ -135,6 +208,7 @@ export function installBackend({
       if (step === steps) {
         running.delete(scanId);
         finishedId = scanId;
+        current = snapshots && problem === null ? history.save() : null;
         stopSearch?.();
         searchedFrom = null;
         send({ type: "finished", scanId, report: report(entries, scanMs) });
@@ -221,17 +295,18 @@ export function installBackend({
         return page(
           directory(args.scanId, args.directory),
           args.sort as Sort,
+          changes(args.since),
           args.offset as number,
           args.limit as number,
         );
       case "find_child": {
         const { children } = directory(args.scanId, args.directory);
-        const sorted = children.toSorted(inOrder(args.sort as Sort));
+        const sorted = children.toSorted(inOrder(args.sort as Sort, changes(args.since)));
         const position = sorted.findIndex(({ item }) => item.id === args.child);
         return position === -1 ? null : position;
       }
       case "get_treemap":
-        return treemap(directory(args.scanId, args.directory));
+        return treemap(directory(args.scanId, args.directory), changes(args.since));
       case "list_large_files":
         directory(args.scanId, 0);
         return largeFiles(entries, args.minBytes as number, args.limit as number);
@@ -257,6 +332,26 @@ export function installBackend({
           offset: args.offset as number,
           limit: args.limit as number,
         });
+      case "get_history":
+        return historyOf(args.scanId);
+      case "compare_snapshots":
+        directory(args.scanId, 0);
+        return history.compare(known(args.a), known(args.b));
+      case "pin_snapshot":
+        history.pin(known(args.snapshot), args.pinned as boolean);
+        return historyOf(args.scanId);
+      case "remove_snapshot":
+        history.remove(known(args.snapshot));
+        if (current === args.snapshot) current = null;
+        return historyOf(args.scanId);
+      case "list_scanned_folders": {
+        if (scannedBefore) return scannedBefore;
+        const [snapshot] = history.list();
+        return snapshot ? [{ root: { id: 0, path: snapshot.root }, snapshot }] : [];
+      }
+      case "save_snapshots":
+        snapshots = args.enabled as boolean;
+        return settings();
       case "get_settings":
         return settings();
       case "exclude_folder":
@@ -311,11 +406,26 @@ function byName(a: Entry, b: Entry): number {
 }
 
 /** Entries that were not measured come last, whatever the direction. */
-function inOrder({ key, descending }: Sort): (a: Entry, b: Entry) => number {
+function inOrder(
+  { key, descending }: Sort,
+  changeOf: (entry: Entry) => Change | null,
+): (a: Entry, b: Entry) => number {
   const direction = descending ? -1 : 1;
   const unmeasured = ({ item }: Entry) => Number(item.boundary !== null);
   const field = { size: "allocatedBytes", files: "fileCount", modified: "modified" } as const;
   if (key === "name") return (a, b) => direction * byName(a, b);
+  if (key === "change") {
+    const grown = (entry: Entry) => {
+      const change = changeOf(entry);
+      if (change?.type === "known") return change.bytes;
+      return change?.type === "new" ? entry.item.allocatedBytes : null;
+    };
+    return (a, b) => {
+      const [left, right] = [grown(a), grown(b)];
+      const unknown = Number(left === null) - Number(right === null);
+      return unknown || direction * ((left ?? 0) - (right ?? 0)) || byName(a, b);
+    };
+  }
   const by = field[key];
   return (a, b) =>
     (key === "modified" ? 0 : unmeasured(a) - unmeasured(b)) ||
@@ -323,18 +433,25 @@ function inOrder({ key, descending }: Sort): (a: Entry, b: Entry) => number {
     byName(a, b);
 }
 
-function page(directory: Entry, sort: Sort, offset: number, limit: number): DirectoryPage {
+function page(
+  directory: Entry,
+  sort: Sort,
+  changeOf: (entry: Entry) => Change | null,
+  offset: number,
+  limit: number,
+): DirectoryPage {
+  const item = (entry: Entry) => ({ ...entry.item, change: changeOf(entry) });
   const ancestors = [];
   for (let at = directory.parent; at; at = at.parent) {
     ancestors.unshift({ id: at.item.id, name: at.item.name });
   }
-  const sorted = directory.children.toSorted(inOrder(sort));
+  const sorted = directory.children.toSorted(inOrder(sort, changeOf));
   return {
-    directory: directory.item,
+    directory: item(directory),
     ancestors,
     total: sorted.length,
     offset,
-    items: sorted.slice(offset, offset + limit).map((entry) => entry.item),
+    items: sorted.slice(offset, offset + limit).map(item),
   };
 }
 
@@ -343,7 +460,7 @@ function below(directory: Entry): Entry[] {
 }
 
 /** The largest entries at any depth, and for every folder one tile for the rest. */
-function treemap(directory: Entry): Tile[] {
+function treemap(directory: Entry, changeOf: (entry: Entry) => Change | null): Tile[] {
   const smallest = directory.item.allocatedBytes * SMALLEST_SHARE;
   const candidates = below(directory)
     .filter(({ item }) => item.allocatedBytes > smallest)
@@ -351,12 +468,12 @@ function treemap(directory: Entry): Tile[] {
     .sort((a, b) => b.item.allocatedBytes - a.item.allocatedBytes || a.item.id - b.item.id);
 
   for (let shown = Math.min(candidates.length, MAX_TILES - 1); ; shown -= 100) {
-    const tiles = tilesFor([directory, ...candidates.slice(0, shown)]);
+    const tiles = tilesFor([directory, ...candidates.slice(0, shown)], changeOf);
     if (tiles.length <= MAX_TILES) return tiles;
   }
 }
 
-function tilesFor(shown: Entry[]): Tile[] {
+function tilesFor(shown: Entry[], changeOf: (entry: Entry) => Change | null): Tile[] {
   const position = new Map(shown.map((entry, index) => [entry, index]));
   const tiles: Tile[] = shown.map((entry, index) => ({
     type: "item",
@@ -367,6 +484,7 @@ function tilesFor(shown: Entry[]): Tile[] {
     allocatedBytes: entry.item.allocatedBytes,
     fileCount: entry.item.fileCount,
     complete: entry.item.complete,
+    change: changeOf(entry),
   }));
   shown.forEach((entry, parent) => {
     const rest = entry.children.filter(

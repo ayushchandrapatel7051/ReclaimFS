@@ -7,6 +7,7 @@ use std::ffi::OsString;
 use serde::Serialize;
 
 use crate::scan::Scan;
+use crate::snapshots::{Change, Since};
 use crate::tree::{Kind, NodeId, NodeRef};
 
 /// The most tiles that a map has. More would be too small to see and too slow to draw.
@@ -52,6 +53,9 @@ pub enum TileContent {
         file_count: u32,
         /// Whether everything below could be read. If not, the size is a lower limit.
         complete: bool,
+        /// How its size has changed since the snapshot that the map is compared with. `None` without
+        /// one.
+        change: Option<Change>,
     },
     /// Everything else in the directory around the tile, which is too small to be shown by itself.
     #[serde(rename_all = "camelCase")]
@@ -64,15 +68,17 @@ pub enum TileContent {
 /// Chooses the tiles for a map of a directory: the largest entries below it, whatever their depth, and
 /// for every directory one tile for the rest. There are at most [`MAX_TILES`].
 ///
+/// `since` is a snapshot to compare with. It changes what the tiles say, not which there are.
+///
 /// The directory itself comes first. The tiles in one directory come largest first, equal sizes by
 /// name, and the tile for the rest comes after them.
 ///
 /// Entries without a size have no area, so they are left out. Returns `None` if the scan has no
 /// directory with this id.
 #[must_use]
-pub fn treemap(scan: &Scan, directory: NodeId) -> Option<Vec<Tile>> {
+pub fn treemap(scan: &Scan, directory: NodeId, since: Option<&Since>) -> Option<Vec<Tile>> {
     let root = scan.tree.get(directory)?;
-    (root.kind() == Kind::Directory).then(|| select(root, MAX_TILES))
+    (root.kind() == Kind::Directory).then(|| select(root, since, MAX_TILES))
 }
 
 /// What a shown directory holds that is not shown, so far.
@@ -123,6 +129,7 @@ struct Selection<'a> {
     candidates: BinaryHeap<Candidate<'a>>,
     /// Entries below this size are never shown by themselves.
     smallest_bytes: u64,
+    since: Option<&'a Since>,
 }
 
 impl<'a> Selection<'a> {
@@ -149,6 +156,7 @@ impl<'a> Selection<'a> {
                 kind: node.kind(),
                 file_count: node.file_count(),
                 complete: node.is_complete(),
+                change: self.since.and_then(|since| since.change(node)),
             },
         });
     }
@@ -156,12 +164,13 @@ impl<'a> Selection<'a> {
 
 /// Shows entries from the largest on, as long as at most `limit` tiles are needed. `limit` must be at
 /// least 2.
-fn select(root: NodeRef<'_>, limit: usize) -> Vec<Tile> {
+fn select<'a>(root: NodeRef<'a>, since: Option<&'a Since>, limit: usize) -> Vec<Tile> {
     let mut selection = Selection {
         tiles: Vec::new(),
         rests: Vec::new(),
         candidates: BinaryHeap::new(),
         smallest_bytes: root.allocated_bytes().div_ceil(SMALLEST_SHARE),
+        since,
     };
     selection.show(None, root);
     // Counts the tiles for the rest that are added at the end.
@@ -202,7 +211,7 @@ fn select(root: NodeRef<'_>, limit: usize) -> Vec<Tile> {
 mod tests {
     use std::collections::{HashMap, HashSet};
 
-    use super::super::testing::{Fixture, entry};
+    use super::super::testing::{Fixture, entry, since};
     use super::*;
 
     /// A tile as a test reads it: the position of the directory around it, what it is called, and its
@@ -438,14 +447,46 @@ mod tests {
             let plan = random_plan(&mut random);
             let limit = 2 + usize::try_from(random.below(30)).unwrap();
             let scan = build(&plan, false);
-            let tiles = select(scan.tree.root(), limit);
+            let tiles = select(scan.tree.root(), None, limit);
 
             assert_rules(&scan, NodeId::ROOT, &tiles, limit);
             let items: Vec<_> = tiles.iter().filter_map(id_of).collect();
             assert_eq!(items, slow_items(scan.tree.root(), limit));
 
             let other = build(&plan, true);
-            assert_eq!(summary(&tiles), summary(&select(other.tree.root(), limit)));
+            assert_eq!(
+                summary(&tiles),
+                summary(&select(other.tree.root(), None, limit))
+            );
+        }
+    }
+
+    fn change_of(tile: &Tile) -> Option<Change> {
+        match tile.content {
+            TileContent::Item { change, .. } => change,
+            TileContent::Smaller { .. } => None,
+        }
+    }
+
+    #[test]
+    fn a_snapshot_changes_what_the_tiles_say_and_not_which_there_are() {
+        let mut random = Random(0x9e37_79b9_7f4a_7c15);
+        for _ in 0..10 {
+            let after = build(&random_plan(&mut random), false);
+            let since = since(&build(&random_plan(&mut random), false), &after);
+            let limit = 2 + usize::try_from(random.below(30)).unwrap();
+
+            let plain = select(after.tree.root(), None, limit);
+            let mut compared = select(after.tree.root(), Some(&since), limit);
+            assert!(plain.iter().all(|tile| change_of(tile).is_none()));
+            for tile in &mut compared {
+                if let TileContent::Item { id, change, .. } = &mut tile.content {
+                    assert!(change.is_some(), "{tile:?}");
+                    assert_eq!(*change, since.change(after.tree.node(*id)));
+                    *change = None;
+                }
+            }
+            assert_eq!(compared, plain);
         }
     }
 
@@ -464,7 +505,7 @@ mod tests {
         fixture.file(NodeId::ROOT, "empty", 0);
         let scan = fixture.finish();
 
-        let tiles = treemap(&scan, NodeId::ROOT).unwrap();
+        let tiles = treemap(&scan, NodeId::ROOT, None).unwrap();
         assert_eq!(
             summary(&tiles),
             expected(&[
@@ -480,7 +521,7 @@ mod tests {
         );
         assert_rules(&scan, NodeId::ROOT, &tiles, MAX_TILES);
 
-        let tiles = treemap(&scan, models).unwrap();
+        let tiles = treemap(&scan, models, None).unwrap();
         assert_eq!(
             summary(&tiles),
             expected(&[
@@ -499,7 +540,7 @@ mod tests {
         fixture.file(NodeId::ROOT, "tiny", 1);
         let scan = fixture.finish();
 
-        let tiles = treemap(&scan, NodeId::ROOT).unwrap();
+        let tiles = treemap(&scan, NodeId::ROOT, None).unwrap();
         assert_eq!(
             summary(&tiles)[1..],
             expected(&[
@@ -518,7 +559,7 @@ mod tests {
         }
         let scan = fixture.finish();
 
-        let tiles = treemap(&scan, NodeId::ROOT).unwrap();
+        let tiles = treemap(&scan, NodeId::ROOT, None).unwrap();
         assert_eq!(tiles.len(), MAX_TILES);
         assert_rules(&scan, NodeId::ROOT, &tiles, MAX_TILES);
         let summary = summary(&tiles);
@@ -537,7 +578,7 @@ mod tests {
         fixture.file(deepest, "file", 1);
         let scan = fixture.finish();
 
-        let tiles = treemap(&scan, NodeId::ROOT).unwrap();
+        let tiles = treemap(&scan, NodeId::ROOT, None).unwrap();
         assert_eq!(tiles.len(), MAX_TILES);
         assert_rules(&scan, NodeId::ROOT, &tiles, MAX_TILES);
     }
@@ -550,7 +591,7 @@ mod tests {
         fixture.file(app, "bundle", 10);
         let scan = fixture.finish();
 
-        let tiles = select(scan.tree.root(), 3);
+        let tiles = select(scan.tree.root(), None, 3);
         assert_eq!(
             summary(&tiles)[1..],
             expected(&[(Some(0), "web-app", 10), (Some(1), "bundle", 10)])
@@ -581,8 +622,8 @@ mod tests {
 
         for limit in 2..=10 {
             assert_eq!(
-                summary(&select(one.tree.root(), limit)),
-                summary(&select(other.tree.root(), limit)),
+                summary(&select(one.tree.root(), None, limit)),
+                summary(&select(other.tree.root(), None, limit)),
                 "{limit}"
             );
         }
@@ -598,7 +639,7 @@ mod tests {
         let scan = fixture.finish();
 
         for directory in [NodeId::ROOT, empty, unmeasured] {
-            let tiles = treemap(&scan, directory).unwrap();
+            let tiles = treemap(&scan, directory, None).unwrap();
             assert_eq!(tiles.len(), 1, "{tiles:?}");
         }
     }
@@ -612,8 +653,8 @@ mod tests {
         larger.file(NodeId::ROOT, "one", 1);
         let missing = larger.file(NodeId::ROOT, "two", 1);
 
-        assert_eq!(treemap(&scan, file), None);
-        assert_eq!(treemap(&scan, missing), None);
+        assert_eq!(treemap(&scan, file, None), None);
+        assert_eq!(treemap(&scan, missing, None), None);
     }
 
     #[test]
@@ -624,7 +665,7 @@ mod tests {
         fixture.mark_unreadable(locked);
         let scan = fixture.finish();
 
-        let tiles = treemap(&scan, NodeId::ROOT).unwrap();
+        let tiles = treemap(&scan, NodeId::ROOT, None).unwrap();
         let complete: Vec<_> = tiles
             .iter()
             .map(|tile| match tile.content {

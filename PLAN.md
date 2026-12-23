@@ -9,7 +9,7 @@ This file says what is built in which order and how to tell that a step is finis
 - [docs/SAFETY.md](docs/SAFETY.md): the rules for removing data
 - [docs/DECISIONS.md](docs/DECISIONS.md): what was decided, and why
 
-**Status:** pre-alpha. ReclaimFS lists volumes, measures a folder of your choice and shows what fills it: as a list, as a treemap and by its largest files. It recognises projects and says what in them can be built or downloaded again, and it finds files with the same content. Phases 1 to 4 are finished except for one measurement with a cold cache. Nothing is ever deleted.
+**Status:** pre-alpha. ReclaimFS lists volumes, measures a folder of your choice and shows what fills it: as a list, as a treemap and by its largest files. It recognises projects and says what in them can be built or downloaded again, it finds files with the same content, and it says what has grown since an earlier scan. Phases 1 to 5 are finished. Nothing is ever deleted.
 
 ## What v0.1 does
 
@@ -105,7 +105,7 @@ This walker stays in the test suite as the yardstick for the fast one.
 
 - [x] `crates/reclaimfs-core/examples/make_tree.rs` generates large trees from a seed (`--entries 1000000`). Half of the files are empty and the rest hold up to 4 KiB, so a million entries need about 2 GB and a million free inodes.
 - [x] Compare `dua-core`, `ignore` and a small walker built on `rayon` at 1, 2, 4, 8 and 16 threads, with a warm cache.
-- [ ] The scanner with a [cold cache](docs/BENCHMARKS.md#cold-cache), at the same numbers of threads. This needs root.
+- [x] The scanner with a [cold cache](docs/BENCHMARKS.md#cold-cache), at the same numbers of threads.
 - [x] Write the numbers and the hardware to `docs/BENCHMARKS.md` and update [decision 10](docs/DECISIONS.md#10-traversal-library).
 
 ### Step 5: the real scanner
@@ -219,13 +219,13 @@ This walker stays in the test suite as the yardstick for the fast one.
 
 2 weeks, v0.1.
 
-- [ ] Snapshot tables as migration 2, written after every completed scan.
-- [ ] Comparison that names the directories which explain a change ([method](docs/ARCHITECTURE.md#snapshots-and-comparison)).
-- [ ] New, deleted and moved large files, and fast-growing logs.
-- [ ] Retention, pinning and a size limit.
-- [ ] Timeline, growth on the overview, and change since an earlier snapshot in the explorer and treemap.
-- [ ] `reclaimfs snapshots` and `reclaimfs compare <a> <b>`, with a documented systemd user timer for daily scans.
-- [ ] Measure what an incremental scan would save.
+- [x] Snapshot tables as migration 2, written after every completed scan.
+- [x] Comparison that names the directories which explain a change ([method](docs/ARCHITECTURE.md#snapshots-and-comparison)).
+- [x] New, deleted and moved large files, and fast-growing logs.
+- [x] Retention, pinning and a size limit.
+- [x] Timeline, growth on the overview, and change since an earlier snapshot in the explorer and treemap.
+- [x] `reclaimfs snapshots` and `reclaimfs compare <a> <b>`, with a documented systemd user timer for daily scans.
+- [x] Measure what an incremental scan would save ([result](docs/BENCHMARKS.md#incremental-scans): too little).
 
 | Exit criterion | Settled by |
 |---|---|
@@ -234,7 +234,7 @@ This walker stays in the test suite as the yardstick for the fast one.
 | Killing the process while it writes leaves all earlier snapshots readable | Test with 100 random kill times |
 | Two simulated years of daily scans leave at most 45 snapshots per root | Unit test |
 | Each migration works on a database from every earlier version | Test |
-| At most 50 MB per root with default retention | `docs/BENCHMARKS.md` |
+| At most 50 MB per root with default retention | [Benchmarks](docs/BENCHMARKS.md#earlier-scans) |
 
 ---
 

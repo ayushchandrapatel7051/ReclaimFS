@@ -6,6 +6,9 @@
 //!
 //! # Folders in which nothing is suggested for removal. Scans still measure them.
 //! keep = ["/data/web-app"]
+//!
+//! # Whether every finished scan is saved, to see later what has grown.
+//! snapshots = false
 //! ```
 
 use std::env;
@@ -17,14 +20,15 @@ use std::process;
 use std::sync::{Mutex, PoisonError};
 
 use thiserror::Error;
-use toml_edit::{Array, DocumentMut, Item};
+use toml_edit::{Array, DocumentMut, Item, Value};
 
 use crate::scan::{NamePattern, PatternError, ScanOptions};
 
 const EXCLUDE: &str = "exclude";
 const KEEP: &str = "keep";
-/// The comment above each list, in a file that `ReclaimFS` creates.
-const COMMENTS: [(&str, &str); 2] = [
+const SNAPSHOTS: &str = "snapshots";
+/// The comment above each key that `ReclaimFS` writes for the first time.
+const COMMENTS: [(&str, &str); 3] = [
     (
         EXCLUDE,
         "# What scans leave out: an absolute path, or a name in which * and ? stand for other characters.\n",
@@ -33,6 +37,10 @@ const COMMENTS: [(&str, &str); 2] = [
         KEEP,
         "# Folders in which nothing is suggested for removal. Scans still measure them.\n",
     ),
+    (
+        SNAPSHOTS,
+        "# Whether every finished scan is saved, to see later what has grown.\n",
+    ),
 ];
 
 /// What the user chose. Every entry is valid.
@@ -40,6 +48,7 @@ const COMMENTS: [(&str, &str); 2] = [
 pub struct Settings {
     exclude: Vec<String>,
     keep: Vec<String>,
+    forgets_scans: bool,
     excluded_paths: Vec<PathBuf>,
     excluded_names: Vec<NamePattern>,
     kept_folders: Vec<PathBuf>,
@@ -56,6 +65,12 @@ impl Settings {
     #[must_use]
     pub fn keep(&self) -> &[String] {
         &self.keep
+    }
+
+    /// Whether every finished scan is saved as a snapshot, to see later what has grown.
+    #[must_use]
+    pub fn saves_snapshots(&self) -> bool {
+        !self.forgets_scans
     }
 
     /// Options for a scan that leaves out what the user does not want to see.
@@ -105,6 +120,10 @@ impl Settings {
                         settings.kept_folders.push(path);
                         settings.keep.push(entry);
                     }
+                }
+                SNAPSHOTS => {
+                    let wrong = || format!("\"{key}\" has to be true or false");
+                    settings.forgets_scans = !item.as_bool().ok_or_else(wrong)?;
                 }
                 // Not ignored: with a typing error in the name, nothing would be left out.
                 _ => return Err(format!("\"{key}\" is no setting of ReclaimFS")),
@@ -298,6 +317,28 @@ impl SettingsFile {
         self.remove(KEEP, entry)
     }
 
+    /// Saves every finished scan as a snapshot from now on, or no longer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the settings cannot be read or saved.
+    pub fn save_snapshots(&self, enabled: bool) -> Result<Settings, SettingsError> {
+        self.change(SNAPSHOTS, |document| {
+            let old = document.get(SNAPSHOTS).and_then(Item::as_value);
+            // Without the key scans are saved, so there is nothing to write then.
+            if old.and_then(Value::as_bool).unwrap_or(true) == enabled {
+                return false;
+            }
+            let mut new = Value::from(enabled);
+            // A comment behind the old value stays.
+            if let Some(old) = old {
+                *new.decor_mut() = old.decor().clone();
+            }
+            document[SNAPSHOTS] = Item::Value(new);
+            true
+        })
+    }
+
     fn read(&self) -> Result<String, SettingsError> {
         match fs::read_to_string(&self.path) {
             Ok(text) => Ok(text),
@@ -323,7 +364,7 @@ impl SettingsFile {
     }
 
     fn enter(&self, list: &str, entry: &str) -> Result<Settings, SettingsError> {
-        self.change(list, |entries| {
+        self.change_list(list, |entries| {
             let is_new = !entries
                 .iter()
                 .filter_map(|value| value.as_str())
@@ -336,7 +377,7 @@ impl SettingsFile {
     }
 
     fn remove(&self, list: &str, entry: &str) -> Result<Settings, SettingsError> {
-        self.change(list, |entries| {
+        self.change_list(list, |entries| {
             let count = entries.len();
             entries.retain(|value| {
                 !value
@@ -347,12 +388,27 @@ impl SettingsFile {
         })
     }
 
-    /// Changes one of the lists and saves the file. `edit` returns whether there is anything to save.
-    /// The rest of the file stays as it is, with its comments.
-    fn change(
+    /// Changes one of the lists. `edit` returns whether there is anything to save.
+    fn change_list(
         &self,
         list: &str,
         edit: impl FnOnce(&mut Array) -> bool,
+    ) -> Result<Settings, SettingsError> {
+        self.change(list, |document| {
+            let entries = document
+                .entry(list)
+                .or_insert_with(|| toml_edit::value(Array::new()))
+                .as_array_mut();
+            entries.is_some_and(edit)
+        })
+    }
+
+    /// Changes what is under one key and saves the file. `edit` returns whether there is anything to
+    /// save. The rest of the file stays as it is, with its comments.
+    fn change(
+        &self,
+        key: &str,
+        edit: impl FnOnce(&mut DocumentMut) -> bool,
     ) -> Result<Settings, SettingsError> {
         /// Two changes at the same time would each start from the same file, and one would be lost.
         static CHANGING: Mutex<()> = Mutex::new(());
@@ -362,20 +418,18 @@ impl SettingsFile {
         let settings = self.parse(&text)?;
         // It was valid a moment ago, so a second error cannot happen here.
         let mut document: DocumentMut = text.parse().unwrap_or_default();
-        let is_first = !document.contains_key(list);
-        let entries = document
-            .entry(list)
-            .or_insert_with(|| toml_edit::value(Array::new()))
-            .as_array_mut();
-        if !entries.is_some_and(edit) {
+        let is_first = !document.contains_key(key);
+        if !edit(&mut document) {
             return Ok(settings);
         }
         if is_first
-            && let Some(mut key) = document.key_mut(list)
-            && let Some((_, comment)) = COMMENTS.iter().find(|(name, _)| *name == list)
+            && let Some((_, comment)) = COMMENTS.iter().find(|(name, _)| *name == key)
+            && let Some(mut written) = document.key_mut(key)
         {
             let gap = if text.trim().is_empty() { "" } else { "\n" };
-            key.leaf_decor_mut().set_prefix(format!("{gap}{comment}"));
+            written
+                .leaf_decor_mut()
+                .set_prefix(format!("{gap}{comment}"));
         }
         let text = document.to_string();
         let settings = self.parse(&text)?;
@@ -525,6 +579,10 @@ mod tests {
             ),
             ("keep = [1]", "\"keep\" has to be a list of texts"),
             (
+                "snapshots = \"no\"",
+                "\"snapshots\" has to be true or false",
+            ),
+            (
                 "exclude = [\"backups/old\"]",
                 "\"backups/old\" is neither an absolute path nor a name",
             ),
@@ -588,6 +646,58 @@ mod tests {
         assert_eq!((settings.exclude().len(), settings.keep().len()), (1, 1));
         let mode = fs::metadata(file.path()).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn saving_scans_is_on_unless_the_file_says_otherwise() {
+        for (text, saves) in [
+            ("", true),
+            ("exclude = []\nkeep = []\n", true),
+            ("snapshots = true\n", true),
+            ("snapshots = false\n", false),
+        ] {
+            assert_eq!(parse(text).unwrap().saves_snapshots(), saves, "{text}");
+        }
+    }
+
+    #[test]
+    fn turning_saving_off_and_on_keeps_the_rest_of_the_file() {
+        const COMMENT: &str =
+            "# Whether every finished scan is saved, to see later what has grown.\n";
+        for (before, enabled, after) in [
+            ("", false, format!("{COMMENT}snapshots = false\n")),
+            (
+                "# mine\nexclude = [\"*.iso\"] # images\n",
+                false,
+                format!("# mine\nexclude = [\"*.iso\"] # images\n\n{COMMENT}snapshots = false\n"),
+            ),
+            (
+                "# mine\nsnapshots = false # not here\nkeep = []\n",
+                true,
+                "# mine\nsnapshots = true # not here\nkeep = []\n".to_owned(),
+            ),
+            ("snapshots=true\n", false, "snapshots=false\n".to_owned()),
+        ] {
+            let directory = Directory::new();
+            let file = directory.with(before);
+            let settings = file.save_snapshots(enabled).unwrap();
+            assert_eq!(directory.text(), after, "{before}");
+            assert_eq!(settings.saves_snapshots(), enabled, "{before}");
+            assert_eq!(file.load().unwrap(), settings, "{before}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_written_if_saving_is_already_as_wanted() {
+        let directory = Directory::new();
+        let file = directory.file();
+        assert!(file.save_snapshots(true).unwrap().saves_snapshots());
+        assert!(!file.path().exists());
+
+        file.save_snapshots(false).unwrap();
+        let text = directory.text();
+        file.save_snapshots(false).unwrap();
+        assert_eq!(directory.text(), text);
     }
 
     #[test]

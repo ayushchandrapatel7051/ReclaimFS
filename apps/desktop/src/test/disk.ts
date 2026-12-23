@@ -225,6 +225,7 @@ export function inventedDisk(cached = 500, pairs = 0): Draft {
     unreadableFolder("private", "Permission denied (os error 13)"),
     mountPoint("usb-drive", { device: "/dev/sdc1", fileSystem: "exfat" }),
     folder("empty"),
+    folder("logs", [file("server.log", 1.6 * GIB)]),
     folder("Übersicht & 写真", [file("Ärger mit <b>HTML</b>.txt", 9 * KIB)]),
     file("disk-image.raw", 40 * GIB, { allocatedBytes: 2.5 * GIB }),
     file("holiday.mkv", 7.8 * GIB, { modified: NOW - 500 * DAY }),
@@ -252,7 +253,8 @@ export function scanned(root: Draft): Entry[] {
   const entries: Entry[] = [];
   function add(source: Draft, parent: Entry | null) {
     const { info, unreadable, content } = source;
-    const item = { ...info, id: entries.length, fileCount: 0, complete: unreadable === null };
+    const complete = unreadable === null;
+    const item = { ...info, id: entries.length, fileCount: 0, complete, change: null };
     const entry: Entry = { item, parent, children: [], unreadable, content };
     entries.push(entry);
     parent?.children.push(entry);

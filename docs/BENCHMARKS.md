@@ -8,7 +8,7 @@ Results for the [performance targets](ARCHITECTURE.md#performance-targets). They
 
 | Target | Goal | Result | Met |
 |---|---|---|---|
-| Scan of 1 million files on NVMe | under 30 s | 0.35 s with a warm cache. A cold cache is [not measured yet](#cold-cache) | open |
+| Scan of 1 million files on NVMe | under 30 s | 0.35 s with a warm cache, 1.6 s with an [empty one](#cold-cache) | yes |
 | Scan tree | under 100 bytes per entry | 80 bytes | yes |
 | First scan feedback | under 500 ms | 0.4 ms until the core reports, without the way to the window | yes |
 | UI updates while scanning | 5 to 10 per second | 10 per second, counted in the core | yes |
@@ -18,6 +18,7 @@ Results for the [performance targets](ARCHITECTURE.md#performance-targets). They
 | Treemap of 1 million entries | under 500 ms, at most 2,000 tiles | 1.3 ms in the core, 2,000 tiles | yes |
 | Looking for projects in 1 million entries | under 1 s, without the time that Git needs | [0.12 s](#projects) | yes |
 | Looking for duplicates | at most 200 MB of memory for a million candidates | at most [132 MB](#duplicates) | yes |
+| Saved scans | at most 50 MB per folder | [33 MB](#earlier-scans) after 420 daily scans | yes |
 | Idle memory | under 100 MB of its own | [75 MB](#idle-memory) | yes |
 | Idle CPU | under 1% | 0.02% of one core over 50 seconds | yes |
 
@@ -121,11 +122,51 @@ The tree needs about 5 GB. Wait a minute between the two commands: files that ha
 
 ## Cold cache
 
-Not measured yet, because emptying the cache needs root. It is the case that matters most to users: the first scan after a start reads everything from the disk. To measure it, run this once per thread count:
+The first scan after a start reads everything from the disk. Emptying the cache needs root, so this was measured in a virtual machine with 8 processors on the machine above. The tree is an ext4 image on its SSD, which is read past the cache of the host. Before each run, `echo 3 > /proc/sys/vm/drop_caches` empties the cache of the guest. The times are those of the whole command.
+
+| Threads | Time | Runs |
+|---:|---:|---:|
+| 1 | 11.2 s | 1 |
+| 2 | 5.5 s | 1 |
+| 4 | 2.8 s | 1 |
+| 8, the default on an SSD | 1.6 s | 5, from 1.56 to 1.70 s |
+| 16 | 1.2 s | 1 |
+
+GNU `du` needs 10.6 s. The disk is faster outside of a virtual machine, and a hard disk is much slower.
+
+To repeat this on a real disk, run this once per thread count:
 
 ```bash
 sync && echo 3 | sudo tee /proc/sys/vm/drop_caches
-cargo run --release -p reclaimfs-cli -- scan target/tree-1m --top 0 --threads 8
+cargo run --release -p reclaimfs-cli -- scan target/tree-1m --top 0 --threads 8 --no-snapshot
+```
+
+### Incremental scans
+
+What a scan would save if it knew the names from the last one. A small C program does only what a scan has to do for every directory, with 8 threads in the same virtual machine.
+
+| Work | Empty cache | Warm cache |
+|---|---:|---:|
+| List every directory and measure every entry, as a scan does now | 1,434 ms | 256 ms |
+| Measure every known entry, without listing | 1,310 ms | 203 ms |
+| Look only at the directories | 638 ms | 36 ms |
+
+An honest incremental scan can only skip the listing, because a file that grows does not change its directory. That saves 8% with an empty cache and 20% with a warm one. Looking only at the directories is faster, but misses every file that has grown, such as logs and databases. So ReclaimFS always measures everything.
+
+## Earlier scans
+
+One folder that is scanned every day for 420 days. Each scan holds 20,000 directories and 3,000 files, which are those of at least 1 MiB and 16 MiB.
+
+| What | Result |
+|---|---:|
+| Database afterwards, with the 34 scans that the thinning out leaves | 33 MB |
+| Saving a scan, thinning out included | 142 ms |
+| Reading a scan | 5 ms |
+| Comparing two scans | 18 ms |
+| Matching an earlier scan to a result of a million entries | at most 28 ms |
+
+```bash
+cargo test --release -p reclaimfs-core --lib -- --ignored --nocapture measure_snapshots large_snapshots
 ```
 
 ## Desktop app

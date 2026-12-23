@@ -34,7 +34,7 @@ interface TooltipProps {
 /** The details of a tile. A screen reader gets them from the option of the map instead. */
 export function MapTooltip({ description, avoid }: TooltipProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const { title, size, share, path, detail } = description;
+  const { title, size, share, path, detail, change } = description;
 
   useLayoutEffect(() => {
     const element = ref.current;
@@ -62,6 +62,7 @@ export function MapTooltip({ description, avoid }: TooltipProps) {
         <span className="text-muted-foreground"> · {share} of the open folder</span>
       </p>
       <p>{title}</p>
+      {change !== "" && <p>{change}</p>}
       {path !== "" && <p className="text-muted-foreground">in {path}</p>}
       <p className="text-muted-foreground">{detail}</p>
     </div>,

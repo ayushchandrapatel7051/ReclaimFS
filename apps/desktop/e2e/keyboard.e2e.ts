@@ -39,7 +39,7 @@ test("the keyboard alone searches for duplicates and shows one of them", async (
   await expect(resultHeading(page)).toBeVisible();
 
   await tabTo(page, tab(page, "Folders"));
-  for (const name of ["Projects", "Large files", "Duplicates"]) {
+  for (const name of ["Changes", "Projects", "Large files", "Duplicates"]) {
     await page.keyboard.press("ArrowRight");
     await expect(tab(page, name)).toBeFocused();
   }

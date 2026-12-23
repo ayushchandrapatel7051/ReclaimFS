@@ -17,12 +17,18 @@ use reclaimfs_core::explore::{
 use reclaimfs_core::scan::{
     EntryInfo, Mounted, Progress, ScanReport, UnreadableDirectory, VolumeUsage,
 };
+use reclaimfs_core::snapshots::{
+    Change, Comparison, FileChange, FileChanges, Growth, LogGrowth, MovedFile, Snapshot, SnapshotId,
+};
 use reclaimfs_core::tree::{Boundary, Kind, NodeId};
 use reclaimfs_core::volumes::{Capacity, Volume};
 use ts_rs::{Config, TS};
 
 use crate::error::{CommandError, ErrorCode};
-use crate::scans::{AnalysisReport, DuplicateEvent, ScanEvent, ScanRoot};
+use crate::scans::{
+    AnalysisReport, ComparisonReport, DuplicateEvent, History, Place, ScanEvent, ScanRoot,
+    ScannedFolder,
+};
 use crate::settings::SettingsReport;
 
 const HEADER: &str =
@@ -91,6 +97,19 @@ fn declarations() -> String {
         DuplicateGroup,
         DuplicateFile,
         Protection,
+        History,
+        Snapshot,
+        SnapshotId,
+        Change,
+        ComparisonReport,
+        Comparison,
+        Growth,
+        FileChanges,
+        FileChange,
+        MovedFile,
+        LogGrowth,
+        Place,
+        ScannedFolder,
         SettingsReport,
     ];
     // ts-rs ends some lines with a space.

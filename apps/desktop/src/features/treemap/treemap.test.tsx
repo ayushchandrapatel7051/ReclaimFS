@@ -12,6 +12,7 @@ import {
   folder,
   GIB,
   idOf,
+  inventedDisk,
   mountPoint,
   scanned,
   unreadableFolder,
@@ -59,12 +60,16 @@ interface HostProps {
   start?: Location;
   seen?: (location: Location) => void;
   onUp?: () => void;
+  since?: number;
 }
 
-function Host({ scanId, start = { directory: 0, selected: null }, seen, onUp }: HostProps) {
+function Host(props: HostProps) {
+  const { scanId, start = { directory: 0, selected: null }, seen, onUp, since = null } = props;
   const [location, setLocation] = useState(start);
   return (
     <Treemap
+      since={since}
+      momentFor={() => "15 Dec 2026"}
       scanId={scanId}
       location={location}
       name="/data"
@@ -80,7 +85,7 @@ function Host({ scanId, start = { directory: 0, selected: null }, seen, onUp }: 
 /** Renders the map and waits for it. `at` is a point in the middle of a named tile. */
 async function setUp(props: Omit<HostProps, "scanId" | "seen"> = {}) {
   const scanId = await scan();
-  const tiles = await getTreemap(scanId, 0);
+  const tiles = await getTreemap(scanId, 0, null);
   const seen = vi.fn<(location: Location) => void>();
   render(<Host scanId={scanId} seen={seen} {...props} />);
   const map = screen.getByRole("listbox", { name: "Map of /data" });
@@ -220,6 +225,7 @@ const oneFile = (name: string): Tile[] => [
     kind: "directory",
     fileCount: 101,
     complete: true,
+    change: null,
   },
   {
     type: "item",
@@ -230,6 +236,7 @@ const oneFile = (name: string): Tile[] => [
     kind: "file",
     fileCount: 0,
     complete: true,
+    change: null,
   },
   { type: "smaller", parent: 0, allocatedBytes: 4096, count: 100 },
 ];
@@ -295,6 +302,7 @@ describe("Treemap states", () => {
     );
     const at = (directory: number) => (
       <Treemap
+        since={null}
         scanId={1}
         location={{ directory, selected: { id: 1, child: 1 } }}
         name="/data"
@@ -315,5 +323,40 @@ describe("Treemap states", () => {
     answers.get(5)?.(oneFile("late"));
     await new Promise((resolve) => setTimeout(resolve));
     expect(screen.getByRole("option")).toHaveTextContent("newest");
+  });
+});
+
+describe("Treemap while comparing", () => {
+  async function compare() {
+    installBackend({ disk: inventedDisk(20) });
+    const onEvent = new Channel<ScanEvent>();
+    const scanId = await new Promise<number>((resolve) => {
+      onEvent.onmessage = (event) => {
+        if (event.type === "finished") resolve(event.scanId);
+      };
+      void invoke("start_scan", { rootId: 0, onEvent });
+    });
+    render(<Host scanId={scanId} since={6} />);
+    const map = screen.getByRole("listbox", { name: "Map of /data" });
+    await waitFor(() => {
+      expect(map).toHaveAttribute("aria-busy", "false");
+    });
+    return { map, user: userEvent.setup() };
+  }
+
+  it("says what the colours mean", async () => {
+    await compare();
+    const legend = screen.getByRole("list", { name: "Colours of the map" });
+    expect(legend).toHaveTextContent("ShrunkSameGrownNew or small beforeNot compared");
+    expect(screen.getByText(/^Since 15 Dec 2026\./)).toBeInTheDocument();
+  });
+
+  it("speaks and shows the change of the highlighted tile", async () => {
+    const { user } = await compare();
+    await user.tab();
+    await user.keyboard("{Home}");
+
+    expect(screen.getByRole("option")).toHaveTextContent(/ml-lab, folder, .*GiB since 15 Dec 2026/);
+    expect(tooltip()).toHaveTextContent(/[+−]\d+\.\d GiB since 15 Dec 2026/);
   });
 });

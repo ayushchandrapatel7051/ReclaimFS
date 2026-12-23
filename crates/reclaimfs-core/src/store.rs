@@ -1,8 +1,13 @@
 //! What `ReclaimFS` remembers from one run to the next, in a database of its own.
 //!
-//! So far this is what was read of files while looking for duplicates. No names are kept.
+//! This is what was read of files while looking for duplicates, without their names, and what earlier
+//! scans found, with the names of large files and folders.
 
 mod database;
+mod retention;
+mod snapshots;
+
+pub(crate) use snapshots::Stored;
 
 use std::env;
 use std::io;
@@ -308,6 +313,11 @@ impl Store {
             "DELETE FROM file_hash WHERE checked_at < ?1",
             [now.saturating_sub(UNUSED_FOR)],
         )?;
+        self.give_back_space()
+    }
+
+    /// Makes the file of the database smaller by the pages that are not in use.
+    fn give_back_space(&self) -> rusqlite::Result<()> {
         // It frees one page for each row that is asked for.
         let mut statement = self.connection.prepare("PRAGMA incremental_vacuum")?;
         let mut pages = statement.query([])?;

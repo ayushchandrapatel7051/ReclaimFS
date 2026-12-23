@@ -7,6 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use serde::{Deserialize, Serialize};
 
 use crate::scan::{EntryInfo, Scan};
+use crate::snapshots::{Change, Since};
 use crate::tree::{Kind, NodeId, NodeRef};
 
 /// An entry of a scan, with the id that further questions about it need.
@@ -19,6 +20,9 @@ pub struct Item {
     /// What is known about it.
     #[serde(flatten)]
     pub info: EntryInfo,
+    /// How its size has changed since the snapshot that the listing is compared with. `None` without
+    /// one, and for an entry that has no size of its own.
+    pub change: Option<Change>,
 }
 
 /// A directory on the way from the scanned directory to another one.
@@ -47,11 +51,14 @@ pub enum SortKey {
     Files,
     /// By the time of the last change.
     Modified,
+    /// By how much it has grown since the snapshot that the listing is compared with. What was not
+    /// recorded then counts as new, and what is too small to be recorded as unknown.
+    Change,
 }
 
-/// The order of a listing. Entries that were not measured come last when sorting by size or files, in
-/// both directions, because their value is unknown. Entries that are otherwise equal are sorted by
-/// name.
+/// The order of a listing. What has no known value comes last in both directions: entries that were not
+/// measured when sorting by size or files, and those with an unknown change when sorting by change.
+/// Entries that are otherwise equal are sorted by name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -89,8 +96,9 @@ pub struct Listing {
 
 impl Listing {
     /// Sorts the contents of a directory. Returns `None` if the scan has no directory with this id.
+    /// `since` is the snapshot to compare with, for the sort by change.
     #[must_use]
-    pub fn new(scan: &Scan, directory: NodeId, sort: Sort) -> Option<Self> {
+    pub fn new(scan: &Scan, directory: NodeId, sort: Sort, since: Option<&Since>) -> Option<Self> {
         let node = scan.tree.get(directory)?;
         if node.kind() != Kind::Directory {
             return None;
@@ -99,7 +107,7 @@ impl Listing {
         // comparison: the entries of a large directory are spread over the whole tree.
         let mut entries: Vec<_> = node
             .children()
-            .map(|child| Entry::new(child, sort))
+            .map(|child| Entry::new(child, sort, since))
             .collect();
         entries.sort_unstable_by(|a, b| a.compare(b, sort));
         Some(Self {
@@ -115,9 +123,15 @@ impl Listing {
     }
 
     /// The entries from `offset` on, at most `limit` of them. `scan` must be the one that the listing
-    /// was made from.
+    /// was made from, and `since` a snapshot to compare it with.
     #[must_use]
-    pub fn page(&self, scan: &Scan, offset: usize, limit: usize) -> DirectoryPage {
+    pub fn page(
+        &self,
+        scan: &Scan,
+        since: Option<&Since>,
+        offset: usize,
+        limit: usize,
+    ) -> DirectoryPage {
         let directory = scan.tree.node(self.directory);
         let mut ancestors: Vec<_> = std::iter::successors(directory.parent(), |node| node.parent())
             .map(|node| Crumb {
@@ -127,7 +141,7 @@ impl Listing {
             .collect();
         ancestors.reverse();
         DirectoryPage {
-            directory: item(scan, directory),
+            directory: item(scan, since, directory),
             ancestors,
             total: self.children.len(),
             offset,
@@ -136,16 +150,17 @@ impl Listing {
                 .iter()
                 .skip(offset)
                 .take(limit)
-                .map(|&id| item(scan, scan.tree.node(id)))
+                .map(|&id| item(scan, since, scan.tree.node(id)))
                 .collect(),
         }
     }
 }
 
-fn item(scan: &Scan, node: NodeRef<'_>) -> Item {
+fn item(scan: &Scan, since: Option<&Since>, node: NodeRef<'_>) -> Item {
     Item {
         id: node.id(),
         info: scan.info(node),
+        change: since.and_then(|since| since.change(node)),
     }
 }
 
@@ -168,14 +183,18 @@ struct Entry<'a> {
 }
 
 impl<'a> Entry<'a> {
-    fn new(node: NodeRef<'a>, sort: Sort) -> Self {
+    fn new(node: NodeRef<'a>, sort: Sort, since: Option<&Since>) -> Self {
         let unmeasured = node.boundary().is_some();
         let (unknown, value) = match sort.key {
             SortKey::Name => (false, 0),
             SortKey::Size => (unmeasured, node.allocated_bytes()),
             SortKey::Files => (unmeasured, u64::from(node.file_count())),
-            // Moves the times before 1970 below the later ones.
-            SortKey::Modified => (false, node.modified().cast_unsigned() ^ (1 << 63)),
+            SortKey::Modified => (false, ordered(node.modified())),
+            SortKey::Change => match since.and_then(|since| since.change(node)) {
+                Some(Change::Known { bytes, .. }) => (false, ordered(bytes)),
+                Some(Change::New) => (false, ordered(node.allocated_bytes().cast_signed())),
+                Some(Change::Small) | None => (true, 0),
+            },
         };
         Self {
             unknown,
@@ -201,6 +220,11 @@ impl<'a> Entry<'a> {
                 }
             })
     }
+}
+
+/// A signed number as an unsigned one with the same order: the negative ones come first.
+fn ordered(value: i64) -> u64 {
+    value.cast_unsigned() ^ (1 << 63)
 }
 
 /// Orders names without regard to case. Names that differ only in case are ordered by their bytes.
@@ -240,7 +264,7 @@ fn folded(name: &[u8]) -> impl Iterator<Item = char> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{Fixture, entry};
+    use super::super::testing::{Fixture, entry, since};
     use super::*;
     use crate::scan;
 
@@ -257,8 +281,8 @@ mod tests {
     }
 
     fn raw_names(scan: &Scan, sort: Sort) -> Vec<Vec<u8>> {
-        let listing = Listing::new(scan, NodeId::ROOT, sort).unwrap();
-        let page = listing.page(scan, 0, usize::MAX);
+        let listing = Listing::new(scan, NodeId::ROOT, sort, None).unwrap();
+        let page = listing.page(scan, None, 0, usize::MAX);
         page.items
             .into_iter()
             .map(|item| item.info.name.into_encoded_bytes())
@@ -268,8 +292,8 @@ mod tests {
     /// Asserts the order of the scanned directory, ascending and descending.
     fn assert_order(scan: &Scan, key: SortKey, ascending: &[&str], descending: &[&str]) {
         for (descending, expected) in [(false, ascending), (true, descending)] {
-            let listing = Listing::new(scan, NodeId::ROOT, Sort { key, descending }).unwrap();
-            let page = listing.page(scan, 0, usize::MAX);
+            let listing = Listing::new(scan, NodeId::ROOT, Sort { key, descending }, None).unwrap();
+            let page = listing.page(scan, None, 0, usize::MAX);
             assert_eq!(names(&page), expected, "{key:?}, descending: {descending}");
         }
     }
@@ -326,6 +350,108 @@ mod tests {
             &["a", "many", "mount-a", "mount-b", "one", "tie-1", "tie-2"],
             &["tie-1", "tie-2", "many", "mount-a", "mount-b", "one", "a"],
         );
+    }
+
+    /// What has grown, shrunk or appeared since `before`, with entries whose change is unknown.
+    fn changed() -> (Scan, Since) {
+        const MIB: u64 = 1024 * 1024;
+        let scan = |sizes: &[(&str, u64)]| {
+            let mut fixture = Fixture::new();
+            for &(name, mib) in sizes {
+                fixture.file(NodeId::ROOT, name, mib * MIB);
+            }
+            fixture.mount_point(NodeId::ROOT, "c-mount");
+            fixture.finish()
+        };
+        let before = scan(&[
+            ("grown", 20),
+            ("grown-more", 20),
+            ("shrunk", 40),
+            ("unchanged", 30),
+        ]);
+        let after = scan(&[
+            ("grown", 25),
+            ("grown-more", 70),
+            ("shrunk", 20),
+            ("unchanged", 30),
+            ("new", 16),
+            ("b-small", 1),
+            ("d-small", 2),
+        ]);
+        let since = since(&before, &after);
+        (after, since)
+    }
+
+    #[test]
+    fn a_sort_by_change_counts_new_entries_whole_and_puts_unknown_ones_last() {
+        let (scan, since) = changed();
+        let ascending = [
+            "shrunk",
+            "unchanged",
+            "grown",
+            "new",
+            "grown-more",
+            "b-small",
+            "c-mount",
+            "d-small",
+        ];
+        let descending = [
+            "grown-more",
+            "new",
+            "grown",
+            "unchanged",
+            "shrunk",
+            "b-small",
+            "c-mount",
+            "d-small",
+        ];
+        for (descending, expected) in [(false, ascending), (true, descending)] {
+            let sort = Sort {
+                key: SortKey::Change,
+                descending,
+            };
+            let listing = Listing::new(&scan, NodeId::ROOT, sort, Some(&since)).unwrap();
+            let page = listing.page(&scan, Some(&since), 0, usize::MAX);
+            assert_eq!(names(&page), expected, "descending: {descending}");
+        }
+    }
+
+    #[test]
+    fn without_a_snapshot_nothing_has_a_change_and_the_sort_by_change_is_by_name() {
+        let (scan, _) = changed();
+        let by_name = [
+            "b-small",
+            "c-mount",
+            "d-small",
+            "grown",
+            "grown-more",
+            "new",
+            "shrunk",
+            "unchanged",
+        ];
+        for descending in [false, true] {
+            let sort = Sort {
+                key: SortKey::Change,
+                descending,
+            };
+            let listing = Listing::new(&scan, NodeId::ROOT, sort, None).unwrap();
+            let page = listing.page(&scan, None, 0, usize::MAX);
+            assert_eq!(names(&page), by_name);
+            assert!(page.items.iter().all(|item| item.change.is_none()));
+            assert_eq!(page.directory.change, None);
+        }
+    }
+
+    #[test]
+    fn a_page_says_how_the_directory_and_its_entries_have_changed() {
+        let (scan, since) = changed();
+        let listing = Listing::new(&scan, NodeId::ROOT, LARGEST_FIRST, Some(&since)).unwrap();
+        let page = listing.page(&scan, Some(&since), 0, usize::MAX);
+        for item in std::iter::once(&page.directory).chain(&page.items) {
+            let expected = since.change(scan.tree.node(item.id));
+            assert_eq!(item.change, expected, "{:?}", item.info.name);
+        }
+        assert!(page.directory.change.is_some());
     }
 
     #[test]
@@ -446,12 +572,12 @@ mod tests {
             fixture.file(NodeId::ROOT, &format!("file-{number}"), number % 3);
         }
         let scan = fixture.finish();
-        let listing = Listing::new(&scan, NodeId::ROOT, LARGEST_FIRST).unwrap();
-        let whole = listing.page(&scan, 0, usize::MAX);
+        let listing = Listing::new(&scan, NodeId::ROOT, LARGEST_FIRST, None).unwrap();
+        let whole = listing.page(&scan, None, 0, usize::MAX);
 
         let mut joined = Vec::new();
         for offset in (0..10).step_by(3) {
-            let page = listing.page(&scan, offset, 3);
+            let page = listing.page(&scan, None, offset, 3);
             assert_eq!((page.total, page.offset), (10, offset));
             joined.extend(page.items);
         }
@@ -467,8 +593,8 @@ mod tests {
         fixture.file(NodeId::ROOT, "medium", 2);
         let scan = fixture.finish();
 
-        let listing = Listing::new(&scan, NodeId::ROOT, LARGEST_FIRST).unwrap();
-        let page = listing.page(&scan, 0, usize::MAX);
+        let listing = Listing::new(&scan, NodeId::ROOT, LARGEST_FIRST, None).unwrap();
+        let page = listing.page(&scan, None, 0, usize::MAX);
         assert_eq!(names(&page), ["large", "medium", "folder"]);
         for (index, item) in page.items.iter().enumerate() {
             assert_eq!(listing.position(item.id), Some(index));
@@ -482,10 +608,10 @@ mod tests {
         let mut fixture = Fixture::new();
         fixture.file(NodeId::ROOT, "video", 5);
         let scan = fixture.finish();
-        let listing = Listing::new(&scan, NodeId::ROOT, LARGEST_FIRST).unwrap();
+        let listing = Listing::new(&scan, NodeId::ROOT, LARGEST_FIRST, None).unwrap();
 
         for (offset, limit) in [(1, 10), (usize::MAX, usize::MAX), (0, 0)] {
-            let page = listing.page(&scan, offset, limit);
+            let page = listing.page(&scan, None, offset, limit);
             assert!(page.items.is_empty(), "{offset}, {limit}");
             assert_eq!((page.total, page.offset), (1, offset));
             assert_eq!(page.directory.id, NodeId::ROOT);
@@ -501,8 +627,8 @@ mod tests {
         let deep = fixture.directory(source, "bin");
         let scan = fixture.finish();
         let ancestors = |directory| {
-            let listing = Listing::new(&scan, directory, LARGEST_FIRST).unwrap();
-            listing.page(&scan, 0, 10).ancestors
+            let listing = Listing::new(&scan, directory, LARGEST_FIRST, None).unwrap();
+            listing.page(&scan, None, 0, 10).ancestors
         };
         let crumb = |id, name: &str| Crumb {
             id,
@@ -527,8 +653,8 @@ mod tests {
         let file = fixture.file(NodeId::ROOT, "video", 5);
         let scan = fixture.finish();
 
-        assert!(Listing::new(&scan, file, LARGEST_FIRST).is_none());
-        assert!(Listing::new(&scan, unknown, LARGEST_FIRST).is_none());
+        assert!(Listing::new(&scan, file, LARGEST_FIRST, None).is_none());
+        assert!(Listing::new(&scan, unknown, LARGEST_FIRST, None).is_none());
     }
 
     #[test]
@@ -537,9 +663,9 @@ mod tests {
         let empty = fixture.directory(NodeId::ROOT, "empty");
         let scan = fixture.finish();
 
-        let page = Listing::new(&scan, empty, LARGEST_FIRST)
+        let page = Listing::new(&scan, empty, LARGEST_FIRST, None)
             .unwrap()
-            .page(&scan, 0, 10);
+            .page(&scan, None, 0, 10);
         assert_eq!((page.total, page.items.len()), (0, 0));
         assert_eq!(page.directory.id, empty);
     }

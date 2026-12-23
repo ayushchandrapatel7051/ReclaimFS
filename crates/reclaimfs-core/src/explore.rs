@@ -7,7 +7,7 @@
 mod large;
 mod listing;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 mod treemap;
 
 pub(crate) use large::by_path;
