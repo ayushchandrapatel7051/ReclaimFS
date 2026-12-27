@@ -26,10 +26,13 @@ async function take(page: Page, name: string) {
 
 for (const colorScheme of ["light", "dark"] as const) {
   test(`pictures, ${colorScheme}`, async ({ page }) => {
-    await page.setViewportSize({ width: 1100, height: 760 });
+    await page.setViewportSize({ width: 1360, height: 940 });
     await page.emulateMedia({ colorScheme });
     await page.clock.setFixedTime(NOW);
     await openApp(page);
+    await page
+      .getByRole("radio", { name: colorScheme === "dark" ? "Dark" : "Light" })
+      .press("Space");
     await scanFolder(page);
 
     await expect(map(page, "/data")).toBeVisible();

@@ -55,7 +55,7 @@ const rejection = { code: "volumes_unreadable", message: FAILURE };
 const failure = () => Promise.reject(rejection);
 const never = () => new Promise<Volume[]>(() => undefined);
 
-const title = () => screen.getByRole("heading", { level: 1 });
+const title = () => screen.getByRole("heading", { level: 2, name: /volume/i });
 const refreshButton = () => screen.getByRole("button", { name: "Refresh" });
 
 describe("volumes view", () => {
@@ -114,13 +114,17 @@ describe("volumes view", () => {
 
     const user = userEvent.setup();
     await user.tab();
-    expect(screen.getByRole("button", { name: "Scan a folder" })).toHaveFocus();
-    await user.tab();
-    expect(refreshButton()).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Home" })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole("button", { name: "Cleanups" })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole("button", { name: "Settings" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("radio", { name: "Light" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Scan a folder" })).toHaveFocus();
+    await user.tab();
+    expect(refreshButton()).toHaveFocus();
     await user.tab();
     expect(meter).toHaveFocus();
     const tooltip = await screen.findByRole("tooltip");

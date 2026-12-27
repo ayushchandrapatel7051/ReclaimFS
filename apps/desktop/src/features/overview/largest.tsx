@@ -20,8 +20,8 @@ export function Largest({ scan }: { scan: FinishedScan }) {
   if (error?.code === "unknown_scan") return null;
 
   return (
-    <section aria-labelledby={id} className="space-y-4">
-      <h2 id={id} className="text-lg font-semibold">
+    <section aria-labelledby={id} className="surface space-y-4">
+      <h2 id={id} className="section-title mb-2">
         Largest in the last scan
       </h2>
       <LargestList

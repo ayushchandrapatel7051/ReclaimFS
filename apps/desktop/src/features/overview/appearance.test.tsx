@@ -22,10 +22,10 @@ function open() {
 }
 
 describe("appearance", () => {
-  it("follows the system until the user chooses, and remembers the choice", async () => {
+  it("defaults to light, remembers explicit dark and system choices", async () => {
     const radio = open();
-    expect(radio("System")).toBeChecked();
-    expect(root).not.toHaveAttribute("data-appearance");
+    expect(radio("Light")).toBeChecked();
+    expect(readAppearance()).toBe("light");
 
     await userEvent.click(radio("Dark"));
     expect(radio("Dark")).toBeChecked();
@@ -60,8 +60,8 @@ describe("appearance", () => {
   it("ignores a stored value that means nothing", () => {
     window.localStorage.setItem("reclaimfs.appearance", "purple");
     applyAppearance(readAppearance());
-    expect(root).not.toHaveAttribute("data-appearance");
-    expect(open()("System")).toBeChecked();
+    expect(root).toHaveAttribute("data-appearance", "light");
+    expect(open()("Light")).toBeChecked();
   });
 
   it("works without storage", async () => {
@@ -71,9 +71,11 @@ describe("appearance", () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(unavailable);
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(unavailable);
     const radio = open();
-    expect(radio("System")).toBeChecked();
-    await userEvent.click(radio("Light"));
     expect(radio("Light")).toBeChecked();
-    expect(root).toHaveAttribute("data-appearance", "light");
+    await userEvent.click(radio("Dark"));
+    expect(radio("Dark")).toBeChecked();
+    expect(root).toHaveAttribute("data-appearance", "dark");
+    await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("radio", { name: "Dark" })).toBeChecked();
   });
 });

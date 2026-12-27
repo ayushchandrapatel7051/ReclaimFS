@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, openApp, test } from "./fixtures";
 
 // The page colour of each appearance, from src/index.css.
-const BACKGROUND = { Light: "rgb(239, 245, 244)", Dark: "rgb(11, 33, 39)" };
+const BACKGROUND = { Light: "rgb(243, 246, 248)", Dark: "rgb(12, 25, 31)" };
 
 const radio = (page: Page, name: string) =>
   page.getByRole("group", { name: "Appearance" }).getByRole("radio", { name, exact: true });
@@ -25,3 +25,22 @@ for (const [chosen, system] of [
     await expect(body).toHaveCSS("background-color", BACKGROUND[chosen]);
   });
 }
+
+test("Light is the first choice on a dark desktop, and System tracks changes across restarts", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openApp(page);
+  const body = page.locator("body");
+  await expect(radio(page, "Light")).toBeChecked();
+  await expect(body).toHaveCSS("background-color", BACKGROUND.Light);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await radio(page, "System").press("Space");
+  await expect(body).toHaveCSS("background-color", BACKGROUND.Dark);
+  await page.reload();
+  await expect(radio(page, "System")).toBeChecked();
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(body).toHaveCSS("background-color", BACKGROUND.Light);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(body).toHaveCSS("background-color", BACKGROUND.Dark);
+});

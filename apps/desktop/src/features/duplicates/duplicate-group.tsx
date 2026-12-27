@@ -44,7 +44,7 @@ export const Group = memo(function Group({ group, onShow }: GroupProps) {
   }
 
   return (
-    <li className="border-t py-4">
+    <li className="surface">
       {/* Takes the focus when it is the first of the groups that were just added. */}
       <h2
         id={headingId}
@@ -52,7 +52,7 @@ export const Group = memo(function Group({ group, onShow }: GroupProps) {
         className="flex scroll-mt-4 flex-wrap items-baseline gap-x-3 rounded-sm focus-visible:outline-2"
       >
         <span className="text-base font-bold tabular-nums">
-          {amount === null ? "Unknown how much comes back" : `${amount} comes back`}
+          {amount === null ? "Reclaimable space unknown" : `${amount} can be freed`}
         </span>{" "}
         <span className="text-muted-foreground tabular-nums">
           {formatQuantity(fileCount, "file")}, {formatBytes(apparentBytes)} each

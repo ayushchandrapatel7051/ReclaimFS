@@ -1,3 +1,4 @@
+import { FOLDER_COLORS } from "./palette";
 import { stepOf, type Step } from "./change";
 import { FONT_SIZE, labelsFor, type Measure } from "./labels";
 import { STRIP_HEIGHT, type Box, type Rect, type TreeMap } from "./layout";
@@ -5,7 +6,7 @@ import { STRIP_HEIGHT, type Box, type Rect, type TreeMap } from "./layout";
 /** The colours and the font of the map, resolved for the current appearance. */
 export interface Theme {
   family: string;
-  /** Folders by depth. The last one serves every depth below it. */
+  /** One colour for each branch, shared with the folder list. */
   folders: string[];
   file: string;
   smaller: string;
@@ -61,7 +62,9 @@ export function readTheme(element: HTMLElement): Theme {
       }
     : {
         family,
-        folders: [1, 2, 3, 4].map((depth) => color(`var(--tile-folder-${String(depth)})`)),
+        folders: Array.from({ length: FOLDER_COLORS }, (_, i) =>
+          color(`var(--tile-folder-${String(i + 1)})`),
+        ),
         file: color("var(--tile-file)"),
         smaller: color("var(--tile-smaller)"),
         change: steps((step) => color(`var(--change-${step.replace("Much", "-much")})`)),
@@ -105,7 +108,7 @@ function snap({ x0, y0, x1, y1 }: Rect, ratio: number) {
 
 function radiusOf({ width, height }: { width: number; height: number }): number {
   const side = Math.min(width, height);
-  return side >= 48 ? 4 : side >= 24 ? 2 : 0;
+  return side >= 48 ? 7 : side >= 24 ? 2 : 0;
 }
 
 function path(context: CanvasRenderingContext2D, rect: Rect, ratio: number, inset = 0): boolean {
@@ -122,11 +125,17 @@ function path(context: CanvasRenderingContext2D, rect: Rect, ratio: number, inse
   return true;
 }
 
-function fillOf(theme: Theme, map: TreeMap, index: number, box: Box): string {
-  const tile = map.tiles[index];
-  if (tile?.type !== "item") return theme.smaller;
-  if (tile.kind !== "directory") return theme.file;
-  return theme.folders[Math.min(box.depth, theme.folders.length) - 1] ?? theme.file;
+/** Children inherit their top-level folder hue. A lighter inset separates each level. */
+function branchColors(map: TreeMap, theme: Theme, palette: ReadonlyMap<number, number>): string[] {
+  const colors: string[] = [];
+  for (const tile of map.tiles) {
+    if (tile.type !== "item") colors.push(theme.smaller);
+    else if (tile.parent !== null && tile.parent > 0)
+      colors.push(colors[tile.parent] ?? theme.file);
+    else if (tile.kind !== "directory") colors.push(theme.file);
+    else colors.push(theme.folders[palette.get(tile.id) ?? 0] ?? theme.file);
+  }
+  return colors;
 }
 
 /** Slanted lines over the current path, which tell a new tile apart without colour. */
@@ -185,6 +194,7 @@ export function drawMap(
   map: TreeMap,
   theme: Theme,
   ratio: number,
+  palette: ReadonlyMap<number, number>,
   comparing = false,
 ): void {
   const measure: Measure = (text, bold) => {
@@ -192,6 +202,7 @@ export function drawMap(
     return context.measureText(text).width;
   };
   context.textBaseline = "middle";
+  const colors = comparing ? [] : branchColors(map, theme, palette);
 
   // Folders come before their contents, so what is inside is drawn on top.
   map.boxes.forEach((box, index) => {
@@ -200,8 +211,14 @@ export function drawMap(
     if (comparing) {
       fillChange(context, map, index, box, theme);
     } else {
-      context.fillStyle = fillOf(theme, map, index, box);
+      context.fillStyle = colors[index] ?? theme.file;
       context.fill();
+      if (box.depth > 1 && !theme.outline && tile.type === "item") {
+        context.globalAlpha = Math.min(0.14 * (box.depth - 1), 0.48);
+        context.fillStyle = theme.frame;
+        context.fill();
+        context.globalAlpha = 1;
+      }
     }
     // Outlines around slivers would fill them with the colour of the outline.
     const side = Math.min(box.x1 - box.x0, box.y1 - box.y0);

@@ -8,6 +8,7 @@ import { canPick, choiceOf, PickBox } from "@/features/cleanup/pick";
 import type { Location } from "@/features/explore/location";
 import { formatBytes, formatSize } from "@/lib/format";
 import { formatReclaimable } from "./describe";
+import { RecoveryPlan } from "./recovery-plan";
 import { RiskLabel } from "./risk-label";
 
 interface FindingItemProps {
@@ -21,7 +22,8 @@ interface FindingItemProps {
 export function FindingItem({ finding, project, onShow }: FindingItemProps) {
   const titleId = useId();
   const pathId = useId();
-  const { title, path, allocatedBytes, complete, risk, reasons, evidence, cleanup } = finding;
+  const { title, path, allocatedBytes, complete, risk, reasons, evidence, cleanup, restoration } =
+    finding;
   const freed = freedNote(finding);
   // A reason often repeats an issue word for word.
   const issues = finding.issues.filter(({ detail }) => !reasons.includes(detail));
@@ -82,6 +84,9 @@ export function FindingItem({ finding, project, onShow }: FindingItemProps) {
           )}
         </div>
 
+        {canPick(finding) && (
+          <RecoveryPlan path={path} project={project?.path} restoration={restoration} />
+        )}
         <Button
           variant="outline"
           size="sm"

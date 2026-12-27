@@ -8,7 +8,7 @@ import { ItemText, Parts } from "./cleanup-page-list";
 
 interface TrashProps {
   items: CleanedItem[];
-  bytes: number;
+  bytes: number | null;
   /** Opens the dialog with this preview. */
   onAsk: (ask: () => Promise<CleanupPreview>) => void;
 }
@@ -37,13 +37,22 @@ export function Trash({ items, bytes, onAsk }: TrashProps) {
   }
 
   return (
-    <section aria-labelledby={headingId} className="mt-6">
-      <h2 id={headingId} className="text-lg font-semibold">
+    <section aria-labelledby={headingId} className="surface mt-5">
+      <h2 id={headingId} className="section-title">
         In the trash
       </h2>
       <p className="text-pretty">
-        <span className="text-2xl font-bold tracking-tight tabular-nums">{formatBytes(bytes)}</span>{" "}
-        is in the trash. This space is not free yet.
+        {bytes === null ? (
+          "The total size is unknown."
+        ) : (
+          <>
+            <span className="text-2xl font-bold tracking-tight tabular-nums">
+              {formatBytes(bytes)}
+            </span>{" "}
+            is in the trash.
+          </>
+        )}{" "}
+        This space is not free yet.
       </p>
 
       <fieldset className="mt-3 space-y-2">

@@ -73,14 +73,17 @@ export function ChangesView({
 
       {pair ? (
         <>
-          <Timeline
-            snapshots={snapshots}
-            pair={pair}
-            onChoose={(id) => {
-              setChoice(compareFrom(snapshots, pair, id));
-            }}
-          />
-          <Selects snapshots={snapshots} current={current} pair={pair} onChoose={setChoice} />
+          <div className="surface">
+            <h2 className="section-title mb-3">Space over time</h2>
+            <Timeline
+              snapshots={snapshots}
+              pair={pair}
+              onChoose={(id) => {
+                setChoice(compareFrom(snapshots, pair, id));
+              }}
+            />
+            <Selects snapshots={snapshots} current={current} pair={pair} onChoose={setChoice} />
+          </div>
           <ComparisonView
             scanId={scanId}
             earlier={pair.earlier.id}

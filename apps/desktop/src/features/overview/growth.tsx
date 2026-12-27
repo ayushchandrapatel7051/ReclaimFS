@@ -54,10 +54,10 @@ function Since({
   }
 
   return (
-    <section aria-labelledby={id} className="mt-6">
-      <h3 id={id} className="text-lg font-semibold">
+    <section aria-labelledby={id} className="surface">
+      <h2 id={id} className="section-title mb-2">
         What has changed
-      </h3>
+      </h2>
       {!value ? (
         // Holds roughly the room of the answer, so that less moves when it arrives.
         <p className="min-h-52 text-muted-foreground">

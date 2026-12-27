@@ -155,6 +155,7 @@ This walker stays in the test suite as the yardstick for the fast one.
 - [x] A time limit for measuring each volume, so that one disk that stopped responding does not block the whole list.
 - [x] `list_large_files`, and `reclaimfs large <path> --min-size 500M`.
 - [x] Light and dark appearance.
+- [x] Harbor desktop layout with a storage overview, sidebar, and saved Light, Dark and System choices. Light is the default.
 - [x] Empty, loading, incomplete and error states for every view.
 - [x] TypeScript types generated from Rust.
 - [x] Decide whether very large scans need small files folded together. They [do not for now](docs/DECISIONS.md#24-every-entry-stays-in-memory).
@@ -278,10 +279,16 @@ Nothing that moves or removes a file is merged before all of this holds:
 
 2 weeks, v0.1.
 
+Three people have tried pre-release builds. The candidate trial below will check the same build
+on three other computers after the cleanup fixes have been reviewed.
+
 - [x] End-to-end tests of the packaged app.
 - [x] AppImage, which is also the portable mode, a `.deb` and an `.rpm`.
 - [x] Release workflow with checksums, signatures and a list of dependencies.
 - [x] User guide, including the known limits: compression, reflinks, files of other users.
+- [x] Check the reported cleanup, storage and scan history issues and add regression tests.
+- [x] Decide how to offer [matching sources for the AppImage](docs/RELEASING.md#appimage-sources).
+- [ ] Verify and attach the source archives for the candidate before publishing it.
 - [ ] A review of `reclaimfs-cleanup` by someone who did not write it.
 - [ ] A release candidate used on at least three machines that are not the author's.
 

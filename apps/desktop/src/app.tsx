@@ -1,4 +1,8 @@
 import { useState } from "react";
+import { Sidebar, type SidebarProps } from "@/components/sidebar";
+import { AppearanceChoice } from "@/features/overview/appearance-choice";
+import { useVolumes } from "@/features/volumes/use-volumes";
+import { chooseAppearance, readAppearance } from "@/lib/appearance";
 import type { ScanRoot } from "@/bindings";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { CleanupPage } from "@/features/cleanup/cleanup-page";
@@ -14,8 +18,7 @@ type Page =
   /** `run` tells one scan from the next, also of the same folder. */
   | { name: "scan"; root: ScanRoot; run: number }
   | { name: "result"; tab?: ResultTab }
-  | { name: "cleanups" }
-  | { name: "settings" };
+  | { name: "cleanups" | "settings" };
 
 export function App() {
   const [page, setPage] = useState<Page>({ name: "overview" });
@@ -23,6 +26,25 @@ export function App() {
   /** What the overview focuses when the user comes back to it. */
   const [focus, setFocus] = useState<OverviewFocus | null>(null);
   const [announcement, setAnnouncement] = useState("");
+
+  const [appearance, setAppearance] = useState(readAppearance);
+  const appearanceChoice = (
+    <AppearanceChoice
+      appearance={appearance}
+      onChange={(choice) => {
+        chooseAppearance(choice);
+        setAppearance(choice);
+      }}
+    />
+  );
+  const volumes = useVolumes(page.name === "overview");
+  const disks = volumes.reading?.volumes ?? [];
+  // An exact match is useful when the scan started at a mount point. Otherwise
+  // show the system volume by name, without inferring which disk holds the folder.
+  const volume =
+    disks.find((disk) => disk.mountPoint === lastScan?.report.root) ??
+    disks.find((disk) => disk.mountPoint === "/") ??
+    disks[0];
 
   function start(root: ScanRoot) {
     setAnnouncement("");
@@ -38,6 +60,32 @@ export function App() {
     setFocus(to);
   }
 
+  function openResult(tab?: ResultTab) {
+    setAnnouncement("");
+    setPage({ name: "result", tab });
+  }
+
+  function manage(name: "settings" | "cleanups") {
+    setAnnouncement("");
+    setPage({ name });
+  }
+
+  const sidebar: SidebarProps = {
+    page: page.name,
+    focus,
+    volume,
+    onHome: () => {
+      close();
+    },
+    onCleanups: () => {
+      manage("cleanups");
+    },
+    onSettings: () => {
+      manage("settings");
+    },
+    onResult: lastScan ? openResult : undefined,
+  };
+
   return (
     <TooltipProvider>
       {/*
@@ -49,61 +97,61 @@ export function App() {
           {announcement}
         </p>
       )}
-      {page.name === "overview" && (
-        <OverviewPage
-          lastScan={lastScan}
-          onScan={start}
-          onOpenResult={(tab) => {
-            setAnnouncement("");
-            setPage({ name: "result", tab });
-          }}
-          onOpenSettings={() => {
-            setAnnouncement("");
-            setPage({ name: "settings" });
-          }}
-          onOpenCleanups={() => {
-            setAnnouncement("");
-            setPage({ name: "cleanups" });
-          }}
-          focus={focus}
-        />
-      )}
-      {page.name === "scan" && (
-        <ScanView
-          key={page.run}
-          root={page.root}
-          onScan={start}
-          onFinished={(scanId, report) => {
-            setLastScan({ scanId, root: page.root, report, finishedAt: new Date() });
-            setAnnouncement(
-              `Scan finished. ${capitalise(formatSize(report.allocatedBytes, report.complete))} used.`,
-            );
-            setPage({ name: "result" });
-          }}
-          onCancelled={() => {
-            setAnnouncement("Scan cancelled.");
-          }}
-          onClose={() => {
-            close();
-          }}
-        />
-      )}
-      {page.name === "cleanups" && (
-        <CleanupPage
-          onClose={() => {
-            close("cleanups");
-          }}
-        />
-      )}
-      {page.name === "settings" && (
-        <SettingsPage
-          onClose={() => {
-            close("settings");
-          }}
-        />
+      {page.name !== "result" && (
+        <div className="workspace">
+          <Sidebar {...sidebar} />
+          {page.name === "overview" && (
+            <OverviewPage
+              lastScan={lastScan}
+              onScan={start}
+              onOpenResult={openResult}
+              onOpenCleanups={sidebar.onCleanups}
+              volumes={volumes}
+              volume={volume}
+              appearanceChoice={appearanceChoice}
+              focus={focus}
+            />
+          )}
+          {page.name === "scan" && (
+            <ScanView
+              key={page.run}
+              root={page.root}
+              onScan={start}
+              onFinished={(scanId, report) => {
+                setLastScan({ scanId, root: page.root, report, finishedAt: new Date() });
+                setAnnouncement(
+                  `Scan finished. ${capitalise(formatSize(report.allocatedBytes, report.complete))} used.`,
+                );
+                setPage({ name: "result" });
+              }}
+              onCancelled={() => {
+                setAnnouncement("Scan cancelled.");
+              }}
+              onClose={() => {
+                close();
+              }}
+            />
+          )}
+          {page.name === "cleanups" && (
+            <CleanupPage
+              onClose={() => {
+                close("cleanups");
+              }}
+            />
+          )}
+          {page.name === "settings" && (
+            <SettingsPage
+              appearanceChoice={appearanceChoice}
+              onClose={() => {
+                close("settings");
+              }}
+            />
+          )}
+        </div>
       )}
       {page.name === "result" && lastScan && (
         <ResultPage
+          sidebar={sidebar}
           key={lastScan.scanId}
           scan={lastScan}
           initialTab={page.tab}

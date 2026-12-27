@@ -95,10 +95,11 @@ describe("settings", () => {
   it("offers no changes while the file is not valid", async () => {
     await open({ failing: { get_settings: unreadable } });
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
-    expect(screen.getAllByRole("button").map((found) => found.textContent)).toEqual([
-      "Back to overview",
-      "Try again",
-    ]);
+    expect(
+      within(screen.getByRole("main"))
+        .getAllByRole("button")
+        .map((found) => found.textContent),
+    ).toEqual(["Back to overview", "Try again"]);
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 
     mockIPC(() => ({

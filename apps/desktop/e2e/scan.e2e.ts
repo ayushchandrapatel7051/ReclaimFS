@@ -31,7 +31,7 @@ test("a running scan can be cancelled", async ({ page }) => {
 
 test("an incomplete scan says what it could not read", async ({ page }) => {
   await openResultOf(page);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^At least /);
+  await expect(page.locator("main header")).toContainText(/At least .* used/);
   await expect(list(page, "/data").getByRole("row").filter({ hasText: "private" })).toContainText(
     /at least|≥/,
   );

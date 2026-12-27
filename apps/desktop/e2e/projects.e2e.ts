@@ -1,14 +1,5 @@
 import type { Page } from "@playwright/test";
-import {
-  button,
-  currentFolder,
-  expect,
-  openResultOf,
-  resultHeading,
-  tab,
-  tabTo,
-  test,
-} from "./fixtures";
+import { button, currentFolder, expect, openResultOf, tab, tabTo, test } from "./fixtures";
 
 const projects = (page: Page) => page.getByRole("table", { name: "Projects" });
 
@@ -80,7 +71,7 @@ test("the overview says what the space is used for and leads to the projects", a
   );
 
   await button(page, "Show all projects").click();
-  await expect(resultHeading(page)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Projects", level: 1 })).toBeVisible();
   await expect(tab(page, "Projects")).toHaveAttribute("aria-selected", "true");
   await expect(projects(page)).toBeVisible();
 });

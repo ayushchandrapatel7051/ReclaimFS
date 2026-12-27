@@ -61,7 +61,10 @@ export function ComparisonView({ scanId, earlier, later, current, onShow }: Comp
     );
   }
   return (
-    <div aria-busy={loading} className="transition-opacity delay-150 aria-busy:opacity-60">
+    <div
+      aria-busy={loading}
+      className="surface mt-4 transition-opacity delay-150 aria-busy:opacity-60"
+    >
       <Report report={value} current={current} onShow={onShow} />
     </div>
   );
@@ -93,8 +96,8 @@ export function Report({
 
   return (
     <>
-      <div role="status" className="mt-4">
-        <h2 className="text-lg font-semibold text-balance">{headline}</h2>
+      <div role="status">
+        <h2 className="section-title text-balance">{headline}</h2>
         {grownBytes > 0 && shrunkBytes > 0 && (
           <p className="tabular-nums">
             {formatDifference(grownBytes)} grown, {formatDifference(-shrunkBytes)} freed

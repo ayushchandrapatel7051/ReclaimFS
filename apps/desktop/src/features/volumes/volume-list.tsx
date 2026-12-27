@@ -1,3 +1,4 @@
+import { HardDrive } from "lucide-react";
 import type { Capacity, Volume } from "@/bindings";
 import { formatBytes } from "@/lib/format";
 import { CapacityMeter, Swatch } from "./capacity-meter";
@@ -9,7 +10,7 @@ export function VolumeList({ volumes, busy }: { volumes: Volume[]; busy: boolean
       role="list"
       aria-label="Volumes"
       aria-busy={busy}
-      className="space-y-6 transition-opacity delay-150 aria-busy:opacity-60"
+      className="divide-y transition-opacity delay-150 aria-busy:opacity-60"
     >
       {volumes.map((volume) => (
         <VolumeItem key={volume.mountPoint} volume={volume} />
@@ -20,19 +21,20 @@ export function VolumeList({ volumes, busy }: { volumes: Volume[]; busy: boolean
 
 function VolumeItem({ volume }: { volume: Volume }) {
   return (
-    <li>
+    <li className="py-4 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-        <h2 className="min-w-0 text-lg font-semibold wrap-anywhere">{volume.mountPoint}</h2>
+        <h3 className="flex min-w-0 items-center gap-2 font-bold wrap-anywhere">
+          <HardDrive aria-hidden className="size-5 shrink-0" />
+          <bdi>{volume.mountPoint}</bdi>
+        </h3>
         {volume.capacity ? (
           <p className="ml-auto whitespace-nowrap">
             <Swatch part="available" />{" "}
-            <span className="text-lg font-semibold">
-              {formatBytes(volume.capacity.availableBytes)}
-            </span>{" "}
+            <span className="font-semibold">{formatBytes(volume.capacity.availableBytes)}</span>{" "}
             available
           </p>
         ) : (
-          <p className="ml-auto text-lg font-semibold">Size unknown</p>
+          <p className="ml-auto font-semibold">Size unknown</p>
         )}
       </div>
       <p className="text-sm wrap-anywhere text-muted-foreground">

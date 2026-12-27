@@ -1,4 +1,5 @@
-import { CircleAlert } from "lucide-react";
+import { useMedia } from "@/lib/use-media";
+import { Columns2, Folder, LayoutGrid, List, CircleAlert } from "lucide-react";
 import { useState } from "react";
 import type { Crumb, History, SnapshotId, Sort } from "@/bindings";
 import { Failure } from "@/components/failure";
@@ -26,7 +27,7 @@ export interface ExploreViewProps {
   onGone: (snapshot: SnapshotId) => void;
 }
 
-type View = "list" | "map";
+type View = "list" | "split" | "map";
 
 const BY_SIZE: Sort = { key: "size", descending: true };
 /** Largest growth first. */
@@ -59,7 +60,13 @@ export function ExploreView(props: ExploreViewProps) {
     const snapshot = history?.snapshots.find((one) => one.id === id);
     return snapshot ? momentOf(snapshot) : "the earlier scan";
   };
-  const [view, setView] = useState<View>(() => (chosen?.scanId === scanId ? chosen.view : "list"));
+  const [palette, setPalette] = useState<ReadonlyMap<number, number>>(new Map());
+  const wide = useMedia("(min-width: 48rem)");
+  const [preferred, setView] = useState<View>(() =>
+    chosen?.scanId === scanId ? chosen.view : "split",
+  );
+  const view = preferred === "split" && !wide ? "list" : preferred;
+  const split = view === "split";
   const [start] = useState(location.directory);
   const [moved, setMoved] = useState(false);
   if (!moved && location.directory !== start) setMoved(true);
@@ -90,7 +97,8 @@ export function ExploreView(props: ExploreViewProps) {
   return (
     <div className="@container flex h-full min-h-72 min-w-0 flex-col">
       {/* A narrow view has no room for the choice next to the path, so it gets its own line. */}
-      <div className="flex min-h-10 flex-wrap items-center gap-x-3 border-b">
+      <div className="mb-3 flex min-h-10 flex-wrap items-center gap-x-2 text-secondary-foreground">
+        <Folder aria-hidden className="size-4 shrink-0" />
         <PathBar
           crumbs={crumbs}
           // After a failure the last folder is not the open one, and has to stay a way back.
@@ -106,26 +114,43 @@ export function ExploreView(props: ExploreViewProps) {
         <div
           role="group"
           aria-label="View"
-          className="flex shrink-0 rounded-md border border-input p-0.5 text-sm @min-[45rem]:hidden"
+          className="flex shrink-0 rounded-xl border bg-muted p-0.5 text-xs font-semibold text-muted-foreground"
         >
-          {(["list", "map"] as const).map((option) => (
-            <label
-              key={option}
-              className="cursor-pointer rounded-sm px-2.5 py-0.5 has-checked:bg-primary has-checked:text-primary-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 forced-colors:has-checked:underline"
-            >
-              <input
-                type="radio"
-                name="explore-view"
-                className="sr-only"
-                checked={view === option}
-                onChange={() => {
-                  chosen = { scanId, view: option };
-                  setView(option);
-                }}
-              />
-              {option === "list" ? "List" : "Map"}
-            </label>
-          ))}
+          {(["list", "split", "map"] as const)
+            .filter((option) => wide || option !== "split")
+            .map((option) => (
+              <label
+                key={option}
+                className="flex cursor-pointer items-center gap-1.5 rounded-[9px] px-2.5 py-2 has-checked:bg-popover has-checked:text-secondary-foreground has-checked:shadow-xs has-focus-visible:outline-2 has-focus-visible:outline-offset-2 forced-colors:has-checked:underline"
+              >
+                <input
+                  type="radio"
+                  name="explore-view"
+                  className="sr-only"
+                  checked={view === option}
+                  onChange={() => {
+                    chosen = { scanId, view: option };
+                    setView(option);
+                  }}
+                />
+                {option === "list" ? (
+                  <>
+                    <List aria-hidden className="size-3.5" />
+                    List
+                  </>
+                ) : option === "split" ? (
+                  <>
+                    <Columns2 aria-hidden className="size-3.5" />
+                    Split
+                  </>
+                ) : (
+                  <>
+                    <LayoutGrid aria-hidden className="size-3.5" />
+                    Map
+                  </>
+                )}
+              </label>
+            ))}
         </div>
       </div>
 
@@ -163,10 +188,13 @@ export function ExploreView(props: ExploreViewProps) {
       ) : (
         // In a narrow view both lie on top of each other, so that each keeps its size and scroll
         // position while it is hidden.
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] @min-[45rem]:grid-cols-[clamp(21rem,42%,46rem)_minmax(0,1fr)]">
+        <div
+          className={`grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-(--space) ${split ? "grid-cols-[clamp(21rem,46%,48rem)_minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)]"}`}
+        >
           <div
-            className={`col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col @min-[45rem]:visible @min-[45rem]:border-r ${view === "list" ? "" : "invisible"}`}
+            className={`col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border bg-popover ${view === "map" ? "invisible" : ""}`}
           >
+            <h2 className="section-title px-3 pt-3 pb-1 max-[700px]:hidden">Contents</h2>
             {current && !listing.directory.complete && (
               <p className="flex gap-2 border-b px-3 py-2 text-sm">
                 <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
@@ -174,6 +202,7 @@ export function ExploreView(props: ExploreViewProps) {
               </p>
             )}
             <FolderList
+              palette={palette}
               listing={listing}
               current={current}
               busy={!current && !gone}
@@ -195,9 +224,11 @@ export function ExploreView(props: ExploreViewProps) {
             )}
           </div>
           <div
-            className={`col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col @min-[45rem]:visible @min-[45rem]:col-start-2 ${view === "map" ? "" : "invisible"}`}
+            className={`row-start-1 flex min-h-0 min-w-0 flex-col rounded-2xl border bg-popover p-2 ${split ? "col-start-2" : "col-start-1"} ${view === "list" ? "invisible" : ""}`}
           >
+            <h2 className="section-title px-1 pt-1 pb-2 max-[700px]:hidden">Disk usage map</h2>
             <Treemap
+              onPalette={setPalette}
               scanId={scanId}
               location={location}
               since={since}
@@ -209,6 +240,12 @@ export function ExploreView(props: ExploreViewProps) {
             />
           </div>
         </div>
+      )}
+      {since === null && history?.snapshots.some(({ id }) => id !== history.current) && (
+        <p className="mt-3 hidden shrink-0 rounded-xl bg-secondary px-4 py-3 text-[13px] text-secondary-foreground [@media(min-height:52rem)_and_(min-width:48rem)]:block">
+          <strong>Compare with</strong> an earlier scan of this folder to see which files and
+          folders grew or shrank.
+        </p>
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Snapshot, SnapshotId } from "@/bindings";
-import { formatBytes, formatDate, formatSize } from "@/lib/format";
+import { formatBytes, formatDate, formatSize, formatTime } from "@/lib/format";
 import { momentOf } from "./describe";
 import type { Pair } from "./pair";
 import { sizeAxis } from "./scale";
@@ -73,11 +73,15 @@ export function Timeline({ snapshots, pair, onChoose }: TimelineProps) {
     }
   }
 
+  const line = points
+    .map(({ takenAt, allocatedBytes }) => `${String(x(takenAt))},${String(y(allocatedBytes))}`)
+    .join(" ");
+  const sameDay = formatDate(first) === formatDate(last);
   const dates: { at: number; anchor: "start" | "middle" | "end" }[] = [
     { at: first, anchor: "start" },
     { at: last, anchor: "end" },
   ];
-  if (width >= 520) dates.push({ at: (first + last) / 2, anchor: "middle" });
+  if (width >= 520 && first !== last) dates.push({ at: (first + last) / 2, anchor: "middle" });
 
   return (
     <div className="relative">
@@ -123,6 +127,7 @@ export function Timeline({ snapshots, pair, onChoose }: TimelineProps) {
                   y1={y(tick)}
                   y2={y(tick)}
                   className="stroke-border"
+                  strokeDasharray="3 3"
                 />
                 <text x={PADDING.left - 10} y={y(tick) + 4} textAnchor="end">
                   {formatBytes(tick, axis.unit)}
@@ -130,8 +135,13 @@ export function Timeline({ snapshots, pair, onChoose }: TimelineProps) {
               </g>
             ))}
             {dates.map(({ at, anchor }) => (
-              <text key={anchor} x={x(at)} y={HEIGHT - 6} textAnchor={anchor}>
-                {formatDate(at)}
+              <text
+                key={anchor}
+                x={first === last && anchor === "end" ? right : x(at)}
+                y={HEIGHT - 6}
+                textAnchor={anchor}
+              >
+                {sameDay ? formatTime(new Date(at * 1000)) : formatDate(at)}
               </text>
             ))}
             {/* The two that are compared. "From" stands left of its line and "To" right of its
@@ -159,14 +169,21 @@ export function Timeline({ snapshots, pair, onChoose }: TimelineProps) {
               </g>
             ))}
           </g>
+          <defs>
+            <linearGradient id={`area-${prefix}`} x1="0" y1="0" x2="0" y2="1">
+              <stop stopColor="var(--primary)" stopOpacity=".24" />
+              <stop stopColor="var(--primary)" offset="1" stopOpacity=".02" />
+            </linearGradient>
+          </defs>
+          <polygon
+            aria-hidden
+            className="forced-colors:hidden"
+            points={`${String(x(first))},${String(bottom)} ${line} ${String(x(last))},${String(bottom)}`}
+            fill={`url(#area-${prefix})`}
+          />
           <polyline
             aria-hidden
-            points={points
-              .map(
-                ({ takenAt, allocatedBytes }) =>
-                  `${String(x(takenAt))},${String(y(allocatedBytes))}`,
-              )
-              .join(" ")}
+            points={line}
             fill="none"
             strokeWidth={2}
             strokeLinejoin="round"
@@ -188,7 +205,7 @@ export function Timeline({ snapshots, pair, onChoose }: TimelineProps) {
                   cy={y(point.allocatedBytes)}
                   r={compared ? 6 : 4}
                   strokeWidth={2}
-                  className="fill-used stroke-background"
+                  className="fill-popover stroke-used"
                 />
                 {point.id === shown?.id && (
                   <circle

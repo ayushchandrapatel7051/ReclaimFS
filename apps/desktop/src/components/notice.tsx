@@ -13,7 +13,7 @@ export function Notice({
   children: ReactNode;
 }) {
   return (
-    <div role={role} className={cn("flex gap-3", className)}>
+    <div role={role} className={cn("flex gap-3 rounded-xl bg-destructive/5 p-4", className)}>
       <CircleAlert aria-hidden className="mt-0.5 size-5 shrink-0 text-destructive" />
       <div className="max-w-prose min-w-0 wrap-anywhere">{children}</div>
     </div>

@@ -3,7 +3,7 @@ import type { Category, CategoryTotal, Reclaimable } from "@/bindings";
 import { bytesOf, formatReclaimable } from "@/features/projects/describe";
 import { formatShare, formatSize } from "@/lib/format";
 
-const NAMES: Record<Category, string> = {
+export const NAMES: Record<Category, string> = {
   applications: "Applications",
   development: "Development",
   aiModels: "AI models",
@@ -34,10 +34,10 @@ export function Categories({ categories }: { categories: CategoryTotal[] }) {
   const marked = categories.some(({ reclaimable }) => bytesOf(reclaimable) > 0);
 
   return (
-    <section aria-labelledby={id}>
-      <h3 id={id} className="text-lg font-semibold">
+    <section aria-labelledby={id} className="surface">
+      <h2 id={id} className="section-title mb-2">
         What the space is used for
-      </h3>
+      </h2>
       {categories.length === 0 && <p>Nothing in the folder takes up space.</p>}
       {marked && (
         <p className="text-sm text-pretty text-muted-foreground">

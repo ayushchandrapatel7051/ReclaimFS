@@ -77,7 +77,8 @@ export const highlighted = (grid: Locator) => grid.locator('[role="row"][aria-se
 export const currentFolder = (page: Page) =>
   page.getByRole("navigation", { name: "Folder path" }).locator('[aria-current="location"]');
 
-export const resultHeading = (page: Page) => page.getByRole("heading", { level: 1, name: /used$/ });
+export const resultHeading = (page: Page) =>
+  page.getByRole("heading", { level: 1, name: "Folders" });
 
 /** Scans the invented folder and waits for the result. */
 export async function scanFolder(page: Page) {
@@ -122,6 +123,10 @@ export async function arrowTo(page: Page, grid: Locator, text: string) {
  * report.
  */
 export async function expectAccessible(page: Page) {
+  // Exercise both palettes even though first launch now defaults to Light.
+  await page.evaluate(() => {
+    document.documentElement.removeAttribute("data-appearance");
+  });
   // A colour that is still fading would be measured halfway.
   await page.addStyleTag({ content: "*, *::before, *::after { transition: none !important; }" });
   for (const colorScheme of ["light", "dark"] as const) {

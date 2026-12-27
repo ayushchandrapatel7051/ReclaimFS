@@ -153,7 +153,9 @@ describe("scanning", () => {
     expect(progressbar()).not.toHaveAttribute("aria-valuenow");
     expect(screen.getByText("Starting…")).toBeInTheDocument();
     expect(screen.queryByText(/0 B/)).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button")).toEqual([button("Cancel")]);
+    expect(screen.getAllByRole("button").filter((one) => !one.hasAttribute("disabled"))).toEqual([
+      button("Cancel"),
+    ]);
   });
 
   it("shows progress without a known share", async () => {
@@ -178,7 +180,8 @@ describe("scanning", () => {
 describe("finished", () => {
   it("opens the result with the space used and announces it", async () => {
     await finish();
-    expect(title()).toHaveTextContent(/^4\.0 GiB used$/);
+    expect(title()).toHaveTextContent("Folders");
+    expect(screen.getByText("4.0 GiB used")).toBeVisible();
     expect(title()).toHaveFocus();
     expect(title()).toHaveAccessibleDescription(data.path);
     expect(screen.getByRole("status")).toHaveTextContent("Scan finished. 4.0 GiB used.");
@@ -188,7 +191,7 @@ describe("finished", () => {
 
   it("gives lower limits when folders could not be read", async () => {
     await finish({ complete: false, unreadableCount: 1234 });
-    expect(title()).toHaveTextContent("At least 4.0 GiB used");
+    expect(screen.getByText("At least 4.0 GiB used")).toBeVisible();
     expect(screen.getByRole("status")).toHaveTextContent("At least 4.0 GiB used.");
     expect(button("1,234 folders could not be read")).toBeInTheDocument();
   });
@@ -215,7 +218,7 @@ describe("finished", () => {
 
     await userEvent.click(button("Scan another folder"));
     expect(button("Scan another folder")).toHaveFocus();
-    expect(title()).toHaveTextContent("4.0 GiB used");
+    expect(screen.getByText("4.0 GiB used")).toBeVisible();
 
     await userEvent.click(button("Scan another folder"));
     await waitFor(() => {
@@ -245,7 +248,7 @@ describe("the last result", () => {
     expect(lastScan()).toHaveTextContent(data.path);
 
     await userEvent.click(button("Open result"));
-    expect(title()).toHaveTextContent("4.0 GiB used");
+    expect(screen.getByText("4.0 GiB used")).toBeVisible();
     expect(title()).toHaveFocus();
     // Nothing is announced for a result that is not new.
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
@@ -264,7 +267,7 @@ describe("the last result", () => {
     scans[1]?.send(end);
     await userEvent.click(button("Back to overview"));
     await userEvent.click(button("Open result"));
-    expect(title()).toHaveTextContent("4.0 GiB used");
+    expect(screen.getByText("4.0 GiB used")).toBeVisible();
   });
 
   it("is replaced when a newer scan finishes", async () => {

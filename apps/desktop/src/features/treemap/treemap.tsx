@@ -19,6 +19,7 @@ import { Legend } from "./legend";
 import { drawHighlight, drawMap, fontOf, prepare, readTheme, type Theme } from "./draw";
 import { buildMap, hitTest, topItem, type Rect, type TreeMap } from "./layout";
 import { neighbour, type Direction } from "./neighbour";
+import { folderPalette } from "./palette";
 import { getTreemap } from "./tiles";
 import { MapTooltip } from "./tooltip";
 import { useSurface } from "./use-surface";
@@ -26,6 +27,7 @@ import { zoom } from "./zoom";
 
 export interface TreemapProps {
   scanId: number;
+  onPalette?: (palette: ReadonlyMap<number, number>) => void;
   location: Location;
   /** The snapshot that the sizes are compared with. */
   since: SnapshotId | null;
@@ -70,6 +72,7 @@ interface Reached {
 export function Treemap(props: TreemapProps) {
   const { scanId, location, since, momentFor, onGone, name, onNavigate, onUp } = props;
   const { directory } = location;
+  const { onPalette } = props;
   // The answer says what it was compared with, as the old map stays while the next one is read.
   const ask = useCallback(
     async () => ({ tiles: await getTreemap(scanId, directory, since), since }),
@@ -90,6 +93,11 @@ export function Treemap(props: TreemapProps) {
   useEffect(() => {
     if (gone && since !== null) onGone?.(since);
   }, [gone, since, onGone]);
+
+  const palette = useMemo(() => folderPalette(tiles ?? []), [tiles]);
+  useEffect(() => {
+    onPalette?.(palette);
+  }, [onPalette, palette]);
 
   const [ref, surface] = useSurface();
   const { width, height, ratio, look } = surface;
@@ -126,12 +134,12 @@ export function Treemap(props: TreemapProps) {
       // Canvas does not ask for a font by itself. Loading it brings another drawing.
       void document.fonts.load(fontOf(theme.current, false));
       void document.fonts.load(fontOf(theme.current, true));
-      drawMap(context, map, theme.current, ratio, comparing);
+      drawMap(context, map, theme.current, ratio, palette, comparing);
     }
     const before = drawn.current;
     drawn.current = map;
     if (before && layers.current) zoom(layers.current, before, map);
-  }, [map, comparing, width, height, ratio, look]);
+  }, [map, palette, comparing, width, height, ratio, look]);
 
   const hoveredIndex = hovered?.index ?? null;
   useLayoutEffect(() => {

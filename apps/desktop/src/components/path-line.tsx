@@ -12,7 +12,7 @@ export function PathLine({
   className?: string;
 }) {
   return (
-    <p id={id} dir="rtl" title={path} className={cn("truncate text-left", className)}>
+    <p id={id} dir="rtl" title={path} className={cn("truncate text-left font-path", className)}>
       <Name dir="ltr" text={path} />
     </p>
   );

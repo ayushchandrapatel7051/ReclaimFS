@@ -151,7 +151,7 @@ export function CleanupDialog({ ask, onClose, onScanAgain }: CleanupDialogProps)
   return (
     <Dialog open onOpenChange={close}>
       <DialogContent
-        className="max-w-2xl p-4 text-sm sm:p-6"
+        className="max-w-3xl p-4 text-sm sm:p-6"
         // Without a trigger of its own, the dialog does not know where the focus came from.
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -191,7 +191,7 @@ export function CleanupDialog({ ask, onClose, onScanAgain }: CleanupDialogProps)
               <PreviewList preview={step.preview} />
             </div>
             {step.preview.items.length > 0 && (
-              <div className="mt-3 border-t pt-3">
+              <div className="mt-3 space-y-1 rounded-xl bg-secondary p-4 text-secondary-foreground">
                 <Amounts preview={step.preview} />
               </div>
             )}

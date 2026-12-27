@@ -250,3 +250,17 @@ The crates `clap_complete` and `clap_mangen`, in the CLI. `reclaimfs completions
 
 **Why:** both are made from the same description of the arguments that the command uses, so they cannot say something else. The two crates are from the authors of `clap`. As a command, they also serve people who build ReclaimFS themselves.
 **Changes if:** the manual page needs more than the help texts say.
+
+### 37. Offer the sources alongside each AppImage
+
+For each candidate and release, attach the matching source archives to the same GitHub release as the AppImage. Keep them available for as long as the binary is available. Include the source, patches and build instructions for the runtime and the libraries linked into it. The [release checklist](RELEASING.md#appimage-sources) covers how to collect and check the files before publishing.
+
+Each release should stand on its own when a distribution replaces an old package or an upstream download moves. Keeping the sources separate also lets people download just the program. The relevant license terms include [LGPL 2.1 sections 4 and 6](https://spdx.org/licenses/LGPL-2.1-only.html) and [LGPL 3 section 4](https://spdx.org/licenses/LGPL-3.0-only.html).
+
+Revisit this decision if we stop bundling libraries or change how the runtime is built.
+
+### 38. Bundle the Harbor typefaces locally
+
+The desktop uses Inter for controls and tables and Manrope for headings and large measurements. Paths keep Atkinson Hyperlegible Next so similar characters remain distinguishable. All three ship as pinned variable fonts through Fontsource. The package license inventory reads their local CSS imports. No fonts are fetched at runtime.
+
+Revisit the choice if the fonts stop covering the scripts people need or if the additional weight matters on supported computers.

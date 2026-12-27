@@ -7,9 +7,9 @@ const KEY = "reclaimfs.appearance";
 export function readAppearance(): Appearance {
   try {
     const stored = window.localStorage.getItem(KEY);
-    return stored === "light" || stored === "dark" ? stored : "system";
+    return stored === "system" || stored === "dark" ? stored : "light";
   } catch {
-    return "system";
+    return "light";
   }
 }
 

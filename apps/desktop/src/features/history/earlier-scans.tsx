@@ -47,15 +47,15 @@ export function EarlierScans({ scanId, history, onHistory }: EarlierScansProps) 
   }
 
   return (
-    <section aria-labelledby={headingId} className="mt-6">
-      <h3
+    <section aria-labelledby={headingId} className="surface mt-4">
+      <h2
         ref={heading}
         id={headingId}
         tabIndex={-1}
-        className="rounded-sm font-semibold focus-visible:outline-2"
+        className="section-title rounded-sm focus-visible:outline-2"
       >
         Earlier scans
-      </h3>
+      </h2>
       <p className="max-w-prose text-pretty text-muted-foreground">
         {snapshots.length === 0
           ? "No scan of this folder is saved."

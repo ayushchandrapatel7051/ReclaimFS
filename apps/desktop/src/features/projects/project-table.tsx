@@ -23,20 +23,20 @@ export function ProjectTable({ projects, labelledBy, ...props }: ProjectTablePro
     // The name takes what the other columns leave. A fixed layout cannot do that here, because
     // the details span columns that a narrow window hides.
     <table aria-labelledby={labelledBy} className="w-full text-sm">
-      <thead className="sticky top-0 z-10 bg-background text-left text-muted-foreground">
+      <thead className="sticky top-0 z-10 bg-popover text-left text-muted-foreground">
         <tr className="border-b">
-          <th scope="col" className="py-1.5 pr-3 font-medium">
+          <th scope="col" className="py-3 pr-3 font-medium">
             Project
           </th>
-          <th scope="col" className="hidden py-1.5 pl-3 text-right font-medium sm:table-cell">
+          <th scope="col" className="hidden py-3 pl-3 text-right font-medium sm:table-cell">
             Size
           </th>
-          <th scope="col" className="py-1.5 pl-3 text-right font-medium sm:whitespace-nowrap">
+          <th scope="col" className="py-3 pl-3 text-right font-medium sm:whitespace-nowrap">
             Can be freed
           </th>
           <th
             scope="col"
-            className="hidden py-1.5 pl-4 text-right font-medium whitespace-nowrap sm:table-cell"
+            className="hidden py-3 pl-4 text-right font-medium whitespace-nowrap sm:table-cell"
           >
             Last change
           </th>
@@ -68,9 +68,15 @@ function Row({ project, findings, open, onToggle, ...details }: RowProps) {
 
   return (
     <Fragment>
-      <tr className={cn("align-top", !isOpen && "border-b")}>
-        <td className="w-full max-w-0 py-1.5 pr-3">
-          <div className="flex items-start gap-2.5">
+      <tr
+        className={cn(
+          "align-top hover:bg-muted",
+          !isOpen && "border-b",
+          (isOpen || picked > 0) && "bg-secondary",
+        )}
+      >
+        <td className="w-full max-w-0 py-3 pr-3">
+          <div className="flex items-start gap-2.5 pl-1">
             {low.length > 0 ? (
               <PickBox
                 choices={low}
@@ -123,13 +129,13 @@ function Row({ project, findings, open, onToggle, ...details }: RowProps) {
             </div>
           </div>
         </td>
-        <td className="hidden py-1.5 pl-3 text-right whitespace-nowrap tabular-nums sm:table-cell">
+        <td className="hidden py-3 pl-3 text-right whitespace-nowrap tabular-nums sm:table-cell">
           {size}
         </td>
-        <td className="py-1.5 pl-3 text-right font-semibold whitespace-nowrap tabular-nums">
+        <td className="py-3 pl-3 text-right font-semibold whitespace-nowrap tabular-nums">
           {formatReclaimable(reclaimable)}
         </td>
-        <td className="hidden py-1.5 pl-4 text-right whitespace-nowrap tabular-nums sm:table-cell">
+        <td className="hidden py-3 pl-4 text-right whitespace-nowrap tabular-nums sm:table-cell">
           {changed}
         </td>
       </tr>

@@ -18,7 +18,9 @@ test("a scan shows the same total as du and says what it could not read", async 
   // Below 1 MiB one block more or less changes what is written.
   const bytes = diskUsage(world.data);
   expect(bytes).toBeLessThan(1024 * 1024);
-  await app.sees("heading", `At least ${formatBytes(bytes)} used`);
+  expect(await app.run("return document.querySelector('main header').innerText")).toContain(
+    `At least ${formatBytes(bytes)} used`,
+  );
   await app.click("button", "1 folder could not be read");
   await app.waitForText("panel", "About this scan", /private/);
 

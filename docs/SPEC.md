@@ -353,7 +353,7 @@ Before anything is removed, ReclaimFS verifies the archive by reading it back, l
 |---|---|---|
 | Command line | The same engine and the same rules as the desktop app | P1 |
 | Large file finder | Files above a chosen size | P2 |
-| Light and dark appearance | Follows the system, can be overridden | P2 |
+| Light and dark appearance | Light by default, with saved Dark and System choices | P2 |
 | Ignore rules | Exclude directories and patterns | P3 |
 | JSON output | For every read-only command | P1 |
 | Cleanup history | A local record of every approved operation | P6 |

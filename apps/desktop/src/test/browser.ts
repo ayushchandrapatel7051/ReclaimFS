@@ -21,7 +21,7 @@
  * - `code`: the error code of that rejection, for example `unknown_scan`
  */
 import type { ErrorCode } from "@/bindings";
-import { installBackend, SCANNED, VOLUMES, type BackendOptions } from "./backend";
+import { installBackend, SCANNED, type BackendOptions } from "./backend";
 import { inventedDisk } from "./disk";
 
 const parameters = new URLSearchParams(window.location.search);
@@ -37,7 +37,7 @@ function volumes(): BackendOptions["volumes"] {
         message: "could not read /proc/self/mountinfo: Permission denied (os error 13)",
       };
     default:
-      return VOLUMES;
+      return undefined;
   }
 }
 

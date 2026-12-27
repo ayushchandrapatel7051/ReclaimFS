@@ -16,7 +16,13 @@ import {
 } from "./settings";
 
 /** What the user left out of scans and wants to keep, and whether scans are remembered. */
-export function SettingsPage({ onClose }: { onClose: () => void }) {
+export function SettingsPage({
+  onClose,
+  appearanceChoice,
+}: {
+  onClose: () => void;
+  appearanceChoice: ReactNode;
+}) {
   const { value, error, loading, retry } = useAnswer(getSettings);
   /** The settings after the last change. */
   const [changed, setChanged] = useState<SettingsReport | null>(null);
@@ -68,53 +74,71 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-8 sm:px-10 sm:py-10">
-      <Button variant="ghost" size="sm" onClick={onClose} className="mb-4 -ml-2.5">
-        <ArrowLeft aria-hidden />
-        Back to overview
-      </Button>
-      <h1 ref={heading} tabIndex={-1} className="text-3xl font-bold tracking-tight outline-none">
+    <main className="page">
+      <div className="context-bar">
+        <Button variant="ghost" size="sm" onClick={onClose} className="-ml-2.5">
+          <ArrowLeft aria-hidden />
+          Back to overview
+        </Button>
+      </div>
+      <h1 ref={heading} tabIndex={-1} className="page-title">
         Settings
       </h1>
+      <p className="mt-1.5 text-muted-foreground">Choose what to scan and what to protect.</p>
       <p role="status" className="sr-only">
         {announcement}
       </p>
 
-      {unreadable ? (
-        <Notice role="alert" className="mt-6">
-          <p className="font-semibold">The settings could not be read.</p>
-          <p className="text-muted-foreground">The system reported: {unreadable.message}</p>
-          <Button variant="outline" size="sm" className="mt-2" onClick={tryAgain}>
-            Try again
-          </Button>
-        </Notice>
-      ) : loading || !settings ? (
-        <p className="mt-6 text-muted-foreground">Reading the settings…</p>
-      ) : (
-        <>
-          {failure !== null && (
-            <Notice role="alert" className="mt-4">
-              <p className="font-semibold">That did not work.</p>
-              <p className="text-muted-foreground">The system reported: {failure}</p>
+      <div className="mt-6 grid items-start gap-(--space) min-[59rem]:grid-cols-[minmax(0,1.55fr)_minmax(300px,1fr)]">
+        <div className="grid min-w-0 gap-(--space)">
+          {unreadable ? (
+            <Notice role="alert" className="mt-6">
+              <p className="font-semibold">The settings could not be read.</p>
+              <p className="text-muted-foreground">The system reported: {unreadable.message}</p>
+              <Button variant="outline" size="sm" className="mt-2" onClick={tryAgain}>
+                Try again
+              </Button>
             </Notice>
-          )}
-          <Excluded entries={settings.exclude} change={change} show={show} />
-          <Kept entries={settings.keep} change={change} show={show} />
-          <Remembered enabled={settings.snapshots} change={change} show={show} />
-          {/* Without a home directory there is no file, and a change fails with a message. */}
-          {settings.file !== "" && (
-            <div className="mt-10 border-t pt-4 text-sm text-pretty wrap-anywhere text-muted-foreground">
-              {settings.portableFolder !== null && (
-                <p className="mb-2">
-                  ReclaimFS is portable here: settings, remembered scans and the history of cleanups
-                  are in {settings.portableFolder}, next to the program.
-                </p>
+          ) : loading || !settings ? (
+            <p className="mt-6 text-muted-foreground">Reading the settings…</p>
+          ) : (
+            <>
+              {failure !== null && (
+                <Notice role="alert" className="mt-4">
+                  <p className="font-semibold">That did not work.</p>
+                  <p className="text-muted-foreground">The system reported: {failure}</p>
+                </Notice>
               )}
-              <p>These settings are in {settings.file}. You can also edit that file by hand.</p>
-            </div>
+              <Excluded entries={settings.exclude} change={change} show={show} />
+              <Kept entries={settings.keep} change={change} show={show} />
+
+              {/* Without a home directory there is no file, and a change fails with a message. */}
+              {settings.file !== "" && (
+                <div className="text-[13px] text-pretty wrap-anywhere text-muted-foreground">
+                  {settings.portableFolder !== null && (
+                    <p className="mb-2">
+                      ReclaimFS is portable here: settings, remembered scans and the history of
+                      cleanups are in {settings.portableFolder}, next to the program.
+                    </p>
+                  )}
+                  <p>These settings are in {settings.file}. You can also edit that file by hand.</p>
+                </div>
+              )}
+            </>
           )}
-        </>
-      )}
+        </div>
+        <div className="grid min-w-0 gap-(--space)">
+          {!unreadable && !loading && settings && (
+            <Remembered enabled={settings.snapshots} change={change} show={show} />
+          )}
+          <Section title="Appearance">
+            <div className="mt-3">{appearanceChoice}</div>
+            <p className="mt-3 text-sm text-muted-foreground">
+              Light is the default. System follows your desktop as it changes.
+            </p>
+          </Section>
+        </div>
+      </div>
     </main>
   );
 }
@@ -313,12 +337,12 @@ function Section({
 }) {
   const id = useId();
   return (
-    <section aria-labelledby={id} className="mt-8">
-      <h2 ref={headingRef} id={id} tabIndex={-1} className="text-lg font-semibold outline-none">
+    <section aria-labelledby={id} className="surface">
+      <h2 ref={headingRef} id={id} tabIndex={-1} className="section-title mb-2 outline-none">
         {title}
       </h2>
       {intro !== undefined && (
-        <p className="max-w-prose text-pretty text-muted-foreground">{intro}</p>
+        <p className="mb-2 max-w-prose text-pretty text-muted-foreground">{intro}</p>
       )}
       {children}
     </section>

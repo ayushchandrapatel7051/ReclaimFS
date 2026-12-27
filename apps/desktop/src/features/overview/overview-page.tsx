@@ -1,18 +1,17 @@
-import { cn } from "cn";
-import { FolderSearch, RefreshCw, Settings, Trash2 } from "lucide-react";
-import { useEffect, useId, useRef } from "react";
+import { FolderSearch, HardDrive, RefreshCw, ShieldCheck } from "lucide-react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { ScanRoot, Volume } from "@/bindings";
 import { Notice } from "@/components/notice";
+import { Platter } from "@/components/sidebar";
 import { Button } from "@/components/ui/button";
 import { TrashNotice } from "@/features/cleanup/history-notice";
 import { PickError } from "@/features/scan/pick-error";
 import type { ResultTab } from "@/features/scan/result-page";
 import type { FinishedScan } from "@/features/scan/scan";
 import { usePickRoot } from "@/features/scan/use-pick-root";
-import { useVolumes } from "@/features/volumes/use-volumes";
+import type { useVolumes } from "@/features/volumes/use-volumes";
 import { VolumeList } from "@/features/volumes/volume-list";
 import { formatTime } from "@/lib/format";
-import { AppearanceChoice } from "./appearance-choice";
 import { Largest } from "./largest";
 import { LastScan } from "./last-scan";
 import { ScannedFolders, useScannedFolders } from "./scanned-folders";
@@ -20,37 +19,33 @@ import { ScannedFolders, useScannedFolders } from "./scanned-folders";
 interface OverviewPageProps {
   lastScan: FinishedScan | null;
   onScan: (root: ScanRoot) => void;
-  /** Opens the last result, on a certain tab if one is given. */
   onOpenResult: (tab?: ResultTab) => void;
-  onOpenSettings: () => void;
   onOpenCleanups: () => void;
-  /** Set when the user comes back from another view, whose focused control is gone. */
   focus: OverviewFocus | null;
+  volumes: ReturnType<typeof useVolumes>;
+  volume?: Volume;
+  appearanceChoice: ReactNode;
 }
 
-/** The heading, or the button that led to the other view. */
 export type OverviewFocus = "heading" | "settings" | "cleanups";
 
 export function OverviewPage({
   lastScan,
   onScan,
   onOpenResult,
-  onOpenSettings,
   onOpenCleanups,
   focus,
+  volumes: { reading, error, loading, refresh },
+  volume,
+  appearanceChoice,
 }: OverviewPageProps) {
   const { pick, error: pickError } = usePickRoot(onScan);
   const heading = useRef<HTMLHeadingElement>(null);
-  const settingsButton = useRef<HTMLButtonElement>(null);
-  const cleanupsButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (focus === "heading") heading.current?.focus();
-    if (focus === "settings") settingsButton.current?.focus();
-    if (focus === "cleanups") cleanupsButton.current?.focus();
   }, [focus]);
-  const { reading, error, loading, refresh } = useVolumes();
+
   const volumes = reading?.volumes ?? [];
-  const lastScanId = useId();
   const folders = useScannedFolders(lastScan === null);
 
   let title = "Reading volumes…";
@@ -61,113 +56,114 @@ export function OverviewPage({
   if (loading && (reading || error !== null)) status = "Reading volumes…";
   else if (reading) status = `Read at ${formatTime(reading.takenAt)}`;
 
+  const scanButton = (
+    <Button onClick={pick}>
+      <FolderSearch aria-hidden />
+      Scan a folder
+    </Button>
+  );
+
   return (
-    <main
-      className={cn(
-        "mx-auto flex min-h-dvh flex-col px-6 pt-6 pb-4 sm:px-8",
-        lastScan ? "max-w-6xl" : "max-w-3xl",
-      )}
-    >
-      <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
-        <div>
-          <h1
-            ref={heading}
-            tabIndex={-1}
-            className="text-3xl font-bold tracking-tight text-balance outline-none"
-          >
-            {title}
-          </h1>
-          <p role="status" className="min-h-6 text-muted-foreground">
-            {status}
-          </p>
+    <main className="page">
+      <div className="context-bar">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <HardDrive className="size-4 shrink-0" aria-hidden />
+          <bdi className="truncate" title={lastScan?.report.root}>
+            {lastScan?.report.root ?? "Local storage"}
+          </bdi>
         </div>
-        <div className="flex flex-wrap gap-3">
-          <Button onClick={pick}>
-            <FolderSearch aria-hidden />
-            Scan a folder
-          </Button>
-          {/* aria-disabled instead of disabled, so that the button keeps the keyboard focus. */}
-          <Button
-            variant="outline"
-            aria-disabled={loading}
-            onClick={refresh}
-            className="aria-disabled:opacity-50"
-          >
-            <RefreshCw aria-hidden />
-            Refresh
-          </Button>
-          <Button ref={cleanupsButton} variant="outline" onClick={onOpenCleanups}>
-            <Trash2 aria-hidden />
-            Cleanups
-          </Button>
-          <Button ref={settingsButton} variant="outline" onClick={onOpenSettings}>
-            <Settings aria-hidden />
-            Settings
-          </Button>
-        </div>
-      </header>
-
-      {pickError !== null && <PickError message={pickError} />}
-
-      <TrashNotice onOpen={onOpenCleanups} />
-
-      {/* Hidden while a new attempt runs, so that a second failure is announced again. */}
-      {error !== null && !loading && (
-        <Notice role="alert" className="mt-4">
-          <p className="font-semibold">
-            {reading
-              ? "Refresh failed. These are the figures from the last successful reading."
-              : "Refresh to try again."}
-          </p>
-          <p className="text-muted-foreground">The system reported: {error}</p>
-        </Notice>
-      )}
-
-      <div
-        className={cn(
-          "mt-4 grid items-start gap-x-12 gap-y-8",
-          lastScan && "md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]",
+        {appearanceChoice}
+      </div>
+      <div className="grid gap-(--space)">
+        <header className="flex flex-wrap items-center justify-between gap-3 py-1">
+          <div>
+            <h1 ref={heading} tabIndex={-1} className="page-title">
+              Storage overview
+            </h1>
+            <p className="mt-1.5 text-muted-foreground">
+              {lastScan
+                ? "Here’s how your storage is being used."
+                : "Choose a folder to see how its space is used."}
+            </p>
+          </div>
+          {lastScan && scanButton}
+        </header>
+        {pickError !== null && <PickError message={pickError} />}
+        {error !== null && !loading && (
+          <Notice role="alert">
+            <p className="font-semibold">
+              {reading
+                ? "Refresh failed. These are the figures from the last successful reading."
+                : "Refresh to try again."}
+            </p>
+            <p className="text-muted-foreground">The system reported: {error}</p>
+          </Notice>
         )}
-      >
-        {/* Gives way to the folders scanned before, which come after the volumes. */}
-        {(lastScan !== null || folders.length === 0) && (
-          <section
-            aria-labelledby={lastScanId}
-            // Without a scan it is one sentence, which reads best before the volumes.
-            className={cn("min-w-0", lastScan ? "md:order-last" : "-mb-2")}
-          >
-            <h2
-              id={lastScanId}
-              className={lastScan ? "mb-1 text-sm font-semibold text-muted-foreground" : "sr-only"}
-            >
-              Last scan
-            </h2>
-            {lastScan ? (
-              <LastScan
-                key={lastScan.scanId}
-                scan={lastScan}
-                onOpen={() => {
-                  onOpenResult();
-                }}
-                onShowProjects={() => {
-                  onOpenResult("projects");
-                }}
-                onShowChanges={() => {
-                  onOpenResult("changes");
-                }}
-                onScan={onScan}
-              />
-            ) : (
-              <p className="max-w-prose text-pretty">
-                Scan a folder to see which folders and files take up its space. Scanning changes and
-                deletes nothing.
+
+        <section aria-label="Last scan" className="min-w-0">
+          {lastScan ? (
+            <LastScan
+              key={lastScan.scanId}
+              scan={lastScan}
+              volume={volume}
+              onOpen={() => {
+                onOpenResult();
+              }}
+              onShowProjects={() => {
+                onOpenResult("projects");
+              }}
+              onShowChanges={() => {
+                onOpenResult("changes");
+              }}
+              onShowDuplicates={() => {
+                onOpenResult("duplicates");
+              }}
+              onShowLarge={() => {
+                onOpenResult("large");
+              }}
+              onScan={onScan}
+            />
+          ) : (
+            <div className="surface flex items-center justify-between gap-3 bg-linear-to-r from-popover to-secondary sm:px-8">
+              <div className="py-3">
+                <p className="mb-2 text-[11px] font-bold tracking-widest text-muted-foreground uppercase">
+                  {folders.length ? "New scan" : "Your first scan"}
+                </p>
+                <h2 className="font-display text-[clamp(1.65rem,3.1vw,2.6rem)] leading-tight font-extrabold tracking-[-0.045em]">
+                  Explore your storage
+                </h2>
+                <p className="mt-2 mb-5 max-w-[45ch] text-pretty text-muted-foreground">
+                  {folders.length
+                    ? "Scan another folder or revisit a previous scan below."
+                    : "Scan a folder to see large files, projects and duplicates."}{" "}
+                  Scanning changes and deletes nothing.
+                </p>
+                {scanButton}
+              </div>
+              <StorageStack />
+            </div>
+          )}
+        </section>
+        <TrashNotice onOpen={onOpenCleanups} />
+        <section className="surface">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-baseline gap-x-3">
+              <h2 className="section-title">{title}</h2>
+              <p role="status" className="text-xs text-muted-foreground">
+                {status}
               </p>
-            )}
-          </section>
-        )}
-
-        {/* Below each other, a line shows where the last scan ends and the volumes begin. */}
-        <div className={cn("min-w-0", lastScan && "max-md:border-t max-md:pt-6")}>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-disabled={loading}
+              onClick={refresh}
+              className="text-secondary-foreground aria-disabled:opacity-50"
+            >
+              <RefreshCw aria-hidden />
+              Refresh
+            </Button>
+          </div>
           {reading && volumes.length === 0 && (
             <p className="max-w-prose text-pretty">
               ReclaimFS shows filesystems that are mounted from a disk or partition. Mount one, then
@@ -175,32 +171,66 @@ export function OverviewPage({
             </p>
           )}
           {volumes.length > 0 && <VolumeList volumes={volumes} busy={loading} />}
-          {lastScan && (
-            <div className={cn(volumes.length > 0 && "mt-8 border-t pt-6")}>
-              <Largest key={lastScan.scanId} scan={lastScan} />
-            </div>
+          {volumes.some((volume) => (volume.capacity?.reservedBytes ?? 0) > 0) && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              Reserved space is free, but the filesystem holds it back. Your files cannot use it.
+            </p>
           )}
+        </section>
+        {lastScan && <Largest scan={lastScan} />}
+        {folders.length > 0 && <ScannedFolders folders={folders} onScan={onScan} />}
+        <div className="flex gap-3 rounded-xl bg-secondary p-4">
+          <ShieldCheck className="size-5 shrink-0 text-secondary-foreground" aria-hidden />
+          <p className="text-[13px]">
+            <strong className="mb-1 block text-sm text-secondary-foreground">
+              Private by design
+            </strong>
+            Scans run locally. Nothing moves without your approval.
+          </p>
         </div>
-
-        {folders.length > 0 && (
-          <div className="min-w-0 border-t pt-6">
-            <ScannedFolders folders={folders} onScan={onScan} />
-          </div>
-        )}
       </div>
-
-      <footer className="mt-auto flex flex-wrap items-end justify-between gap-x-8 gap-y-3 pt-6">
-        <p className="max-w-prose text-sm text-muted-foreground">
-          {volumes.some((volume) => (volume.capacity?.reservedBytes ?? 0) > 0) &&
-            "Reserved space is free, but the filesystem holds it back. Your files cannot use it."}
-        </p>
-        <AppearanceChoice />
-      </footer>
     </main>
   );
 }
 
-/** No sum of the free space: ZFS datasets share it, so adding it up would count it several times. */
+function StorageStack() {
+  return (
+    <svg
+      className="hidden w-[39%] max-w-[365px] shrink-0 sm:block"
+      viewBox="0 0 380 265"
+      aria-hidden
+    >
+      <ellipse cx="193" cy="205" rx="132" ry="40" fill="var(--primary)" opacity=".09" />
+      {[2, 1, 0].map((i) => (
+        <g key={i} transform={`translate(16 ${String(28 + 36 * i)})`}>
+          <path d="M45 67v18q0 6 12 12l107 51q14 6 28 0l109-50q13-6 13-14V67Z" fill="var(--deep)" />
+          <path
+            d="m55 55 110-50q10-5 23 0l115 50q21 10 0 22l-113 51q-13 6-25 0L55 78Q32 66 55 55"
+            fill="var(--harbor)"
+          />
+          <path
+            d="m60 63 113-51a14 14 0 0 1 10 0l113 51q8 4 0 8l-113 51a14 14 0 0 1-10 0L60 71q-8-4 0-8"
+            fill="white"
+            opacity={i === 0 ? 0.15 : 0.35}
+          />
+          <circle cx="282" cy="98" r="3.6" fill="var(--foam)" />
+          <path
+            d="M65 91l68 32"
+            stroke="white"
+            strokeWidth="3"
+            strokeLinecap="round"
+            opacity=".6"
+          />
+        </g>
+      ))}
+      <g transform="matrix(2.1 1 -2.1 1 191 58)">
+        <Platter />
+      </g>
+    </svg>
+  );
+}
+
+/** ZFS datasets share free space, so it must never be added up. */
 function count(volumes: Volume[]): string {
   if (volumes.length === 0) return "No volumes found";
   return volumes.length === 1 ? "1 volume" : `${String(volumes.length)} volumes`;

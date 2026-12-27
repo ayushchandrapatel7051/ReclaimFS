@@ -1,4 +1,4 @@
-import { ArrowLeft, FolderSearch, RotateCw } from "lucide-react";
+import { ArrowLeft, ScanLine, CircleAlert, FolderSearch, RotateCw } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef } from "react";
 import type { ScanReport, ScanRoot } from "@/bindings";
 import { Notice } from "@/components/notice";
@@ -40,60 +40,64 @@ export function ScanView({ root, onScan, onFinished, onCancelled, onClose }: Sca
   const scanning = status === "scanning";
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-8 sm:px-10 sm:py-10">
-      {!scanning && (
-        <Button variant="ghost" size="sm" onClick={onClose} className="mb-4 -ml-2.5">
-          <ArrowLeft aria-hidden />
-          Back to overview
-        </Button>
-      )}
-      <h1
-        ref={heading}
-        tabIndex={-1}
-        aria-describedby={pathId}
-        className="text-3xl font-bold tracking-tight text-balance outline-none"
-      >
-        {title(state, cancelling)}
-      </h1>
-      <PathLine id={pathId} path={root.path} className="mt-1 text-muted-foreground" />
-
-      {pickError !== null && <PickError message={pickError} />}
-
-      {state.status === "scanning" && <ScanProgress progress={state.progress} />}
-      {state.status === "cancelled" && (
-        <p className="mt-6 max-w-prose text-pretty">
-          The scan stopped before it was finished, so there is no result.
-        </p>
-      )}
-      {state.status === "failed" && <Failure error={state.error} />}
-
-      <div className="mt-8 flex flex-wrap gap-3">
-        {scanning ? (
-          // aria-disabled instead of disabled, so that the button keeps the keyboard focus.
-          <Button
-            variant="outline"
-            aria-disabled={cancelling}
-            onClick={cancel}
-            className="aria-disabled:opacity-50"
-          >
-            Cancel
+    <main className="page grid min-h-[80dvh] place-items-center">
+      <div className="surface w-full max-w-2xl sm:p-10">
+        {!scanning && (
+          <Button variant="ghost" size="sm" onClick={onClose} className="mb-4 -ml-2.5">
+            <ArrowLeft aria-hidden />
+            Back to overview
           </Button>
-        ) : (
-          <>
-            <Button
-              onClick={() => {
-                onScan(root);
-              }}
-            >
-              <RotateCw aria-hidden />
-              Scan again
-            </Button>
-            <Button variant="outline" onClick={pick}>
-              <FolderSearch aria-hidden />
-              Scan another folder
-            </Button>
-          </>
         )}
+        <div className="icon-box mb-4 size-12">
+          {state.status === "failed" ? (
+            <CircleAlert className="text-destructive" aria-hidden />
+          ) : (
+            <ScanLine aria-hidden />
+          )}
+        </div>
+        <h1 ref={heading} tabIndex={-1} aria-describedby={pathId} className="page-title">
+          {title(state, cancelling)}
+        </h1>
+        <PathLine id={pathId} path={root.path} className="mt-1 text-muted-foreground" />
+
+        {pickError !== null && <PickError message={pickError} />}
+
+        {state.status === "scanning" && <ScanProgress progress={state.progress} />}
+        {state.status === "cancelled" && (
+          <p className="mt-6 max-w-prose text-pretty">
+            The scan stopped before it was finished, so there is no result.
+          </p>
+        )}
+        {state.status === "failed" && <Failure error={state.error} />}
+
+        <div className="mt-8 flex flex-wrap gap-3">
+          {scanning ? (
+            // aria-disabled instead of disabled, so that the button keeps the keyboard focus.
+            <Button
+              variant="outline"
+              aria-disabled={cancelling}
+              onClick={cancel}
+              className="aria-disabled:opacity-50"
+            >
+              Cancel
+            </Button>
+          ) : (
+            <>
+              <Button
+                onClick={() => {
+                  onScan(root);
+                }}
+              >
+                <RotateCw aria-hidden />
+                Scan again
+              </Button>
+              <Button variant="outline" onClick={pick}>
+                <FolderSearch aria-hidden />
+                Scan another folder
+              </Button>
+            </>
+          )}
+        </div>
       </div>
     </main>
   );

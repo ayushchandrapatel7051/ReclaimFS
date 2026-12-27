@@ -19,7 +19,9 @@ test("a point shows its scan to the pointer, and a click compares from it", asyn
   await expect(page.getByTestId("timeline-tooltip")).toContainText("21 Oct 2026, 00:00");
   await oldest.click();
   await expect(chosen(page)).toHaveText("21 Oct 2026, 00:00");
-  await expect(page.getByRole("heading", { level: 2 })).toContainText("21 Oct 2026");
+  await expect(page.getByRole("status").getByRole("heading", { level: 2 })).toContainText(
+    "21 Oct 2026",
+  );
 });
 
 test("the keyboard reaches the chart once and moves between its points", async ({ page }) => {

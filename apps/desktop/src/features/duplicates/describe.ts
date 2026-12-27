@@ -12,7 +12,7 @@ export function sizeChoice(bytes: number): string {
   return formatBytes(bytes).replace(".0 ", " ");
 }
 
-/** An amount that comes back, as the start of a sentence. `null` if nothing is certain about it. */
+/** An amount that can be freed, as the start of a sentence. `null` if nothing is certain about it. */
 export function comesBack(amount: Reclaimable): string | null {
   if (amount.type === "unknown") return null;
   const { type, bytes } = amount;
@@ -38,8 +38,8 @@ export function summary({ groupCount, fileCount, reclaimable, minBytes }: Duplic
   const stays = groupCount === 1 ? "one of them stays" : "one file of each group stays";
   const amount = comesBack(reclaimable);
   return amount === null
-    ? { found, amount: null, after: `How much comes back if ${stays} is unknown.` }
-    : { found, amount, after: ` comes back if ${stays}.` };
+    ? { found, amount: null, after: `How much space can be freed if ${stays} is unknown.` }
+    : { found, amount, after: ` can be freed after emptying the trash if ${stays}.` };
 }
 
 /** Why a file has to stay. */

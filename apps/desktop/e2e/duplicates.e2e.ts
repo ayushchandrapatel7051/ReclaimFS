@@ -29,11 +29,11 @@ test("a search leads from the question to a file in its folder", async ({ page }
   await openResultOf(page);
   await search(page);
   await expect(page.getByRole("tabpanel", { name: "Duplicates" })).toContainText(
-    /\d+ groups with \d+ files have the same content\. [\d.]+ GiB comes back/,
+    /\d+ groups with \d+ files have the same content\. [\d.]+ GiB can be freed/,
   );
   // Those that free the most come first.
   await expect(groups(page).getByRole("heading").first()).toHaveText(
-    "6.1 GiB comes back 2 files, 6.1 GiB each",
+    "6.1 GiB can be freed 2 files, 6.1 GiB each",
   );
 
   await group(page, "linux-desktop.iso")
@@ -88,7 +88,7 @@ test("a folder that is no longer kept changes its group", async ({ page }) => {
   await button(page, "Open result").click();
 
   await tab(page, "Duplicates").click();
-  await expect(installer.getByRole("heading")).toContainText("3.7 GiB comes back");
+  await expect(installer.getByRole("heading")).toContainText("3.7 GiB can be freed");
   await expect(installer).not.toContainText("stay");
 });
 

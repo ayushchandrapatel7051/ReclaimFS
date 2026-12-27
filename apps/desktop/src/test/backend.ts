@@ -81,7 +81,8 @@ const capacity = (total: number, used: number, reserved: number) => ({
   reservedBytes: reserved * GIB,
 });
 
-export const VOLUMES: Volume[] = [
+const missingBytes = 3 * GIB;
+const defaultVolumes = (allocatedBytes: number): Volume[] => [
   {
     mountPoint: "/",
     device: "/dev/sda2",
@@ -95,7 +96,7 @@ export const VOLUMES: Volume[] = [
     device: "/dev/sdb1",
     fileSystem: "ext4",
     readOnly: false,
-    capacity: capacity(256, 58, 12),
+    capacity: capacity(256, (allocatedBytes + missingBytes) / GIB, 12),
     problem: null,
   },
   {
@@ -141,7 +142,7 @@ export const SCANNED: ScannedFolder[] = [
 
 export function installBackend({
   disk = inventedDisk(),
-  volumes = VOLUMES,
+  volumes: suppliedVolumes,
   scanMs = 0,
   searchMs = 0,
   latencyMs = 0,
@@ -161,6 +162,7 @@ export function installBackend({
   const entries = scanned(disk);
   const root = entries[0];
   if (!root) throw new Error("the disk has no entries");
+  const volumes = suppliedVolumes ?? defaultVolumes(root.item.allocatedBytes);
   const history = new InventedHistory(entries, { earlier });
   const cleanup = new InventedCleanup(entries, { runMs: cleanupMs, changed, earlier: cleaned });
   /** The snapshot of the finished scan. */
@@ -559,7 +561,6 @@ function report(entries: Entry[], elapsedMs: number): ScanReport {
   const unreadable = entries.flatMap((entry) =>
     entry.unreadable === null ? [] : [{ path: pathOf(entry), reason: entry.unreadable }],
   );
-  const missingBytes = 3 * GIB;
   return {
     root: root.item.name,
     allocatedBytes: root.item.allocatedBytes,

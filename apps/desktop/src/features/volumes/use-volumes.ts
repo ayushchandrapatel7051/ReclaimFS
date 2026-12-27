@@ -25,21 +25,26 @@ async function read(): Promise<{ reading: Reading; error: null } | { error: stri
   }
 }
 
-export function useVolumes() {
+export function useVolumes(onHome: boolean) {
   const [state, setState] = useState<VolumesState>({ reading: null, error: null, loading: true });
 
+  const [request, setRequest] = useState(0);
+
   useEffect(() => {
+    if (!onHome) return;
+    let active = true;
     void read().then((result) => {
-      setState((previous) => ({ ...previous, ...result, loading: false }));
+      if (active) setState((previous) => ({ ...previous, ...result, loading: false }));
     });
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [onHome, request]);
 
   function refresh() {
     if (state.loading) return;
     setState((previous) => ({ ...previous, loading: true }));
-    void read().then((result) => {
-      setState((previous) => ({ ...previous, ...result, loading: false }));
-    });
+    setRequest((previous) => previous + 1);
   }
 
   return { ...state, refresh };

@@ -35,6 +35,8 @@ describe.each([
     ["tile-folder-2", "foreground"],
     ["tile-folder-3", "foreground"],
     ["tile-folder-4", "foreground"],
+    ["tile-folder-5", "foreground"],
+    ["tile-folder-6", "foreground"],
     ["tile-file", "foreground"],
     ["tile-smaller", "muted-foreground"],
   ])("keeps labels on %s readable", (tile, text) => {
@@ -43,12 +45,11 @@ describe.each([
     );
   });
 
-  it("steps folders towards the background with their depth", () => {
-    const background = colors("background")[appearance];
-    const steps = [1, 2, 3, 4].map((depth) =>
-      contrast(colors(`tile-folder-${String(depth)}`)[appearance], background),
+  it("gives the six branches distinct hues", () => {
+    const hues = [1, 2, 3, 4, 5, 6].map(
+      (index) => colors(`tile-folder-${String(index)}`)[appearance],
     );
-    expect(steps).toEqual([...steps].sort((a, b) => b - a));
+    expect(new Set(hues).size).toBe(6);
   });
 });
 

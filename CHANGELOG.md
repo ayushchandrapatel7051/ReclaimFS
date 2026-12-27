@@ -12,8 +12,9 @@ This file lists what changes for people who use ReclaimFS. It follows [Keep a Ch
 - A desktop window that shows the volumes and the last scan, and scans a folder of your choice.
 - A list and a treemap of the scanned folder, side by side. Both open folders, show the same place, and work with the mouse and the keyboard.
 - A list of the largest files in the scanned folder, and a page that explains what a scan could not read or find.
-- A light and a dark appearance. The window follows the system until you choose one.
+- The Harbor desktop layout adds a storage dashboard, sidebar navigation and a choice of List, Split or Map in Folders. Home and Settings offer Light, Dark and System. Light is the default and existing choices are kept.
 - `reclaimfs projects <path>` lists projects with what can be built or downloaded again: packages such as `node_modules`, Python environments and build output, and also the caches and tools outside of projects. Each entry says what removing it frees, how risky that is and why. `--json` prints everything, with the commands that bring things back.
+- A recovery plan in Projects and the cleanup preview shows the original location, network requirements and a rebuild command when known. Copying a command never runs it.
 - A list of the projects in the scanned folder in the window, with the same answers. A project with uncommitted changes is protected, and so is every folder that you choose to keep.
 - The overview shows what the space is used for, and what frees the most.
 - `reclaimfs duplicates <path>` finds files with exactly the same content, and says how much space comes back if one of each stays. Several names of one file do not count as copies, and copies that share their space on Btrfs or XFS promise nothing. Folders that belong to programs, such as package stores and Git repositories, are left out. What was read is remembered in `~/.local/share/reclaimfs`, so the next search reads only what is new.
@@ -34,6 +35,12 @@ This file lists what changes for people who use ReclaimFS. It follows [Keep a Ch
 
 These concern everyone who built ReclaimFS from its source before.
 
+- Permanent removal checks each name again just before removing it. History, restore and removal also verify the volume recorded when the item went to the trash.
+- Trash history counts a hard-linked file once across items. When a volume or size cannot be checked, the app and command show an unknown total and `history --json` returns `null` for `inTrashBytes`.
+- Cleanup protects the active portable data folder and any selection containing it. Saving settings leaves an existing temporary file alone.
+- A database marked for another application stays untouched even when it has no tables. The command line warns if the database permissions may let other accounts read saved history.
+- `clean --dry-run` saves neither a snapshot nor duplicate hashes, in text and JSON alike.
+- ReclaimFS limits how much Git history it reads directly and refuses to rely on linked logs. The recovery instructions for packages with possible local changes explain which files a reinstall cannot bring back.
 - Files of your own in packages, environments, build output and caches are noticed and named, and the folder then needs a look before it can go. Before, a folder could count as low risk although it held a result or a note that nothing brings back.
 - A Git repository inside an item protects it if it has commits or stashes that are nowhere else, or working trees that need it. Before, only uncommitted changes did. The URL of a remote alone does not count: Git has to have noted a clone, a fetch or a push.
 - Removing for good looks at every file once more. What was added or changed in the trash since the preview stays, and so does what a program is using, and what you take out of the trash or move away with it while the removal runs.

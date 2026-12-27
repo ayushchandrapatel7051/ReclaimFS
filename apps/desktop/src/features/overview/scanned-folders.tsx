@@ -28,8 +28,8 @@ export function ScannedFolders({
 }) {
   const id = useId();
   return (
-    <section aria-labelledby={id}>
-      <h2 id={id} className="text-lg font-semibold">
+    <section aria-labelledby={id} className="surface">
+      <h2 id={id} className="section-title mb-2">
         Scanned before
       </h2>
       <ul role="list" aria-labelledby={id} className="mt-1 divide-y">

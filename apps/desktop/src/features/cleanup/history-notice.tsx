@@ -13,8 +13,15 @@ export function TrashNotice({ onOpen }: { onOpen: () => void }) {
   return (
     <div className="mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-md border px-4 py-3">
       <p className="min-w-0 text-pretty">
-        <span className="font-bold tabular-nums">{formatBytes(value.inTrashBytes)}</span> that you
-        cleaned up is in the trash. This space is not free yet.
+        {value.inTrashBytes === null ? (
+          "Items you cleaned up are in the trash. The total size is unknown."
+        ) : (
+          <>
+            <span className="font-bold tabular-nums">{formatBytes(value.inTrashBytes)}</span> that
+            you cleaned up is in the trash.
+          </>
+        )}{" "}
+        This space is not free yet.
       </p>
       <Button variant="outline" size="sm" onClick={onOpen}>
         Show what is in the trash

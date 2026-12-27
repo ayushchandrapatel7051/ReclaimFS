@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { CleanedItem, Whereabouts } from "@/bindings";
 import { CleanupPage } from "./cleanup-page";
+import { TrashNotice } from "./history-notice";
 
 const GIB = 1024 ** 3;
 
@@ -21,13 +22,13 @@ function item(id: number, over: Partial<CleanedItem> = {}): CleanedItem {
 }
 
 /** A backend with this history. `calls` are the previews that were asked for. */
-function show(items: CleanedItem[]) {
+function show(items: CleanedItem[], inTrashBytes: number | null = 3 * GIB) {
   const state = { items, reads: 0 };
   const calls: { command: string; args: Record<string, unknown> }[] = [];
   mockIPC((command, payload) => {
     if (command === "get_cleanup_history") {
       state.reads += 1;
-      return { items: state.items, inTrashBytes: 3 * GIB };
+      return { items: state.items, inTrashBytes };
     }
     calls.push({ command, args: payload as Record<string, unknown> });
     // A preview that never comes is enough: the dialog has its own tests.
@@ -42,6 +43,27 @@ const button = (name: string) => screen.getByRole("button", { name });
 const check = (name: string | RegExp) => screen.getByRole("checkbox", { name });
 
 describe("the page of the cleanups", () => {
+  it("shows an unknown total on both pages when a measurement fails", async () => {
+    show([item(1), item(2, { whereabouts: "partlyPurged" })], null);
+    render(<TrashNotice onOpen={() => undefined} />);
+    await inTrash();
+    expect(await screen.findByRole("button", { name: "Show what is in the trash" })).toBeVisible();
+    expect(screen.getAllByText(/The total size is unknown/)).toHaveLength(2);
+    expect(screen.queryByText("0 B")).not.toBeInTheDocument();
+  });
+
+  it("distinguishes an empty file from an unknown size", async () => {
+    show([item(1, { allocatedBytes: 0 })], 0);
+    await inTrash();
+    expect(screen.getByText(/This space is not free yet/)).toHaveTextContent("0 B");
+  });
+
+  it("does not say the trash is empty if the volume is unreachable", async () => {
+    show([item(1, { whereabouts: "unreachable" })], null);
+    expect(await screen.findByText(/The total size is unknown/)).toBeVisible();
+    expect(screen.queryByText(/Nothing that ReclaimFS moved/)).not.toBeInTheDocument();
+  });
+
   it("lists what is in the trash apart from the rest", async () => {
     show([item(1), item(2, { whereabouts: "restored" })]);
     expect(within(await inTrash()).getAllByRole("listitem")).toHaveLength(1);

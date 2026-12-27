@@ -111,7 +111,7 @@ test("an item that changed is skipped, with the reason", async ({ page }) => {
 
   await button(page, "Scan again").click();
   await expect(dialog(page)).toBeHidden();
-  await expect(page.getByRole("heading", { level: 1, name: /used$/ })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Folders" })).toBeVisible();
 });
 
 test("an expired preview asks for a new one", async ({ page }) => {

@@ -8,7 +8,7 @@ ReclaimFS shows what fills your disk and helps you to get some of that space bac
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-  <img alt="The first page of ReclaimFS: three volumes and how full they are, and for the last scan what has changed, what the space is used for and how much of it can be freed." src="docs/images/overview-light.png">
+  <img alt="ReclaimFS storage overview showing volume capacity, low-risk cleanup, the latest scan and space by category." src="docs/images/overview-light.png">
 </picture>
 
 ## What it does

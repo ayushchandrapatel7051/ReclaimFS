@@ -21,9 +21,9 @@ export function SelectionBar({ scanId, onChanged }: { scanId: number; onChanged:
     if (typeof ResizeObserver === "undefined") return;
     const page = document.documentElement;
     const observer = new ResizeObserver(() => {
-      setHeight(bar.offsetHeight);
+      setHeight(bar.offsetHeight + 8);
       // What gets the focus must not end up behind the bar.
-      page.style.scrollPaddingBottom = `${String(bar.offsetHeight)}px`;
+      page.style.scrollPaddingBottom = `${String(bar.offsetHeight + 8)}px`;
     });
     observer.observe(bar);
     return () => {
@@ -45,7 +45,7 @@ export function SelectionBar({ scanId, onChanged }: { scanId: number; onChanged:
           <section
             ref={measure}
             aria-label="Selection"
-            className="fixed inset-x-0 bottom-0 z-40 flex flex-wrap items-center justify-between gap-2 border-t bg-background px-4 py-3 sm:px-6"
+            className="fixed right-(--gutter) bottom-2 left-(--gutter) z-40 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-primary/50 bg-popover px-4 py-3 shadow-md sm:px-6 min-[59rem]:left-[calc(var(--sidebar)+var(--gutter))]"
           >
             <p role="status" className="font-semibold">
               {formatQuantity(choices.length, "item")} selected

@@ -589,7 +589,7 @@ describe("the map", () => {
     const { user, unmount, scanId } = await show();
     await grid();
     const choice = () => within(screen.getByRole("group", { name: "View" }));
-    expect(choice().getByRole("radio", { name: "List" })).toBeChecked();
+    expect(choice().getByRole("radio", { name: "Split" })).toBeChecked();
 
     await user.click(choice().getByRole("radio", { name: "Map" }));
     unmount();
@@ -609,6 +609,6 @@ describe("the map", () => {
 
     view.unmount();
     render(again(scanId + 1));
-    expect(choice().getByRole("radio", { name: "List" })).toBeChecked();
+    expect(choice().getByRole("radio", { name: "Split" })).toBeChecked();
   });
 });

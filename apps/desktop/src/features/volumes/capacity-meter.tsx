@@ -77,7 +77,7 @@ export function CapacityMeter({ mountPoint, capacity }: CapacityMeterProps) {
               key={part}
               data-part={part}
               style={{ flexGrow: percent }}
-              className={`h-3 min-w-1 basis-0 transition-[flex-grow] duration-300 first:rounded-l-full last:rounded-r-full forced-color-adjust-none motion-reduce:transition-none ${PART_COLOR[part]}`}
+              className={`h-2.5 min-w-1 basis-0 transition-[flex-grow] duration-300 first:rounded-l-full last:rounded-r-full forced-color-adjust-none motion-reduce:transition-none ${PART_COLOR[part]}`}
             />
           ))}
         </Meter>

@@ -29,12 +29,14 @@ export function CleanupPage({ onClose }: { onClose: () => void }) {
   }, [loading]);
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-3xl flex-col px-6 pt-3 pb-4 text-sm">
-      <Button variant="ghost" size="sm" onClick={onClose} className="-ml-2.5 self-start">
-        <ArrowLeft aria-hidden />
-        Back to overview
-      </Button>
-      <h1 ref={heading} tabIndex={-1} className="mt-2 text-3xl font-bold outline-none">
+    <main className="page flex flex-col gap-1">
+      <div className="context-bar">
+        <Button variant="ghost" size="sm" onClick={onClose} className="-ml-2.5 self-start">
+          <ArrowLeft aria-hidden />
+          Back to overview
+        </Button>
+      </div>
+      <h1 ref={heading} tabIndex={-1} className="page-title">
         Cleanups
       </h1>
       <p className="max-w-prose text-pretty text-muted-foreground">
@@ -87,7 +89,7 @@ function Lists({
 
   if (items.length === 0) {
     return (
-      <p className="mt-4 max-w-prose text-base text-pretty">
+      <p className="surface mt-4 max-w-prose text-pretty">
         Nothing has been cleaned up yet. What you move to the trash from a scan result is listed
         here. You can put it back, or remove it for good to free its space.
       </p>
@@ -98,11 +100,15 @@ function Lists({
       {trashed.length > 0 ? (
         <Trash items={trashed} bytes={inTrashBytes} onAsk={onAsk} />
       ) : (
-        <p className="mt-4">Nothing that ReclaimFS moved is in the trash now.</p>
+        <p className="mt-4">
+          {inTrashBytes === null
+            ? "Some items could not be checked. The total size is unknown."
+            : "Nothing that ReclaimFS moved is in the trash now."}
+        </p>
       )}
       {past.length > 0 && (
-        <section aria-labelledby={headingId} className="mt-6">
-          <h2 id={headingId} className="mb-2 text-lg font-semibold">
+        <section aria-labelledby={headingId} className="surface mt-5">
+          <h2 id={headingId} className="section-title mb-2">
             History
           </h2>
           <Parts label="History" items={past}>

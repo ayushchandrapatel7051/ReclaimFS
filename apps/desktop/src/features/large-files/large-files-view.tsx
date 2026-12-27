@@ -29,7 +29,7 @@ export function LargeFilesView({ scanId, onShow }: LargeFilesViewProps) {
   const { value, error, loading, retry } = useAnswer(ask);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="surface flex min-h-0 flex-1 flex-col">
       <label className="flex items-center gap-2 text-sm">
         <span className="text-muted-foreground">Smallest size</span>
         {/* The look of WebKitGTK ignores the colours of the page. */}
@@ -96,22 +96,22 @@ function FileTable({ files, onShow }: { files: LargeFile[]; onShow: (to: Locatio
   return (
     // WebKitGTK lays the scroll bar over the content, where it would take the clicks on the buttons.
     // So it goes into the margin of the page.
-    <div className="relative mt-2 -mr-4 min-h-0 flex-1 overflow-y-auto pr-5.5 sm:-mr-6 sm:pr-6">
+    <div className="relative mt-4 min-h-0 flex-1 overflow-y-auto pr-5.5">
       <table aria-label="Large files" className="w-full table-fixed text-sm">
-        <thead className="sticky top-0 bg-background text-left text-muted-foreground">
+        <thead className="sticky top-0 bg-popover text-left text-muted-foreground">
           <tr className="border-b">
-            <th scope="col" className="py-1.5 pr-3 font-medium">
+            <th scope="col" className="py-2.5 pr-3 font-medium">
               Name
             </th>
-            <th scope="col" className="hidden w-2/5 py-1.5 pr-3 font-medium md:table-cell">
+            <th scope="col" className="hidden w-2/5 py-2.5 pr-3 font-medium md:table-cell">
               Folder
             </th>
-            <th scope="col" className="w-24 py-1.5 pr-3 text-right font-medium">
+            <th scope="col" className="w-24 py-2.5 pr-3 text-right font-medium">
               Size
             </th>
             <th
               scope="col"
-              className="hidden w-28 py-1.5 pr-3 text-right font-medium sm:table-cell"
+              className="hidden w-28 py-2.5 pr-3 text-right font-medium sm:table-cell"
             >
               Changed
             </th>
@@ -136,7 +136,7 @@ function Row({ file, onShow }: { file: LargeFile; onShow: (to: Location) => void
 
   return (
     <tr className="border-b last:border-b-0 hover:bg-muted">
-      <td className="py-1.5 pr-3">
+      <td className="py-2.5 pr-3">
         <p title={name} className="truncate font-semibold">
           {name}
         </p>
@@ -148,16 +148,16 @@ function Row({ file, onShow }: { file: LargeFile; onShow: (to: Location) => void
           </p>
         )}
       </td>
-      <td className="hidden py-1.5 pr-3 md:table-cell">
+      <td className="hidden py-2.5 pr-3 md:table-cell">
         <PathLine path={folder} className="text-muted-foreground" />
       </td>
-      <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">
+      <td className="py-2.5 pr-3 text-right whitespace-nowrap tabular-nums">
         {formatBytes(file.allocatedBytes)}
       </td>
-      <td className="hidden py-1.5 pr-3 text-right whitespace-nowrap tabular-nums sm:table-cell">
+      <td className="hidden py-2.5 pr-3 text-right whitespace-nowrap tabular-nums sm:table-cell">
         {formatDate(file.modified)}
       </td>
-      <td className="py-1.5 text-right">
+      <td className="py-2.5 text-right">
         <Button
           variant="ghost"
           size="icon-sm"

@@ -145,40 +145,44 @@ export function DuplicatesView({ scanId, active, complete, onShow }: DuplicatesV
         <p className="text-muted-foreground">Looking up the last search…</p>
       ) : (
         <>
-          {report === null && (
-            <div className="mb-4 max-w-prose space-y-2 text-base text-pretty">
-              <p>Find files with the same content under different names or in different folders.</p>
-              <p className="text-sm text-muted-foreground">
-                The files have to be read for this, which can take minutes on a large disk. What was
-                read is remembered, so the next search is much faster.
-              </p>
-              <p className="text-sm text-muted-foreground">Nothing is changed by looking.</p>
-            </div>
-          )}
+          <div className="surface">
+            {report === null && (
+              <div className="mb-4 max-w-prose space-y-2 text-base text-pretty">
+                <p>
+                  Find files with the same content under different names or in different folders.
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  The files have to be read for this, which can take minutes on a large disk. What
+                  was read is remembered, so the next search is much faster.
+                </p>
+                <p className="text-sm text-muted-foreground">Nothing is changed by looking.</p>
+              </div>
+            )}
 
-          {running ? (
-            <div className="max-w-xl">
-              <Progress progress={state.progress} />
-              <Button
-                ref={cancelButton}
-                variant="outline"
-                size="sm"
-                className="mt-2 aria-disabled:opacity-50"
-                aria-disabled={cancelling}
-                onClick={cancel}
-              >
-                {cancelling ? "Cancelling…" : "Cancel"}
-              </Button>
-            </div>
-          ) : (
-            <Controls
-              minBytes={minBytes}
-              onChoose={setChoice}
-              buttonRef={startButton}
-              first={report === null}
-              onSearch={search}
-            />
-          )}
+            {running ? (
+              <div className="max-w-xl">
+                <Progress progress={state.progress} />
+                <Button
+                  ref={cancelButton}
+                  variant="outline"
+                  size="sm"
+                  className="mt-2 aria-disabled:opacity-50"
+                  aria-disabled={cancelling}
+                  onClick={cancel}
+                >
+                  {cancelling ? "Cancelling…" : "Cancel"}
+                </Button>
+              </div>
+            ) : (
+              <Controls
+                minBytes={minBytes}
+                onChoose={setChoice}
+                buttonRef={startButton}
+                first={report === null}
+                onSearch={search}
+              />
+            )}
+          </div>
           {state.status === "failed" && (
             <Failure
               error={state.error}
@@ -192,7 +196,11 @@ export function DuplicatesView({ scanId, active, complete, onShow }: DuplicatesV
             <>
               <Summary report={report} complete={complete} />
               {report.groups.length > 0 && (
-                <ul ref={list} aria-label="Groups of files with the same content" className="mt-4">
+                <ul
+                  ref={list}
+                  aria-label="Groups of files with the same content"
+                  className="mt-4 space-y-4"
+                >
                   {report.groups.map((group) => (
                     <Group key={groupKey(group)} group={group} onShow={showFile} />
                   ))}

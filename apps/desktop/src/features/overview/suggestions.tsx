@@ -25,10 +25,10 @@ export function Suggestions({
     .slice(0, SHOWN);
 
   return (
-    <section aria-labelledby={id}>
-      <h3 id={id} className="text-lg font-semibold">
+    <section aria-labelledby={id} className="surface">
+      <h2 id={id} className="section-title mb-2">
         What can be freed
-      </h3>
+      </h2>
       {best.length === 0 ? (
         <p className="text-pretty">ReclaimFS found nothing that it would suggest to remove.</p>
       ) : (

@@ -16,7 +16,9 @@ export function RunResult({ report }: { report: RunReport }) {
   const short = measuredBytes !== null && measuredBytes < certain;
   return (
     <>
-      <p className="font-semibold">{outcome(action, items)}</p>
+      <p className="rounded-xl bg-secondary p-4 font-semibold text-secondary-foreground">
+        {outcome(action, items)}
+      </p>
       {stopped !== null && <p>It stopped early. {stopped}</p>}
       {action === "trash" && done.length > 0 && (
         <p className="mt-2">

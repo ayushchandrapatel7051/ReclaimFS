@@ -9,11 +9,19 @@ const KINDS: Record<Kind, { icon: LucideIcon; label: string }> = {
 };
 
 /** Shows what an entry is, also to a screen reader. */
-export function EntryIcon({ kind }: { kind: Kind }) {
+export function EntryIcon({ kind, color }: { kind: Kind; color?: string }) {
   const { icon: Icon, label } = KINDS[kind];
   return (
     <>
-      <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      <Icon
+        aria-hidden
+        style={{ color }}
+        className={
+          kind === "directory"
+            ? "size-[17px] shrink-0 fill-current text-primary"
+            : "size-4 shrink-0 text-muted-foreground"
+        }
+      />
       <span className="sr-only">{label}: </span>
     </>
   );

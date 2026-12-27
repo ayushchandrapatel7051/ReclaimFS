@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from "react";
 import type { Action, CleanupPreview, LeftOut, PreviewItem, Reclaimable } from "@/bindings";
 import { Name } from "@/components/name";
+import { RecoveryPlan } from "@/features/projects/recovery-plan";
 import { Command } from "@/features/projects/finding-item";
 import { formatReclaimable } from "@/features/projects/describe";
 import { formatBytes, formatQuantity } from "@/lib/format";
@@ -70,7 +71,7 @@ function Item({ item, action, compact }: { item: PreviewItem; action: Action; co
   const pathId = useId();
   const { what, path, allocatedBytes, stays, goesTo } = item;
   return (
-    <li className="border-t py-2 wrap-anywhere">
+    <li className="border-t py-3 wrap-anywhere">
       <p className="flex flex-wrap justify-between gap-x-4">
         <span className="font-semibold">{what}</span>
         <span className="tabular-nums">{formatBytes(allocatedBytes)}</span>
@@ -92,9 +93,9 @@ function Item({ item, action, compact }: { item: PreviewItem; action: Action; co
         <details>
           <summary
             aria-describedby={pathId}
-            className="w-fit cursor-pointer rounded-sm underline underline-offset-4 focus-visible:outline-2"
+            className="mt-1 w-fit cursor-pointer rounded-sm text-[13px] font-semibold text-primary hover:underline focus-visible:outline-2"
           >
-            Details
+            {item.stays === null ? "Details and recovery" : "Details"}
           </summary>
           <Facts item={item} action={action} />
         </details>
@@ -122,6 +123,9 @@ function Facts({ item, action }: { item: PreviewItem; action: Action }) {
         <div className="text-muted-foreground">
           <Sentences label="Recognised by" sentences={evidence} />
         </div>
+      )}
+      {action === "trash" && item.stays === null && (
+        <RecoveryPlan path={item.path} restoration={restoration} />
       )}
       {action === "trash" && (
         <p className="text-muted-foreground">

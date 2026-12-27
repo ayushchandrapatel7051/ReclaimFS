@@ -110,35 +110,45 @@ function Report({ report, ...props }: ReportProps) {
 
   return (
     <>
-      <p role="status" className="max-w-prose text-pretty">
-        {summarize(analysis)}
-      </p>
-      <p className="max-w-prose text-sm text-pretty text-muted-foreground">
-        Nothing is removed until you have seen a preview and agreed to it.
-      </p>
-      {missingFindings > 0 && (
-        <p className="mt-1 max-w-prose text-sm text-pretty text-muted-foreground">
-          {missing(missingFindings, "finding")} Those that free the most are listed.
+      <div className="rounded-xl bg-secondary p-4 text-secondary-foreground">
+        <p role="status" className="font-semibold text-pretty">
+          {summarize(analysis)}
         </p>
-      )}
-      <PickAllLowRisk analysis={analysis} complete={missingFindings <= 0} />
-
-      <h2 id={projectsId} className="mt-4 font-semibold">
-        Projects
-      </h2>
-      {projects.length > 0 ? (
-        <ProjectTable projects={projects} findings={findings} labelledBy={projectsId} {...props} />
-      ) : (
-        <p className="text-sm text-muted-foreground">No folder with source code was found here.</p>
-      )}
-      {missingProjects > 0 && (
-        <p className="mt-1 text-sm text-muted-foreground">
-          {missing(missingProjects, "project")} Those that free the most are listed.
+        <p className="mt-1 text-sm text-pretty">
+          Nothing is removed until you have seen a preview and agreed to it.
         </p>
-      )}
+        {missingFindings > 0 && (
+          <p className="mt-1 mt-1 text-sm text-pretty">
+            {missing(missingFindings, "finding")} Those that free the most are listed.
+          </p>
+        )}
+      </div>
+      <div className="surface mt-4">
+        <PickAllLowRisk analysis={analysis} complete={missingFindings <= 0} />
 
+        <h2 id={projectsId} className="section-title mt-4">
+          Projects
+        </h2>
+        {projects.length > 0 ? (
+          <ProjectTable
+            projects={projects}
+            findings={findings}
+            labelledBy={projectsId}
+            {...props}
+          />
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            No folder with source code was found here.
+          </p>
+        )}
+        {missingProjects > 0 && (
+          <p className="mt-1 text-sm text-muted-foreground">
+            {missing(missingProjects, "project")} Those that free the most are listed.
+          </p>
+        )}
+      </div>
       {shared.length > 0 && (
-        <section aria-labelledby={sharedId} className="mt-6 text-sm">
+        <section aria-labelledby={sharedId} className="surface mt-4 text-sm">
           <h2 id={sharedId} className="text-base font-semibold">
             Caches and tools
           </h2>
@@ -187,7 +197,7 @@ function Versions({ versions, findings }: { versions: ToolVersions[]; findings: 
   const headingId = useId();
   const paths = new Map(findings.map(({ id, path }) => [id, path]));
   return (
-    <section aria-labelledby={headingId} className="mt-6 text-sm">
+    <section aria-labelledby={headingId} className="surface mt-4 text-sm">
       <h2 id={headingId} className="text-base font-semibold">
         Installed more than once
       </h2>

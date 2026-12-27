@@ -1,27 +1,27 @@
-import { useState } from "react";
-import { chooseAppearance, readAppearance, type Appearance } from "@/lib/appearance";
+import { Monitor, Sun, Moon, type LucideIcon } from "lucide-react";
+import type { Appearance } from "@/lib/appearance";
 
-const CHOICES: [Appearance, string][] = [
-  ["system", "System"],
-  ["light", "Light"],
-  ["dark", "Dark"],
+const CHOICES: [Appearance, string, LucideIcon][] = [
+  ["light", "Light", Sun],
+  ["dark", "Dark", Moon],
+  ["system", "System", Monitor],
 ];
 
-export function AppearanceChoice() {
-  const [appearance, setAppearance] = useState(readAppearance);
-
+export function AppearanceChoice({
+  appearance,
+  onChange,
+}: {
+  appearance: Appearance;
+  onChange: (appearance: Appearance) => void;
+}) {
   return (
-    <fieldset className="flex items-center gap-2 text-sm">
-      {/* A legend cannot be laid out beside the radios, so the visible label is a copy. */}
+    <fieldset className="relative min-w-0">
       <legend className="sr-only">Appearance</legend>
-      <span aria-hidden className="text-muted-foreground">
-        Appearance
-      </span>
-      <div className="flex gap-0.5 rounded-lg border p-0.5">
-        {CHOICES.map(([value, label]) => (
+      <div className="inline-flex max-w-full gap-0.5 rounded-xl border bg-muted p-0.5 text-xs">
+        {CHOICES.map(([value, label, Icon]) => (
           <label
             key={value}
-            className="rounded-md px-2.5 py-0.5 text-muted-foreground hover:text-foreground has-checked:bg-secondary has-checked:font-semibold has-checked:text-foreground has-focus-visible:outline-2 forced-colors:has-checked:bg-[Highlight] forced-colors:has-checked:text-[HighlightText] forced-colors:has-checked:forced-color-adjust-none"
+            className="flex min-h-7 items-center gap-1.5 rounded-[9px] px-2 text-muted-foreground hover:text-foreground has-checked:bg-popover has-checked:font-semibold has-checked:text-secondary-foreground has-checked:shadow-xs has-focus-visible:outline-2 forced-colors:has-checked:outline"
           >
             <input
               type="radio"
@@ -29,11 +29,11 @@ export function AppearanceChoice() {
               value={value}
               checked={appearance === value}
               onChange={() => {
-                chooseAppearance(value);
-                setAppearance(value);
+                onChange(value);
               }}
               className="sr-only"
             />
+            <Icon aria-hidden className="size-3.5" />
             {label}
           </label>
         ))}

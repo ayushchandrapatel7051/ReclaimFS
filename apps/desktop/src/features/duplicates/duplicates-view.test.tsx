@@ -174,7 +174,7 @@ describe("before a search", () => {
     show();
     await screen.findByRole("button", { name: "Search again" });
     expect(screen.getByRole("combobox")).toHaveDisplayValue("10 MiB");
-    expect(groups()).toHaveTextContent("1.0 GiB comes back");
+    expect(groups()).toHaveTextContent("1.0 GiB can be freed");
   });
 });
 
@@ -232,7 +232,7 @@ describe("a running search", () => {
     await finish(0, report([group(1)]));
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
     expect(status()).toHaveTextContent(
-      "Search finished. 2 files have the same content. 1.0 GiB comes back if one of them stays.",
+      "Search finished. 2 files have the same content. 1.0 GiB can be freed after emptying the trash if one of them stays.",
     );
     expect(button("Search again")).toHaveFocus();
   });
@@ -310,27 +310,27 @@ describe("a result", () => {
     [
       "several groups",
       report(two, { reclaimable: exact(3 * GIB) }),
-      "2 groups with 5 files have the same content. 3.0 GiB comes back if one file of each group stays.",
+      "2 groups with 5 files have the same content. 3.0 GiB can be freed after emptying the trash if one file of each group stays.",
     ],
     [
       "a lower limit",
       report(two, { reclaimable: { type: "atLeast", bytes: GIB } }),
-      "At least 1.0 GiB comes back if one file of each group stays.",
+      "At least 1.0 GiB can be freed after emptying the trash if one file of each group stays.",
     ],
     [
       "an unknown amount",
       report(two, { reclaimable: { type: "unknown" } }),
-      "How much comes back if one file of each group stays is unknown.",
+      "How much space can be freed if one file of each group stays is unknown.",
     ],
     [
       "nothing to get back",
       report(two, { reclaimable: exact(0) }),
-      "Nothing comes back if one file of each group stays.",
+      "Nothing can be freed after emptying the trash if one file of each group stays.",
     ],
     [
       "one group",
       report([group(1)]),
-      "2 files have the same content. 1.0 GiB comes back if one of them stays.",
+      "2 files have the same content. 1.0 GiB can be freed after emptying the trash if one of them stays.",
     ],
     ["no group", report([]), "No two files of 1 MiB or more have the same content."],
   ])("says in words what %s amounts to", async (_, result, words) => {
@@ -341,7 +341,7 @@ describe("a result", () => {
   it("describes every file and leads to it", async () => {
     const { onShow } = await showResult(report([group(1)]));
     expect(within(groups()).getByRole("heading")).toHaveTextContent(
-      "1.0 GiB comes back 2 files, 1.0 GiB each",
+      "1.0 GiB can be freed 2 files, 1.0 GiB each",
     );
     const [first] = within(groups()).getAllByRole("listitem").slice(1);
     expect(first).toHaveTextContent("model.bin/data/copy-1Changed 22 Dec 2026");
@@ -433,7 +433,7 @@ describe("a result", () => {
       { offset: 100, limit: 100 },
     ]);
     expect(headings()).toHaveLength(130);
-    expect(headings()[0]).toHaveTextContent("Nothing comes back");
+    expect(headings()[0]).toHaveTextContent("Nothing can be freed");
   });
 
   it("says what was not looked at", async () => {

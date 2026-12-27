@@ -103,7 +103,7 @@ If you [set up a daily scan](DAILY-SCANS.md), turn it off too.
 
 ## The first scan
 
-The app starts with your volumes: the filesystems on your disks, how full each one is, and how much is available. **Reserved** space is free, but the filesystem holds it back. Press **Refresh** to read the figures again.
+Home lists your volumes and shows how much space each has available. **Reserved** space is free, but the filesystem holds it back. Press **Refresh** to read the figures again.
 
 1. Press **Scan a folder**.
 2. Choose a folder. Your home folder is a good start.
@@ -111,9 +111,9 @@ The app starts with your volumes: the filesystems on your disks, how full each o
 
 A scan only reads. It changes and deletes nothing.
 
-When it is done you see the result. The heading says how much space the folder uses. If it says **At least**, something could not be read. The link **… could not be read** leads to the tab **About this scan**, which lists those folders and compares the result with the volume.
+The result opens in **Folders**. The summary under the heading says how much space the folder uses. If it says **At least**, something could not be read. The link **… could not be read** leads to the tab **About this scan**, which lists those folders and compares the result with the volume.
 
-**Back to overview** leads to the first page. There you also see **What the space is used for**, **What can be freed** and, after a second scan, **What has changed**. **Open result** takes you back.
+**Home** and **Back to overview** return to the storage overview. The large dial shows usage for the named volume. The category chart covers the scanned folder. There you also see **What the space is used for**, **What can be freed** and, after a second scan, **What has changed**. **Open result** takes you back. In a wide window you can also jump to any tab under **Last scan**.
 
 A size is the space that something takes on the disk, not the length of its files. 1 GiB is 1,024 MiB.
 
@@ -124,7 +124,7 @@ A size is the space that something takes on the disk, not the length of its file
   <img alt="A scan result. On the left a list of folders with their sizes, largest first. On the right a map in which each file and folder is a rectangle, larger when it takes more space." src="images/folders-light.png">
 </picture>
 
-The tab **Folders** shows one folder at a time: as a list on the left and as a map on the right. In a narrow window you choose **List** or **Map**.
+**Folders** opens in **Split** view with the list on the left and the map on the right. Choose **List** or **Map** to give either one the full width. A narrow window has only those two choices. In the normal map each top-level folder and its contents share a colour. While comparing scans, colours show change instead.
 
 - **Open a folder:** double-click it, press the arrow at the end of its row, or press Enter.
 - **Go up:** press Backspace, or choose a folder in the path above the list.
@@ -164,6 +164,8 @@ Age never makes something safe to remove.
 
 Under each entry, **Get it back with** shows the command that makes it again. Some commands download from the network, and the entry says so. A download can give you other versions, or fail, if the source is gone. Where the entry says **Its tool can remove it with**, you can also run that command yourself. ReclaimFS never runs it for you.
 
+For example, `npm ci` uses the versions in the lockfile. Without a lockfile, `npm install` can choose different versions. Neither command can restore files you added to `node_modules` or edits you made by hand. Save those separately before cleanup. If you already moved the folder to the trash, use **Put back** before trying a new install.
+
 To keep a project for good, open it and press **Never suggest anything in it**.
 
 ## Duplicates
@@ -181,6 +183,8 @@ At least one file of each group always stays. ReclaimFS does not know which one 
 Nothing is changed until you have seen a preview and agreed to it. ReclaimFS never cleans up by itself.
 
 ### 1. Preview
+
+Open **Recovery plan** on a selectable project item to check the original location and download requirements. If ReclaimFS knows a rebuild command, **Copy command** copies just the command. Check it before running it in a trusted project. A rebuild cannot restore files added or edited by hand. Keep a separate copy or put the original back from the trash before emptying it.
 
 Select entries in **Projects** or files in **Duplicates**. In **Projects**, **Select everything of low risk** picks all of those at once. Then press **Preview cleanup** at the bottom.
 
@@ -202,6 +206,8 @@ On the first page, press **Cleanups**. Under **In the trash**, select items, the
 - **Put back** moves them to where they were. Nothing is overwritten. Two options decide what happens if the old name is taken or the old folder is gone.
 - **Remove for good** frees the space. This cannot be undone. It has a preview of its own. What a program is using stays until you close that program.
 
+The history total counts a file with several hard links once, even when its names are in different items. Each row shows the size at the time of the move. If ReclaimFS cannot verify the original volume or measure an item, the total is unknown (`inTrashBytes` is `null` in `history --json`). Reconnect the volume or check the permissions and try again.
+
 The items are also in the trash of your desktop. Emptying it there removes them for good, together with everything else in it.
 
 ### Why the space is not free at once
@@ -218,7 +224,7 @@ Scan the same folder again later. Then:
 
 - **What has changed** on the first page names what grew most since the scan before.
 - The tab **Changes** shows the folder over time and explains the difference between two scans: what has grown and shrunk, new and deleted large files, moved files and fast-growing logs.
-- In **Folders**, **Compare with** shows the change next to each entry and in the map.
+- In **Folders**, use **Compare with** to choose an earlier scan as a baseline. Each change in the list and map shows how much the entry grew or shrank between that scan and the current one.
 
 Older scans are thinned out: all of the last 48 hours stay, then one a day for two weeks, one a week for 12 weeks, one per 30 days for a year. The two newest of a folder always stay. **Keep this scan** keeps one until you remove it.
 
@@ -228,13 +234,13 @@ ReclaimFS does not scan on a schedule. You can [set up a daily scan](DAILY-SCANS
 
 ## Settings and folders to keep
 
-Press **Settings** on the first page.
+Open **Settings** in the navigation bar.
 
 - **Left out of scans:** **Add a folder…**, or **Leave out by name** with a name such as `*.iso`. Their size is then not known.
 - **Kept folders:** still measured, but nothing in them is ever suggested. To add a project, open it in the **Projects** tab and press **Never suggest anything in it**.
 - **Earlier scans:** turn **Remember scans to see later what has grown** off if you do not want a record. What is already saved stays.
 
-Light or dark is chosen under **Appearance** at the bottom of the first page.
+The window starts in **Light**. Choose **Dark** or **System** on Home or under **Appearance** in Settings. **System** follows the desktop, including changes while the window is open. The window remembers this choice separately from the scan settings.
 
 The settings are a text file that you can also edit, `~/.config/reclaimfs/config.toml`:
 
@@ -260,6 +266,7 @@ Settings, saved scans, the record of cleanups and the data of the window then li
 
 - The folder has to be a real folder, not a link. It has to be yours, and other users may not be able to write to it or to the folder around it. Otherwise ReclaimFS says what is wrong and does not use the usual place in silence.
 - The trash stays where your desktop has it.
+- Cleanup leaves the active `reclaimfs-data` folder, its contents and any folder containing it alone.
 - What was cleaned up on another computer, or by another user, is listed as such: *It is in the history of another computer or user.* It can be put back or removed only there, or with that computer's file manager.
 - On a stick with FAT32, Linux desktops let neither the AppImage nor the command run. Format the stick with exFAT or ext4, or copy the program and the folder `reclaimfs-data` to the computer.
 - The folder holds the names of your folders and large files. Keep the stick as private as those names.
@@ -286,7 +293,7 @@ The packages install `reclaimfs`, with a manual page (`man reclaimfs`). `reclaim
 | `snapshots pin` | Keeps a scan until you remove it | `reclaimfs snapshots pin 4` |
 | `compare` | Shows what changed between two scans | `reclaimfs compare 4` |
 
-`clean`, `restore` and `purge` show a preview and ask you to type a short code. They need a terminal and have no option to skip the question, so a script cannot approve by accident. `--dry-run` works anywhere and changes nothing.
+`clean`, `restore` and `purge` show a preview and ask you to type a short code. They need a terminal and have no option to skip the question, so a script cannot approve by accident. `--dry-run` works anywhere and leaves the selected files alone. `clean --dry-run` also skips saving the scan and caching duplicate hashes, with or without `--json`. Previews of restore and permanent removal consult the journal and can update it after an interrupted run.
 
 `--json` prints exact numbers for scripts. `--no-snapshot` does not remember a scan. The exit code is 0 for success, 1 for failure, 2 for wrong arguments, 3 if some folders could not be read, 4 if a cleanup left something out, 5 if it refused to run, and 130 if it was cancelled.
 
@@ -369,6 +376,10 @@ Open **Cleanups**, or run `reclaimfs history`. ReclaimFS then looks where each i
 - *Lost track of it. After an interruption it was not in the trash and not at its old place.* Look in the trash of your desktop.
 
 **Another cleanup is running** means that the app or the command is at work right now. Wait until it is done.
+
+### A warning about who can read the database
+
+New databases are private to your account. ReclaimFS preserves the permissions of existing files. If the command line warns about other accounts, check the permissions of `reclaimfs.db` and its parent folders. Anyone who can reach and read the database can see the saved names and paths.
 
 ### The database cannot be opened
 

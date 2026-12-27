@@ -90,7 +90,7 @@ export class World {
     this.cli("scan", folder);
     const app = await this.start();
     await app.click("button", `Scan again: ${folder}`);
-    await app.sees("heading", /used$/);
+    await app.sees("heading", "Folders");
     return app;
   }
 

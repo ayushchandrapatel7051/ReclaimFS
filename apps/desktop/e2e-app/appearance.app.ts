@@ -14,7 +14,7 @@ for (const { system, theme, chosen, overruled } of [
   { system: "light", theme: "Adwaita", chosen: "Dark", overruled: "dark" },
   { system: "dark", theme: "Adwaita:dark", chosen: "Light", overruled: "light" },
 ]) {
-  test(`with a ${system} desktop the page is ${system} until ${overruled} is chosen`, async ({
+  test(`on a ${system} desktop the page starts light and follows System when chosen`, async ({
     world,
   }) => {
     // The start script of the AppImage sets the theme itself and takes a wish in the second variable.
@@ -23,6 +23,8 @@ for (const { system, theme, chosen, overruled } of [
       const value = expect.poll(() => brightness(app));
       await (colors === "dark" ? value.toBeLessThan(80) : value.toBeGreaterThan(180));
     };
+    await is("light");
+    await app.click("radio", "System");
     await is(system);
     await app.click("radio", chosen);
     await is(overruled);

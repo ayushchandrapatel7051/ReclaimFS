@@ -82,6 +82,7 @@ function headers(moment: string | null): { key: SortKey; label: string; classNam
 
 interface FolderListProps {
   listing: Listing;
+  palette: ReadonlyMap<number, number>;
   /** Whether `listing` is the folder that is open. If not, it is about to be replaced. */
   current: boolean;
   /** Whether the next one is on its way. */
@@ -270,7 +271,7 @@ export function FolderList(props: FolderListProps) {
         }}
         className={`relative min-h-0 overflow-x-hidden overflow-y-auto text-sm transition-opacity delay-150 focus-visible:outline-2 focus-visible:-outline-offset-2 aria-busy:opacity-60 ${total === 0 ? "flex-none" : "flex-1"}`}
       >
-        <div role="rowgroup" className="sticky top-0 z-10 border-b bg-background">
+        <div role="rowgroup" className="sticky top-0 z-10 border-b bg-popover">
           <div role="row" aria-rowindex={1} className={`${columns.row} h-9`}>
             {headers(comparedWith).map(({ key, label, className }) => (
               <div
@@ -311,6 +312,7 @@ export function FolderList(props: FolderListProps) {
                   key={index}
                   rowRef={index === active ? activeRow : undefined}
                   item={item}
+                  hue={item && props.palette.get(item.id)}
                   index={index}
                   top={top - offset + index * ROW_HEIGHT}
                   whole={directory.allocatedBytes}
@@ -350,6 +352,7 @@ function canOpen(item: Item): boolean {
 }
 
 interface RowProps {
+  hue: number | undefined;
   rowRef: Ref<HTMLDivElement> | undefined;
   /** Missing while its page is read. */
   item: Item | undefined;
@@ -386,7 +389,13 @@ function Row(props: RowProps) {
       className={`${columns.row} absolute inset-x-0 h-9 cursor-default select-none hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 aria-selected:bg-primary/15 aria-selected:shadow-[inset_3px_0_0_var(--primary)] forced-colors:aria-selected:bg-[Highlight] forced-colors:aria-selected:text-[HighlightText] forced-colors:aria-selected:forced-color-adjust-none`}
     >
       {item ? (
-        <Cells item={item} whole={whole} comparedWith={comparedWith} onOpen={props.onOpen} />
+        <Cells
+          hue={props.hue}
+          item={item}
+          whole={whole}
+          comparedWith={comparedWith}
+          onOpen={props.onOpen}
+        />
       ) : (
         <div role="gridcell" className="col-span-full">
           <span className="sr-only">Loading</span>
@@ -398,15 +407,18 @@ function Row(props: RowProps) {
 }
 
 interface CellsProps {
+  hue: number | undefined;
   item: Item;
   whole: number;
   comparedWith: string | null;
   onOpen: () => void;
 }
 
-function Cells({ item, whole, comparedWith, onOpen }: CellsProps) {
+function Cells({ hue, item, whole, comparedWith, onOpen }: CellsProps) {
   const columns = comparedWith === null ? PLAIN : COMPARING;
   const reason = reasonWithoutSize(item);
+  const color =
+    hue !== undefined && comparedWith === null ? `var(--chart-${String(hue + 1)})` : undefined;
   const atLeast = !item.complete && (
     <>
       <span aria-hidden>≥ </span>
@@ -417,8 +429,8 @@ function Cells({ item, whole, comparedWith, onOpen }: CellsProps) {
   return (
     <>
       <div role="gridcell" className="flex min-w-0 items-center gap-2">
-        <EntryIcon kind={item.kind} />
-        <span title={item.name} className="truncate">
+        <EntryIcon kind={item.kind} color={color} />
+        <span title={item.name} className="truncate font-semibold">
           <Name text={item.name} />
         </span>
         {item.hardLinked && !item.countedElsewhere && (
@@ -447,7 +459,10 @@ function Cells({ item, whole, comparedWith, onOpen }: CellsProps) {
               className="mt-0.5 h-1 overflow-hidden rounded-full bg-foreground/10 forced-colors:border"
             >
               <div
-                style={{ width: `${String(whole > 0 ? (item.allocatedBytes / whole) * 100 : 0)}%` }}
+                style={{
+                  backgroundColor: color,
+                  width: `${String(whole > 0 ? (item.allocatedBytes / whole) * 100 : 0)}%`,
+                }}
                 className="h-full rounded-full bg-used forced-color-adjust-none"
               />
             </div>

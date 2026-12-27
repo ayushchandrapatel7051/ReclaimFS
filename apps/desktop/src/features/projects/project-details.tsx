@@ -28,26 +28,31 @@ export function ProjectDetails(props: ProjectDetailsProps) {
   const findings = props.findings.filter(({ group }) => group !== "history");
   const packing = props.findings.find(({ group }) => group === "history")?.cleanup;
   return (
-    <div className="pt-1 pb-3 pl-6 max-sm:pl-0">
-      <PartsBar project={project} />
-      <div className="mt-2 max-w-prose space-y-1 wrap-anywhere">
-        <p>{describeGit(project)}</p>
-        {packing && (
-          <p>
-            <Command text={packing} /> can make its history smaller.
-          </p>
-        )}
-        {project.issues.length > 0 && (
-          <ul aria-label="Issues of the project">
-            {project.issues.map(({ kind, detail }) => (
-              <li key={`${kind} ${detail}`}>{detail}</li>
-            ))}
-          </ul>
-        )}
+    <div className="grid items-start gap-x-6 py-4 sm:px-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <div>
+        <PartsBar project={project} />
+        <div className="mt-2 max-w-prose space-y-1 wrap-anywhere">
+          <p>{describeGit(project)}</p>
+          {packing && (
+            <p>
+              <Command text={packing} /> can make its history smaller.
+            </p>
+          )}
+          {project.issues.length > 0 && (
+            <ul aria-label="Issues of the project">
+              {project.issues.map(({ kind, detail }) => (
+                <li key={`${kind} ${detail}`}>{detail}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <Actions {...props} />
       </div>
-      <Actions {...props} />
       {findings.length > 0 ? (
-        <ul aria-label={`Found in ${project.name}`} className="mt-2 border-t">
+        <ul
+          aria-label={`Found in ${project.name}`}
+          className="mt-2 border-t xl:mt-0 xl:border-t-0 xl:border-l xl:pl-5"
+        >
           {findings.map((finding) => (
             <FindingItem key={finding.id} finding={finding} project={project} onShow={onShow} />
           ))}

@@ -15,7 +15,7 @@ export function AboutScan({ scan }: { scan: FinishedScan }) {
   const { report, finishedAt } = scan;
 
   return (
-    <div className="max-w-prose space-y-8 pb-4">
+    <div className="grid gap-(--space) pb-4 min-[72rem]:grid-cols-2">
       <Section title="The scan">
         <Facts
           facts={[
@@ -67,8 +67,8 @@ export function AboutScan({ scan }: { scan: FinishedScan }) {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return (
-    <section aria-labelledby={id}>
-      <h2 id={id} className="mb-2 text-lg font-semibold">
+    <section aria-labelledby={id} className="surface">
+      <h2 id={id} className="section-title mb-3">
         {title}
       </h2>
       {children}
