@@ -6,12 +6,13 @@ ReclaimFS shows where your disk space went and what you could free. Find large f
 
 [Download](#install) · [See the desktop](#explore-a-scan) · [User guide](docs/GUIDE.md) · [Safety rules](docs/SAFETY.md)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-  <img alt="ReclaimFS storage overview showing volume capacity, low-risk cleanup, the latest scan and space by category." src="docs/images/overview-light.png">
-</picture>
+![ReclaimFS storage overview showing volume capacity, low-risk cleanup, the latest scan and space by category.](docs/images/overview-light.png)
 
-Home shows available space on the volume, the latest scan and how much space a low-risk cleanup could free. The desktop starts in **Light**. Choose **Dark** or **System** on Home or in Settings. System follows your desktop as it changes.
+Home shows available space on the volume, the latest scan and how much space a low-risk cleanup could free.
+
+ReclaimFS starts in **Light** by default. Choose **Light**, **Dark** or **System** on Home or in **Settings → Appearance**. System follows your desktop theme, even when it changes while the app is open. ReclaimFS remembers your choice.
+
+**Dark mode screenshots** · [Home](docs/images/overview-dark.png) · [Folders](docs/images/folders-dark.png) · [Projects](docs/images/projects-dark.png) · [Cleanup preview](docs/images/preview-dark.png)
 
 ## Install
 
@@ -34,10 +35,7 @@ Choose **Scan a folder** and start with a folder you know. ReclaimFS measures di
 
 Open **Folders** and choose **List**, **Split** or **Map**. In Split view, folder colours match across the list and map. A larger rectangle means more space used. Choose an earlier scan under **Compare with** to see what grew or shrank, or open **Changes** for the timeline.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/folders-dark.png">
-  <img alt="Folders in Split view with a size-sorted list on the left and a colour-matched disk usage map on the right." src="docs/images/folders-light.png">
-</picture>
+![Folders in Split view with a size-sorted list on the left and a colour-matched disk usage map on the right.](docs/images/folders-light.png)
 
 ### Review a cleanup
 
@@ -45,21 +43,19 @@ In **Projects**, expand a project to see its dependencies, build output and risk
 
 <table>
   <tr>
-    <th width="50%">Project details · <a href="docs/images/projects-light.png">Light</a> · <a href="docs/images/projects-dark.png">Dark</a></th>
-    <th width="50%">Cleanup preview · <a href="docs/images/preview-light.png">Light</a> · <a href="docs/images/preview-dark.png">Dark</a></th>
+    <th width="50%">Project details</th>
+    <th width="50%">Cleanup preview</th>
   </tr>
   <tr>
     <td>
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/projects-dark.png">
+      <a href="docs/images/projects-light.png">
         <img alt="A Node.js project with npm packages, build output and expandable recovery plans." src="docs/images/projects-light.png">
-      </picture>
+      </a>
     </td>
     <td>
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/preview-dark.png">
+      <a href="docs/images/preview-light.png">
         <img alt="Preview of six selected folders showing no immediate space freed and 8.3 GiB after emptying the trash." src="docs/images/preview-light.png">
-      </picture>
+      </a>
     </td>
   </tr>
 </table>
