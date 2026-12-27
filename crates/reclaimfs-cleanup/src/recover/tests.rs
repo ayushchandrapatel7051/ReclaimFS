@@ -362,10 +362,13 @@ fn kill_25_times(first: u32, started: Instant) -> usize {
         wait_for(&mut child, "ready");
         let random = blake3::hash(&round.to_le_bytes()).as_bytes()[0];
         thread::sleep(Duration::from_micros(u64::from(random) * 500));
-        assert!(
-            child.try_wait().unwrap().is_none(),
-            "round {round}: it ended"
-        );
+        if let Some(status) = child.try_wait().unwrap() {
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "round {round}: the helper ended with {status}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
         child.kill().unwrap();
         child.wait().unwrap();
         resolved += world.cleaner.recover().unwrap();

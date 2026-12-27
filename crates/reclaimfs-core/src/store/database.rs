@@ -189,7 +189,7 @@ impl Header {
     fn check(&self, path: &Path, known_version: usize) -> Result<(), StoreError> {
         if self.application_id == APPLICATION_ID {
             check_version(self.version, path, known_version)
-        } else if self.version == 0 && !self.has_tables {
+        } else if self.application_id == 0 && self.version == 0 && !self.has_tables {
             Ok(())
         } else {
             Err(StoreError::OtherDatabase {

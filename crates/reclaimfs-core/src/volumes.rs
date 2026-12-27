@@ -15,8 +15,8 @@ use serde::Serialize;
 use thiserror::Error;
 
 use deadline::Measurements;
-pub use key::key as lasting_key;
 pub(crate) use key::key;
+pub use key::{key as lasting_key, key_of_open as lasting_key_of_open};
 pub(crate) use mountinfo::{
     DeviceNumber, Mount, parse as parse_mount_table, unescape as unescape_mount_field,
 };

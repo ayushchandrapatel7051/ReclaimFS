@@ -5,9 +5,10 @@
 
 use std::fs;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
+use std::time::Instant;
 
-use super::{lines, read, read_if_there, tags};
+use super::{CancelToken, lines, read, read_if_there, tags};
 
 /// How much later than the clone its `packed-refs` can have been written, in seconds. Git writes it just
 /// before the entry in the log.
@@ -19,12 +20,6 @@ pub(super) struct Cloned {
     pub(super) url: Vec<u8>,
     /// When, in seconds. `None` if the entry does not say it in the usual way.
     seconds: Option<i64>,
-}
-
-/// The clone, if the log of `HEAD` still begins with it.
-pub(super) fn cloned(git_directory: &Path) -> Result<Option<Cloned>, String> {
-    let head = read_if_there(&git_directory.join("logs/HEAD"))?;
-    Ok(lines(&head).next().and_then(parse_clone))
 }
 
 /// Reads an entry such as `<old> <new> Name <address> 1700000000 +0100\tclone: from <url>`.
@@ -56,21 +51,6 @@ pub(super) fn tags_of_clone(git_directory: &Path, cloned: &Cloned) -> Result<Vec
     Ok(tags(&packed).collect::<Vec<_>>().join(&b'\n'))
 }
 
-/// Whether the logs show that somebody made a commit, on any branch or in any working tree.
-pub(super) fn has_work(git_directory: &Path) -> Result<bool, String> {
-    let logs = git_directory.join("logs");
-    let mut all = vec![logs.join("HEAD"), logs.join("refs/heads")];
-    if let Ok(entries) = fs::read_dir(git_directory.join("worktrees")) {
-        all.extend(entries.flatten().map(|entry| entry.path().join("logs")));
-    }
-    for log in all {
-        if any_log(&log, &is_work)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 fn is_work(message: &[u8]) -> bool {
     let harmless: [&[u8]; 4] = [b"clone:", b"checkout:", b"reset:", b"branch:"];
     // `worktree add` writes an entry without a message, a commit never does.
@@ -83,27 +63,127 @@ fn is_work(message: &[u8]) -> bool {
         && !harmless.iter().any(|start| message.starts_with(start))
 }
 
-/// Whether the logs of the branches of a remote show a fetch from it or a push to it.
-pub(super) fn has_exchange(log: &Path) -> Result<bool, String> {
-    any_log(log, &|message| {
-        matches!(first_word(message), b"fetch" | b"pull" | b"update") && !is_written_here(message)
-    })
+/// Direct reads of the logs share the deadline of the Git commands.
+pub(super) struct Logs<'a> {
+    root: &'a Path,
+    deadline: Instant,
+    cancel: &'a CancelToken,
+    remaining: usize,
 }
 
-/// Whether an entry of a log, or of a log in this folder, has a message like this.
-pub(super) fn any_log(path: &Path, matches: &dyn Fn(&[u8]) -> bool) -> Result<bool, String> {
-    match fs::read_dir(path) {
-        Ok(entries) => {
-            for entry in entries {
-                let entry = entry.map_err(|_| "its logs could not be read")?;
-                if any_log(&entry.path(), matches)? {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
+impl<'a> Logs<'a> {
+    pub(super) fn new(root: &'a Path, deadline: Instant, cancel: &'a CancelToken) -> Self {
+        Self {
+            root,
+            deadline,
+            cancel,
+            remaining: 65_536,
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(_) => Ok(lines(&read(path)?).any(|line| matches(message(line)))),
+    }
+
+    fn check(&mut self) -> Result<(), String> {
+        if self.cancel.is_cancelled() || Instant::now() >= self.deadline {
+            return Err("reading its logs was cancelled or took too long".into());
+        }
+        self.remaining = self
+            .remaining
+            .checked_sub(1)
+            .ok_or("too many entries in its logs")?;
+        Ok(())
+    }
+
+    /// A remote name can have several parts. Check the intermediate directories too.
+    fn path(&mut self, relative: &Path) -> Result<PathBuf, String> {
+        let mut path = self.root.to_owned();
+        for part in relative.components() {
+            self.check()?;
+            let Component::Normal(name) = part else {
+                return Err("unexpected path in its logs".into());
+            };
+            path.push(name);
+            match path.symlink_metadata() {
+                Ok(meta) if meta.is_symlink() => return Err("a link leads out of its logs".into()),
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err("its logs could not be read".into()),
+            }
+        }
+        Ok(path)
+    }
+
+    /// The clone, if the log of `HEAD` still begins with it.
+    pub(super) fn cloned(&mut self) -> Result<Option<Cloned>, String> {
+        let head = read_if_there(&self.path(Path::new("logs/HEAD"))?)?;
+        Ok(lines(&head).next().and_then(parse_clone))
+    }
+
+    /// Whether somebody made a commit, on any branch or in any working tree.
+    pub(super) fn has_work(&mut self) -> Result<bool, String> {
+        for log in ["logs/HEAD", "logs/refs/heads"] {
+            if self.any_log(Path::new(log), &is_work)? {
+                return Ok(true);
+            }
+        }
+        let worktrees = Path::new("worktrees");
+        let entries = match fs::read_dir(self.path(worktrees)?) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(_) => return Err("its other working trees could not be read".into()),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|_| "its other working trees could not be read")?;
+            if self.any_log(&worktrees.join(entry.file_name()).join("logs"), &is_work)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub(super) fn has_exchange(&mut self, log: &Path) -> Result<bool, String> {
+        self.any_log(log, &|message| {
+            matches!(first_word(message), b"fetch" | b"pull" | b"update")
+                && !is_written_here(message)
+        })
+    }
+
+    /// Missing logs are normal. An unreadable or unexpected entry makes the answer uncertain.
+    pub(super) fn any_log(
+        &mut self,
+        relative: &Path,
+        matches: &dyn Fn(&[u8]) -> bool,
+    ) -> Result<bool, String> {
+        let path = self.path(relative)?;
+        match path.symlink_metadata() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            _ => self.visit(&path, matches, 0),
+        }
+    }
+
+    fn visit(
+        &mut self,
+        path: &Path,
+        matches: &dyn Fn(&[u8]) -> bool,
+        depth: usize,
+    ) -> Result<bool, String> {
+        self.check()?;
+        if depth > 64 {
+            return Err("its logs are nested too deeply".into());
+        }
+        let failure = "its logs could not be read";
+        let meta = path.symlink_metadata().map_err(|_| failure)?;
+        if meta.is_file() {
+            return Ok(lines(&read(path)?).any(|line| matches(message(line))));
+        }
+        if !meta.is_dir() {
+            return Err(failure.into());
+        }
+        for entry in fs::read_dir(path).map_err(|_| failure)? {
+            let entry = entry.map_err(|_| failure)?;
+            if self.visit(&entry.path(), matches, depth + 1)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 

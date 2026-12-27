@@ -343,6 +343,30 @@ const NPM_LIST: (&str, &str) = (
 const TYPES: (&str, &str) = ("web-app/node_modules/@types/node/package.json", "{}");
 
 #[test]
+fn recovery_explains_what_an_install_cannot_restore() {
+    let sample = Sample::new(&[
+        MANIFEST,
+        NPM_LIST,
+        REACT,
+        ("web-app/node_modules/notes.txt", "mine"),
+    ]);
+    for command in ["npm install", "npm ci"] {
+        let found = sample.recognise(DETECTORS);
+        let modules = &found["web-app/node_modules"];
+        assert_eq!(modules.restoration.command.as_deref(), Some(command));
+        assert!(
+            modules
+                .evidence
+                .iter()
+                .any(|line| line.contains("cannot restore files you added"))
+        );
+        if command == "npm install" {
+            sample.add("web-app/package-lock.json", "{}");
+        }
+    }
+}
+
+#[test]
 fn what_no_list_names_is_said_and_what_tools_write_is_not() {
     let sample = Sample::new(&[
         MANIFEST,

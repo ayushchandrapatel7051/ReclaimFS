@@ -1,6 +1,5 @@
 //! What was cleaned up, and where it is now.
 
-use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
@@ -20,8 +19,9 @@ use crate::{Cleaner, CleanupError, purge};
 pub struct CleanupHistory {
     /// The items.
     pub items: Vec<CleanedItem>,
-    /// Disk space of those that are still in the trash. More may be on volumes that are not mounted.
-    pub in_trash_bytes: u64,
+    /// Disk space still in this computer's trash, counted once per file. Unknown if an item is
+    /// unreachable or cannot be measured.
+    pub in_trash_bytes: Option<u64>,
 }
 
 /// Something that the user agreed to move to the trash.
@@ -62,7 +62,7 @@ pub enum Whereabouts {
     Purged,
     /// A removal was interrupted, so only a part of it is left in the trash.
     PartlyPurged,
-    /// Its volume is not mounted, so nobody can tell whether it is still there.
+    /// Its trash cannot be reached or its volume cannot be verified.
     Unreachable,
     /// It was cleaned up on another computer or by another user, so nothing can be told about it here.
     Elsewhere,
@@ -111,16 +111,16 @@ pub(crate) fn left<'a>(later: impl IntoIterator<Item = &'a Item>) -> Left {
 struct OpenTrash {
     files: Option<OwnedFd>,
     info: Option<OwnedFd>,
-    /// The key of the filesystem that is at its place now. Only asked for when something is missing,
-    /// and only once, because it takes a while.
-    volume: OnceCell<Option<String>>,
+    /// The persistent key of the opened filesystem, asked for once per trash.
+    volume: Option<String>,
 }
 
-/// Looks at the places in the trash. Only the item itself and its info file, not what is in it: that
-/// takes too long for a list, and the preview does it before anything happens.
+/// Looks at the places in the trash and checks the volume before trusting an inode.
 struct Looker {
     mounts: Mounts,
     trashes: HashMap<PathBuf, OpenTrash>,
+    // Entries in different items, even from different runs, can share an inode.
+    total: Option<purge::Amount>,
 }
 
 impl Looker {
@@ -135,29 +135,52 @@ impl Looker {
         let mounts = &self.mounts;
         let trash = self.trashes.entry(files.to_path_buf()).or_insert_with(|| {
             let info = files.parent().map(|trash| trash.join("info"));
+            let open = open_directory(mounts, files);
+            let volume = match &open {
+                Ok(directory) => mounts.volume_of(directory),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => volume_at(files),
+                Err(_) => None,
+            };
             OpenTrash {
-                files: open_directory(mounts, files).ok(),
+                files: open.ok(),
                 info: info.and_then(|info| open_directory(mounts, &info).ok()),
-                volume: OnceCell::new(),
+                volume,
             }
         });
+        if trash.volume.as_ref() != Some(&item.entry.volume_key) {
+            return unreachable();
+        }
         // Findings are folders, and duplicates are files.
         let kind = if item.entry.stays.is_some() {
             FileType::RegularFile
         } else {
             FileType::Directory
         };
-        let is_there = trash.files.as_ref().is_some_and(|files| {
-            Identity::of(files, name)
-                .is_ok_and(|found| found.inode == item.entry.inode && found.kind == kind)
-        });
-        if !is_there {
-            let volume = trash.volume.get_or_init(|| volume_at(files));
-            return if volume.as_ref() == Some(&item.entry.volume_key) {
-                (Whereabouts::Gone, None)
-            } else {
-                unreachable()
+        let Some(files) = &trash.files else {
+            return (Whereabouts::Gone, None);
+        };
+        let found = match Identity::of(files, name) {
+            Ok(identity) if identity.inode == item.entry.inode && identity.kind == kind => identity,
+            Ok(_) => return (Whereabouts::Gone, None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return (Whereabouts::Gone, None);
+            }
+            Err(_) => return unreachable(),
+        };
+        if !Identity::of_open(files)
+            .is_ok_and(|parent| parent.mount == found.mount && parent.device == found.device)
+        {
+            return unreachable();
+        }
+        if let Some(total) = &mut self.total {
+            let Ok(amount) = purge::measure_at(files, name, &found) else {
+                self.total = None;
+                return (
+                    Whereabouts::InTrash,
+                    Some("Its contents could not be measured. Its size is unknown.".to_owned()),
+                );
             };
+            total.add_all(&amount);
         }
         let is_listed = trash
             .info
@@ -177,7 +200,7 @@ fn elsewhere() -> (Whereabouts, Option<String>) {
 }
 
 fn unreachable() -> (Whereabouts, Option<String>) {
-    let detail = "Its volume is not mounted, so nobody can tell whether it is still there.";
+    let detail = "Its original volume could not be verified. Check that it is mounted.";
     (Whereabouts::Unreachable, Some(detail.to_owned()))
 }
 
@@ -201,8 +224,8 @@ pub(crate) fn read(cleaner: &Cleaner) -> Result<CleanupHistory, CleanupError> {
     let mut looker = Looker {
         mounts: Mounts::read()?,
         trashes: HashMap::new(),
+        total: Some(purge::Amount::default()),
     };
-    let mut in_trash_bytes = 0_u64;
     let mut list = Vec::new();
     for item in items
         .iter()
@@ -234,17 +257,9 @@ pub(crate) fn read(cleaner: &Cleaner) -> Result<CleanupHistory, CleanupError> {
             ItemState::Lost => (Whereabouts::Lost, None),
             ItemState::Skipped | ItemState::Failed => (Whereabouts::NotMoved, None),
         };
-        let present = match whereabouts {
-            Whereabouts::InTrash => item.entry.allocated_bytes,
-            // Only these are walked. There are few of them.
-            Whereabouts::PartlyPurged => item
-                .trash_path
-                .as_deref()
-                .and_then(|path| purge::measure(&looker.mounts, path).ok())
-                .map_or(0, |amount| amount.allocated_bytes()),
-            _ => 0,
-        };
-        in_trash_bytes = in_trash_bytes.saturating_add(present);
+        if whereabouts == Whereabouts::Unreachable {
+            looker.total = None;
+        }
         // Why the last try did not work says more than what happened before it.
         let last_problem = after.last().and_then(|row| row.detail.clone());
         list.push(CleanedItem {
@@ -259,6 +274,6 @@ pub(crate) fn read(cleaner: &Cleaner) -> Result<CleanupHistory, CleanupError> {
     }
     Ok(CleanupHistory {
         items: list,
-        in_trash_bytes,
+        in_trash_bytes: looker.total.as_ref().map(purge::Amount::allocated_bytes),
     })
 }

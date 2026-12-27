@@ -14,7 +14,7 @@
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::{Mutex, PoisonError};
@@ -471,17 +471,28 @@ impl SettingsFile {
         }
         let mode = fs::metadata(&old).map_or(0o644, |metadata| metadata.permissions().mode());
         let new = old.with_extension(format!("toml.{}.new", process::id()));
-        let written = OpenOptions::new()
+        let mut file: File = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(mode & 0o777)
-            .open(&new)
-            .and_then(|mut file: File| {
-                file.write_all(text.as_bytes())?;
-                file.sync_all()
-            })
-            .and_then(|()| fs::rename(&new, &old));
-        if written.is_err() {
+            .open(&new)?;
+        // A failed creation gives us no right to remove the name. Even after success,
+        // check that it still names the file we have open.
+        let ours = file.metadata()?;
+        let still_ours = || {
+            fs::symlink_metadata(&new)
+                .is_ok_and(|now| (now.dev(), now.ino()) == (ours.dev(), ours.ino()))
+        };
+        let written = file
+            .write_all(text.as_bytes())
+            .and_then(|()| file.sync_all())
+            .and_then(|()| {
+                if !still_ours() {
+                    return Err(io::Error::other("the temporary settings file changed"));
+                }
+                fs::rename(&new, &old)
+            });
+        if written.is_err() && still_ours() {
             // The first error is the one that matters.
             let _ = fs::remove_file(&new);
         }
@@ -543,6 +554,23 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn saving_leaves_an_existing_temporary_file_alone() {
+        let directory = Directory::new();
+        let file = directory.with("snapshots = true\n");
+        let draft = file
+            .path()
+            .with_extension(format!("toml.{}.new", process::id()));
+        File::create_new(&draft)
+            .unwrap()
+            .write_all(b"draft")
+            .unwrap();
+        let error = file.save("snapshots = false\n").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(draft).unwrap(), b"draft");
+        assert_eq!(directory.text(), "snapshots = true\n");
     }
 
     fn parse(text: &str) -> Result<Settings, String> {

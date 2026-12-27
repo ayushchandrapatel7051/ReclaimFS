@@ -165,10 +165,22 @@ pub(crate) fn carry_out(tools: &mut Tools<'_>, id: ItemId, item: &Prepared) -> R
                 return Ok(());
             }
             Found::File(place, name, identity) => {
-                known.check(name, identity)?;
+                let current = Identity::of(place.directory, name)?;
+                if !current.is_same_place(identity) || !current.is_unchanged(identity) {
+                    return Err(io::Error::other("the file changed before removal"));
+                }
+                known.check(name, &current)?;
                 act::remove_file(place.directory, name)?;
             }
-            Found::Left(place, name) => act::remove_directory(place.directory, name)?,
+            Found::Left(place, name, identity) => {
+                // Removing children changes the directory's length and times.
+                let current = Identity::of(place.directory, name)?;
+                if !current.is_directory() || !current.is_same_place(identity) {
+                    return Err(io::Error::other("the folder changed before removal"));
+                }
+                known.check(name, &current)?;
+                act::remove_directory(place.directory, name)?;
+            }
         }
         is_touched = true;
         removed += 1;
@@ -294,7 +306,7 @@ impl Amount {
     }
 
     /// For items that are removed together: a file with names in several of them comes back.
-    fn add_all(&mut self, other: &Self) {
+    pub(crate) fn add_all(&mut self, other: &Self) {
         self.single_bytes = self.single_bytes.saturating_add(other.single_bytes);
         for (key, file) in &other.linked {
             self.linked
@@ -445,9 +457,17 @@ pub(crate) fn is_something_else(mounts: &Mounts, path: &Path, known: &Known) -> 
 }
 
 /// Counts what is at a path. Changes nothing.
-pub(crate) fn measure(mounts: &Mounts, path: &Path) -> Checked<Amount> {
+fn measure(mounts: &Mounts, path: &Path) -> Checked<Amount> {
+    let (parent, name) = open_parent(mounts, path)?;
+    Identity::of(&parent, name)
+        .and_then(|identity| measure_at(&parent, name, &identity))
+        .map_err(|error| format!("Not everything in it can be read: {error}."))
+}
+
+/// Count through the same open directory that was used to identify a trash item.
+pub(crate) fn measure_at(parent: &OwnedFd, name: &OsStr, item: &Identity) -> io::Result<Amount> {
     let mut amount = Amount::default();
-    look(mounts, path, |found| {
+    walk(parent, name, item, |found| {
         if let Found::Entered(_, _, identity) | Found::File(_, _, identity) = found {
             amount.add(identity);
         }
@@ -475,13 +495,13 @@ enum Found<'a> {
     /// Anything else, as a name in an open directory.
     File(Place<'a>, &'a OsStr, &'a Identity),
     /// A directory again, after everything in it, as a name in the one around it.
-    Left(Place<'a>, &'a OsStr),
+    Left(Place<'a>, &'a OsStr, &'a Identity),
 }
 
 impl<'a> Found<'a> {
     fn place(&self) -> Place<'a> {
         match self {
-            Self::Entered(place, ..) | Self::File(place, ..) | Self::Left(place, _) => *place,
+            Self::Entered(place, ..) | Self::File(place, ..) | Self::Left(place, ..) => *place,
         }
     }
 }
@@ -586,12 +606,17 @@ fn walk(
                 visit(Found::File(Place::at(directory, depth), &name, &identity))?;
             }
         } else if let Some(done) = levels.pop() {
-            open.pop_back();
+            // Keep the directory open until the visitor returns so its inode cannot be reused.
+            let _finished = open.pop_back();
             if open.is_empty() {
                 reopen(parent, &levels, &mut open)?;
             }
             let around = open.back().unwrap_or(parent);
-            visit(Found::Left(Place::at(around, levels.len()), &done.name))?;
+            visit(Found::Left(
+                Place::at(around, levels.len()),
+                &done.name,
+                &done.identity,
+            ))?;
         }
     }
 }

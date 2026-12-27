@@ -1566,9 +1566,10 @@ export type CleanupHistory = {
  */
 items: Array<CleanedItem>,
 /**
- * Disk space of those that are still in the trash. More may be on volumes that are not mounted.
+ * Disk space still in this computer's trash, counted once per file. Unknown if an item is
+ * unreachable or cannot be measured.
  */
-inTrashBytes: number, };
+inTrashBytes: number | null, };
 
 /**
  * Something that the user agreed to move to the trash.

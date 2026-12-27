@@ -381,6 +381,11 @@ fn what_is_not_ours_stays_byte_for_byte() {
             "of another program",
         ),
         (
+            "only the id of another program",
+            other("PRAGMA application_id = 12345;"),
+            "of another program",
+        ),
+        (
             "only a version of another program",
             other("PRAGMA user_version = 3;"),
             "of another program",

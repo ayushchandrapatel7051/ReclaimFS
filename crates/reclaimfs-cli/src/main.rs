@@ -26,7 +26,7 @@ use reclaimfs_core::duplicates::{SMALLEST_LIMIT, SearchError};
 use reclaimfs_core::scan::ScanError;
 use reclaimfs_core::settings::SettingsError;
 use reclaimfs_core::snapshots::{Difference, SnapshotError, SnapshotId};
-use reclaimfs_core::store::StoreError;
+use reclaimfs_core::store::{Store, StoreError};
 use reclaimfs_core::volumes::{self, VolumeError};
 use thiserror::Error;
 use tracing::Level;
@@ -56,9 +56,9 @@ Exit codes:
 /// a code. clean moves things to the trash, restore puts them back, and purge removes them from the
 /// trash for good. All other commands only read your files.
 ///
-/// Every finished scan is remembered, to see later what has grown: the names of folders and large
-/// files, sizes and dates, never contents. --no-snapshot leaves one scan out, and `snapshots = false`
-/// in the settings file all of them.
+/// `ReclaimFS` remembers the names of folders and large files, sizes and dates to show what grew.
+/// It never saves contents. clean --dry-run and --no-snapshot leave the scan out of history.
+/// Set `snapshots = false` in the settings file to leave out all scans.
 ///
 /// If a folder reclaimfs-data lies next to the program, the settings and what is remembered are kept
 /// in it.
@@ -216,6 +216,14 @@ fn main() -> ExitCode {
 }
 
 fn run(command: &Command) -> Result<ExitCode, CliError> {
+    // These commands also open the journal through the cleanup crate.
+    if matches!(
+        command,
+        Command::History(_) | Command::Purge(_) | Command::Restore(_) | Command::Clean(_)
+    ) && let Ok(path) = Store::path_of_current_user()
+    {
+        snapshots::warn_if_shared(&path);
+    }
     match command {
         Command::Volumes { json } => list_volumes(*json).map(|()| ExitCode::SUCCESS),
         Command::Scan(args) => scan::run(args),

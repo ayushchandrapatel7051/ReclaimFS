@@ -275,6 +275,32 @@ fn a_dry_run_shows_the_preview_and_changes_nothing() {
 }
 
 #[test]
+fn clean_dry_runs_save_neither_snapshots_nor_duplicate_hashes() {
+    let sample = Sample::new("clean-dry-metadata");
+    sample.fixture.file("data/one.bin", 100_000);
+    sample.fixture.file("data/two.bin", 100_000);
+    for copy in [false, true] {
+        for json in [false, true] {
+            for no_snapshot in [false, true] {
+                let mut args = vec!["clean", "data", "--dry-run"];
+                if copy {
+                    args.extend(["--copy", "data/two.bin"]);
+                }
+                if json {
+                    args.push("--json");
+                }
+                if no_snapshot {
+                    args.push("--no-snapshot");
+                }
+                let output = sample.run(&args);
+                assert!(output.status.success(), "{}", stderr(&output));
+                assert!(!sample.path("share/reclaimfs").exists(), "{args:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn anything_but_the_code_changes_nothing() {
     let sample = Sample::new("clean-refused");
     for keys in [Some("\n"), Some("\x04"), Some("yes\n"), None] {

@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::detect::Places;
-use crate::volumes;
+use crate::{portable, volumes};
 
 /// Directories of the system.
 const SYSTEM: [&str; 17] = [
@@ -95,20 +95,34 @@ const KEPT: [(Base, &str, &str); 29] = [
 /// The path has to be absolute and without symlinks, as a scan reports it.
 #[must_use]
 pub fn protection_of_place(path: &Path, places: &Places) -> Option<String> {
+    // Asked both when proposing a plan and immediately before a move.
+    let portable = match portable::folder() {
+        Ok(folder) => folder,
+        Err(error) => return Some(error.to_string()),
+    };
     let Ok(mounts) = volumes::mount_points() else {
         return Some("The list of mounted volumes could not be read.".to_owned());
     };
     let mounts: Vec<_> = mounts.into_iter().map(|mount| mount.target).collect();
-    protection(path, places, &mounts).map(str::to_owned)
+    protection(path, places, &mounts, portable.as_deref()).map(str::to_owned)
 }
 
-fn protection(path: &Path, places: &Places, mounts: &[PathBuf]) -> Option<&'static str> {
+fn protection(
+    path: &Path,
+    places: &Places,
+    mounts: &[PathBuf],
+    portable: Option<&Path>,
+) -> Option<&'static str> {
     if path.parent().is_none() || !path.is_absolute() {
         return Some("It is the whole disk.");
     }
     let is_below = |directory: &&str| path.starts_with(directory);
     if SYSTEM.iter().any(is_below) && !NOT_SYSTEM.iter().any(is_below) {
         return Some("It belongs to the system.");
+    }
+    let overlaps = |kept: &Path| path.starts_with(kept) || kept.starts_with(path);
+    if portable.is_some_and(overlaps) {
+        return Some("ReclaimFS keeps its portable settings and data there.");
     }
     // What is set in the environment and what programs use without it can differ, so both count.
     let bases = |base| {
@@ -134,8 +148,7 @@ fn protection(path: &Path, places: &Places, mounts: &[PathBuf]) -> Option<&'stat
         "ReclaimFS keeps its settings there.",
     );
     for &(base, inside, reason) in KEPT.iter().chain([&settings]) {
-        let overlaps = |kept: PathBuf| path.starts_with(&kept) || kept.starts_with(path);
-        if bases(base).any(|base| overlaps(base.join(inside))) {
+        if bases(base).any(|base| overlaps(&base.join(inside))) {
             return Some(reason);
         }
     }
@@ -174,7 +187,24 @@ mod tests {
 
     fn refused(path: &str) -> Option<&'static str> {
         let mounts = ["/", "/mnt/disk"].map(PathBuf::from);
-        protection(Path::new(path), &places(), &mounts)
+        protection(Path::new(path), &places(), &mounts, None)
+    }
+
+    #[test]
+    fn settings_and_data_are_protected_in_both_directions() {
+        let portable = Path::new("/data/tool/reclaimfs-data");
+        let places = places();
+        let check = |path: &Path| protection(path, &places, &[], Some(portable));
+        for folder in [
+            portable,
+            Path::new("/data/settings/reclaimfs"),
+            Path::new("/home/user/.local/share/reclaimfs"),
+        ] {
+            assert!(check(folder).is_some());
+            assert!(check(&folder.join("config.toml")).is_some());
+            assert!(check(folder.parent().unwrap()).is_some());
+            assert!(check(&folder.with_file_name("reclaimfs-data-backup")).is_none());
+        }
     }
 
     #[test]

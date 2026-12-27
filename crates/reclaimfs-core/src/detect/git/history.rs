@@ -8,14 +8,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs;
+use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use super::{Git, command, read_all, run_with_input};
 use crate::scan::CancelToken;
-use logs::{any_log, cloned, has_exchange, has_work, is_written_here, tags_of_clone};
+use logs::{Logs, is_written_here, tags_of_clone};
 
 mod logs;
 
@@ -213,7 +214,8 @@ impl Git {
             .map(|line| config.source(fetched_from(line), false, &start))
             .collect();
         // A URL can have been changed since. The log says where a clone came from.
-        let clone = cloned(directory)?;
+        let mut logs = Logs::new(directory, deadline, cancel);
+        let clone = logs.cloned()?;
         let origin = clone
             .as_ref()
             .map(|clone| config.source(&clone.url, false, &start));
@@ -235,13 +237,13 @@ impl Git {
             && only_servers
             && (is_copy || is_of_go(directory))
             && !places.came_from_elsewhere(&sources)
-            && !has_work(directory)?
+            && !logs.has_work()?
         {
             vouched.all = true;
             return Ok(vouched);
         }
         if origin.is_none() {
-            places.keep_reached(directory, &sources)?;
+            places.keep_reached(&mut logs, &sources)?;
         }
         let Places {
             servers,
@@ -257,8 +259,8 @@ impl Git {
         exclude(&mut vouched.commits, from_server.map(|(line, _)| line));
         for name in servers {
             let prefix = [b"refs/remotes/", name, b"/"].concat();
-            let log = directory.join("logs").join(path_from(&prefix));
-            if !any_log(&log, &is_written_here)? {
+            let log = Path::new("logs").join(path_from(&prefix));
+            if !logs.any_log(&log, &is_written_here)? {
                 exclude(&mut vouched.commits, refs.below(&prefix));
             }
         }
@@ -284,7 +286,7 @@ impl Git {
         // branch has.
         if let Some(clone) = &clone
             && only_servers
-            && !has_work(directory)?
+            && !logs.has_work()?
         {
             let tags = tags_of_clone(directory, clone)?;
             exclude(&mut vouched.commits, lines(&tags));
@@ -477,15 +479,38 @@ fn has_working_tree_outside(worktrees: &Path, item: &Path) -> Result<bool, Strin
     Ok(false)
 }
 
+/// Refuse a history that cannot be checked in full. A prefix alone can hide a local change.
+fn read_file(path: &Path) -> io::Result<Vec<u8>> {
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits().cast_signed())
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > LIMIT {
+        return Err(io::Error::other(
+            "expected a regular Git file of at most 8 MiB",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(io::Error::other("the Git file grew too large"));
+    }
+    Ok(bytes)
+}
+
 fn read(path: &Path) -> Result<Vec<u8>, String> {
-    fs::read(path).map_err(|_| "it could not be read".to_owned())
+    read_file(path).map_err(|error| format!("its history could not be read: {error}"))
 }
 
 /// The contents, or nothing if there is no such file.
 fn read_if_there(path: &Path) -> Result<Vec<u8>, String> {
-    match fs::read(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        _ => read(path),
+    match read_file(path) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(format!("its history could not be read: {error}")),
     }
 }
 
@@ -644,7 +669,7 @@ impl Places<'_> {
     /// Drops the servers of which nothing shows that they were ever reached. A repository that began
     /// with `git init`, or whose log is too old, can name a server that has nothing of it yet.
     /// `sources` is where the last fetch went.
-    fn keep_reached(&mut self, directory: &Path, sources: &[Source]) -> Result<(), String> {
+    fn keep_reached(&mut self, logs: &mut Logs<'_>, sources: &[Source]) -> Result<(), String> {
         if sources.contains(&Source::Server) {
             return Ok(());
         }
@@ -653,7 +678,7 @@ impl Places<'_> {
         if !self.came_from_elsewhere(sources) {
             for name in &self.servers {
                 let prefix = [b"logs/refs/remotes/", *name].concat();
-                if has_exchange(&directory.join(path_from(&prefix)))? {
+                if logs.has_exchange(&path_from(&prefix))? {
                     reached.push(*name);
                 }
             }
@@ -729,7 +754,7 @@ fn is_of_go(directory: &Path) -> bool {
     let mut info = directory.as_os_str().to_owned();
     info.push(".info");
     directory.parent().and_then(Path::file_name) == Some(OsStr::new("vcs"))
-        && fs::read(info).is_ok_and(|text| text.starts_with(b"git"))
+        && read(Path::new(&info)).is_ok_and(|text| text.starts_with(b"git"))
 }
 
 #[cfg(test)]

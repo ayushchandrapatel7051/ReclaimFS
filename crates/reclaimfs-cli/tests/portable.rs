@@ -88,6 +88,63 @@ fn everything_that_is_remembered_goes_into_the_folder_next_to_the_program() {
 }
 
 #[test]
+fn a_database_readable_by_other_accounts_gets_a_warning() {
+    let tool = Tool::new("portable-permissions");
+    set_mode(&tool.fixture.directory("tool/reclaimfs-data"), 0o700);
+    let output = tool.scan();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(!stderr(&output).contains("other accounts"));
+    let database = tool.path("tool/reclaimfs-data/reclaimfs.db");
+    set_mode(&database, 0o644);
+    let output = tool.scan();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("other accounts"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(
+        fs::metadata(database).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+}
+
+#[test]
+fn the_active_settings_cannot_be_selected_as_a_duplicate() {
+    for (name, config) in [
+        ("portable-keep", "tool/reclaimfs-data"),
+        ("xdg-keep", "home/config/reclaimfs"),
+    ] {
+        let tool = Tool::new(name);
+        let folder = tool.fixture.directory(config);
+        set_mode(&folder, 0o700);
+        let settings = folder.join("config.toml");
+        let content = format!("# {}\n", "a".repeat(100_000));
+        for path in [&settings, &tool.path("data/backup.toml")] {
+            File::create_new(path)
+                .unwrap()
+                .write_all(content.as_bytes())
+                .unwrap();
+        }
+        let output = tool
+            .command(&["clean", "--dry-run", "--json", "--copy"])
+            .arg(&settings)
+            .arg(tool.fixture.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        let shown: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(shown["items"].as_array().unwrap().len(), 0, "{shown}");
+        assert!(
+            shown["leftOut"][0]["reasons"]
+                .to_string()
+                .contains("ReclaimFS"),
+            "{shown}"
+        );
+    }
+}
+
+#[test]
 fn the_settings_are_read_from_the_folder() {
     let tool = Tool::new("portable-settings");
     let folder = tool.fixture.directory("tool/reclaimfs-data");

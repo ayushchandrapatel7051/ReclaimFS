@@ -99,6 +99,7 @@ fn write_table(out: &mut impl Write, history: &CleanupHistory) -> io::Result<()>
         if matches!(
             item.whereabouts,
             Whereabouts::Lost
+                | Whereabouts::Unreachable
                 | Whereabouts::PartlyPurged
                 | Whereabouts::Elsewhere
                 | Whereabouts::InTrash
@@ -107,15 +108,19 @@ fn write_table(out: &mut impl Write, history: &CleanupHistory) -> io::Result<()>
             writeln!(out, "{}: {}", item.item.0, printable(detail.as_ref()))?;
         }
     }
-    if !in_the_trash(history).is_empty() {
-        writeln!(
+    let has_items = !in_the_trash(history).is_empty();
+    match history.in_trash_bytes {
+        Some(bytes) if has_items => write!(out, "\n{} is still in the trash.", iec(bytes))?,
+        Some(_) => return Ok(()),
+        None => write!(out, "\nThe total size in the trash is unknown.")?,
+    }
+    if has_items {
+        write!(
             out,
-            "\n{} is still in the trash. reclaimfs restore ID puts it back, reclaimfs purge ID \
-             removes it for good.",
-            iec(history.in_trash_bytes)
+            " reclaimfs restore ID puts it back, reclaimfs purge ID removes it for good."
         )?;
     }
-    Ok(())
+    writeln!(out)
 }
 
 fn whereabouts(whereabouts: Whereabouts) -> &'static str {
@@ -125,7 +130,7 @@ fn whereabouts(whereabouts: Whereabouts) -> &'static str {
         Whereabouts::Restored => "put back",
         Whereabouts::Purged => "removed",
         Whereabouts::PartlyPurged => "partly removed",
-        Whereabouts::Unreachable => "not mounted",
+        Whereabouts::Unreachable => "unreachable",
         Whereabouts::Elsewhere => "on another computer",
         Whereabouts::NotMoved => "not moved",
         Whereabouts::Lost => "lost",
@@ -199,4 +204,27 @@ fn in_the_trash(history: &CleanupHistory) -> Vec<ItemId> {
         })
         .map(|item| item.item)
         .collect()
+}
+
+#[test]
+fn an_unknown_total_is_explicit_in_text_and_json() {
+    let history = CleanupHistory {
+        items: vec![reclaimfs_cleanup::CleanedItem {
+            item: ItemId(1),
+            path: "/data/web-app/node_modules".into(),
+            what: "npm packages".into(),
+            allocated_bytes: 4096,
+            at: 0,
+            whereabouts: Whereabouts::PartlyPurged,
+            detail: None,
+        }],
+        in_trash_bytes: None,
+    };
+    let mut text = Vec::new();
+    write_table(&mut text, &history).unwrap();
+    let text = String::from_utf8(text).unwrap();
+    assert!(text.contains("total size in the trash is unknown"));
+    assert!(!text.contains("0 B is still in the trash"));
+    let json = serde_json::to_value(history).unwrap();
+    assert_eq!(json.get("inTrashBytes"), Some(&serde_json::Value::Null));
 }

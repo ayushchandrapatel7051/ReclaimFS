@@ -50,9 +50,9 @@ const PAUSE: Duration = Duration::from_millis(50);
 /// How far to go.
 #[derive(Debug, Args)]
 pub(crate) struct Approval {
-    /// Only show what would be done. Changes nothing and needs no terminal
+    /// Only show the preview. Leaves the selected files alone and needs no terminal
     #[arg(long)]
-    dry_run: bool,
+    pub(crate) dry_run: bool,
     /// With --dry-run: print the preview as JSON
     #[arg(long, requires = "dry_run")]
     json: bool,

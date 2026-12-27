@@ -208,15 +208,16 @@ impl Detector for NodeModules {
         found.review.extend(installed::foreign(
             directory, project, marked, locked, &manifest,
         ));
+        let install = manager.unwrap_or(Manager::Npm).install(locked.is_some());
+        if !found.review.is_empty() {
+            found.evidence.push(format!(
+                "{install} reinstalls packages. It cannot restore files you added or edits you made by hand. Keep a copy before cleaning up."
+            ));
+        }
         found.installed = frameworks(directory);
         found.shares_blocks = manager.is_some_and(Manager::shares_blocks);
         found.restoration = Restoration {
-            command: Some(
-                manager
-                    .unwrap_or(Manager::Npm)
-                    .install(locked.is_some())
-                    .into(),
-            ),
+            command: Some(install.into()),
             downloads: true,
         };
         Some(found)

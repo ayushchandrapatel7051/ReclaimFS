@@ -67,7 +67,7 @@ fn what_another_computer_moved_is_neither_gone_nor_restored_or_purged() {
         assert_eq!(item.detail.as_deref(), Some(ELSEWHERE));
     }
     assert_eq!(history.items.len(), 2);
-    assert_eq!(history.in_trash_bytes, 0);
+    assert_eq!(history.in_trash_bytes, Some(0));
 
     for id in [kept, emptied] {
         let restore = world.cleaner.preview_restore(&[id], false, false).unwrap();

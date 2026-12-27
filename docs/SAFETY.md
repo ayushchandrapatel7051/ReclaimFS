@@ -90,7 +90,7 @@ Links and empty folders are not named: there is no content in them to lose.
 | Keys and credentials | `~/.ssh`, `~/.gnupg`, keyrings, password stores, browser profiles, cloud credentials, `.env` files |
 | Backups, disk images, virtual machines | Known repository formats and image types |
 | Files of other users and of the system | Owner is not the current user, or the path is under a system directory such as `/usr`, `/etc`, `/boot` or `/var/lib` |
-| Mount points, the home directory itself, trash directories, ReclaimFS's own data | Path |
+| Mount points, the home directory itself, trash directories, ReclaimFS's own data including the active portable folder | Path |
 | What the user chose to keep, and everything that is left out of scans | Settings |
 
 Protection also looks inside an item. A repository with uncommitted changes makes everything around it `Protected`: pip, for example, puts editable checkouts into `src` inside a virtual environment. So does a repository whose history would go with the item and holds something that is nowhere else: commits, stashes, or other working trees that need it. This holds for bare repositories and for the histories of submodules too. Which commits count as somewhere else is [explained below](#commits-that-are-somewhere-else). A Mercurial, Subversion, Jujutsu, Darcs or Fossil repository inside an item cannot be asked and rules out `Low`. What else is looked for inside an item is listed below.
@@ -107,6 +107,8 @@ ReclaimFS does not contact a server. It goes by what Git has written down, and w
 - **A mirror** counts as a copy of its server only while no log shows work in it, and if its last fetch was not from a folder on this disk.
 
 So a repository can be protected although a server has everything. That is the case after `git gc` if a tag is on a commit that no branch has, for a repository made by a program that writes no logs, and for one that keeps its refs in the `reftable` format, whose logs are not read: there only the last fetch counts, and a mirror does not count as a copy.
+
+Git history files read directly must be regular files of at most 8 MiB each. ReclaimFS stops checking logs if it encounters a symlink, goes more than 64 levels below a log root, exhausts the budget of 65,536 path checks or reaches the deadline for that repository. An incomplete check cannot establish that the commits are safe elsewhere.
 
 **What cannot be seen:**
 
@@ -170,11 +172,13 @@ ReclaimFS follows the [FreeDesktop.org trash specification](https://specificatio
 
 ## Purging and restoring
 
+History checks the persistent filesystem key of the open trash directory against the journal before trusting an inode. Restore and purge repeat this check during preview and execution, including for partly removed items. If the key cannot be verified, the item stays where it is.
+
 **Purge** removes items for good. It covers only items the journal lists as moved by ReclaimFS, and only if they are still the same object and no program uses them. Contents are removed through directory handles, deepest first. Read-only directories, such as those of the Go module cache, are made writable inside the trash for this.
 
 A purge can take a while, and nothing that arrives in the meantime may go with it. So before the first removal, everything in the item is noted: inode, type, length, mtime and ctime. This note is made before the comparison with the preview, so whatever is in the note was also in the preview. Of a folder it holds only the inode and type, because a purge changes the times of the folders it works in, but each entry in them is looked up. Of a file with several names it leaves out the ctime. A file or folder that is not in the note, or is not as it was, ends the purge right there.
 
-The user can also take something out of the trash meanwhile. An open folder stays open wherever it is moved to, so before every single removal ReclaimFS asks whether the folder is still inside the item, the item still in the trash, and the trash still at its place. If not, the purge ends and what was taken out stays. As with `rename`, a tiny gap remains between that question and the removal.
+The user can also take something out of the trash meanwhile. An open folder stays open wherever it is moved to, so before every single removal ReclaimFS asks whether the folder is still inside the item, the item still in the trash, and the trash still at its place. Then it looks up the name again through the open parent and checks the mount, device, inode, type and applicable metadata. A directory stays open through its removal. A missing or changed entry stops the purge. A small gap remains between this last check and `unlinkat`.
 
 The note also goes into the journal, as numbers without names, and stays there until ReclaimFS has removed the item or put it back. A removal that stopped halfway can be finished later with a new approval, but only if everything that is left is in that note. Otherwise the user is told what is new and takes it out, or empties the trash on the desktop.
 
@@ -237,7 +241,7 @@ The confirmation shows, for every item, the full path, size, reclaimable size, r
 
 An approval belongs to a digest of the plan. It becomes void when the plan changes, after 15 minutes, and in the window also when a newer scan finishes or the dialog is closed. On the command line, one command scans, shows and asks, so there is no older scan that a plan could come from.
 
-On the command line, the user types a short code that is printed with the plan. The command refuses to run without a terminal and has no `--yes` option, so a script cannot approve a plan by accident. `--dry-run` shows the plan and works anywhere, because it changes nothing.
+On the command line, the user types a short code that is printed with the plan. The command refuses to run without a terminal and has no `--yes` option, so a script cannot approve a plan by accident. `--dry-run` shows the plan without carrying it out. `clean --dry-run` saves neither a snapshot nor duplicate hashes. Restore and purge previews still consult the journal and can reconcile an interrupted run.
 
 ## What these rules protect against
 

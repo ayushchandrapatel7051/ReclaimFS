@@ -69,7 +69,8 @@ pub(crate) fn run(args: &CleanArgs) -> Result<ExitCode, CliError> {
     let duplicates = match copies.iter().map(|copy| copy.apparent_bytes()).min() {
         None => None,
         Some(smallest) => {
-            let Some(found) = search(&scan, &analysis, smallest, &cancel)? else {
+            let Some(found) = search(&scan, &analysis, smallest, &cancel, args.approval.dry_run)?
+            else {
                 return Ok(approve::cancelled());
             };
             Some(found)
@@ -102,7 +103,7 @@ pub(crate) fn run(args: &CleanArgs) -> Result<ExitCode, CliError> {
             summary::write_left_out(out, report.excluded_count, file)?;
         }
         out.flush()?;
-        if settings.saves_snapshots() && !args.target.no_snapshot {
+        if !args.approval.dry_run && settings.saves_snapshots() && !args.target.no_snapshot {
             snapshots::remember(&scan, taken_at);
         }
         Ok(())
@@ -172,15 +173,20 @@ fn search(
     analysis: &Analysis,
     min_bytes: u64,
     cancel: &CancelToken,
+    dry_run: bool,
 ) -> Result<Option<Duplicates>, CliError> {
     let options = SearchOptions {
         min_bytes,
         threads: None,
         now: now(),
     };
-    let mut store = open_store()
-        .inspect_err(|error| crate::duplicates::warn_about_store(&with_causes(error)))
-        .ok();
+    let mut store = if dry_run {
+        None
+    } else {
+        open_store()
+            .inspect_err(|error| crate::duplicates::warn_about_store(&with_causes(error)))
+            .ok()
+    };
     let found = duplicates::find(
         scan,
         &analysis.managed,

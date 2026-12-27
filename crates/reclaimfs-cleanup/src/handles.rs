@@ -36,6 +36,24 @@ impl Mounts {
     pub(crate) fn any_in(&self, path: &Path) -> bool {
         self.0.iter().any(|mount| mount.target.starts_with(path))
     }
+
+    /// Check the open trash itself. A path could now lead to a different volume.
+    pub(crate) fn volume_of(&self, directory: &OwnedFd) -> Option<String> {
+        let id = Identity::of_open(directory).ok()?.mount;
+        let mount = self.0.iter().find(|mount| mount.id == id)?;
+        volumes::lasting_key_of_open(directory, &mount.file_system)
+    }
+
+    pub(crate) fn check_volume(&self, directory: &OwnedFd, expected: &str) -> Checked<()> {
+        if self.volume_of(directory).as_deref() == Some(expected) {
+            Ok(())
+        } else {
+            Err(
+                "The volume that holds its trash cannot be verified. Check that it is mounted."
+                    .to_owned(),
+            )
+        }
+    }
 }
 
 /// Nothing below the directory that is named may lead elsewhere: not `..`, a symlink or a mount.

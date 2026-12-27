@@ -1,6 +1,7 @@
 //! A name for a filesystem that is still the same after a restart.
 
 use std::fs;
+use std::os::fd::AsFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::Path;
 
@@ -45,17 +46,38 @@ fn key_in(path: &Path, by_uuid: &Path) -> Option<String> {
         .max_by_key(|mount| mount.target.as_os_str().len())?
         .file_system;
     let device = fs::metadata(&path).ok()?.dev();
+    identify(&file_system, by_uuid, device, || {
+        fsid(rustix::fs::statvfs(&path).ok()?.f_fsid)
+    })
+}
+
+/// The same key as [`key`] for an open directory, even if its path has since changed.
+/// Pass the filesystem type of the mount identified by the handle's mount ID.
+#[must_use]
+pub fn key_of_open(directory: impl AsFd, file_system: &str) -> Option<String> {
+    let device = rustix::fs::fstat(&directory).ok()?.st_dev;
+    identify(file_system, Path::new(BY_UUID), device, || {
+        fsid(rustix::fs::fstatvfs(directory).ok()?.f_fsid)
+    })
+}
+
+fn identify(
+    file_system: &str,
+    by_uuid: &Path,
+    device: u64,
+    fallback: impl FnOnce() -> Option<String>,
+) -> Option<String> {
     if file_system == FUSE_ON_A_DISK {
         return uuid(by_uuid, device)
             .filter(|uuid| is_of_ntfs(uuid))
             .map(|uuid| format!("uuid:{uuid}"));
     }
-    if !is_lasting(&file_system) {
+    if !is_lasting(file_system) {
         return None;
     }
     uuid(by_uuid, device)
         .map(|uuid| format!("uuid:{uuid}"))
-        .or_else(|| fsid(rustix::fs::statvfs(&path).ok()?.f_fsid))
+        .or_else(fallback)
 }
 
 fn is_lasting(file_system: &str) -> bool {

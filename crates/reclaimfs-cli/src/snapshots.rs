@@ -3,6 +3,7 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, BufWriter, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{self, Path, PathBuf};
 use std::process::ExitCode;
 
@@ -48,7 +49,26 @@ enum Action {
 }
 
 pub(crate) fn open_store() -> Result<Store, StoreError> {
-    Store::open(&Store::path_of_current_user()?)
+    let path = Store::path_of_current_user()?;
+    let store = Store::open(&path)?;
+    warn_if_shared(&path);
+    Ok(store)
+}
+
+/// A duplicate search and a snapshot can open the same database in one command.
+pub(crate) fn warn_if_shared(path: &Path) {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    if fs::symlink_metadata(path)
+        .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o044 != 0)
+    {
+        WARNED.call_once(|| {
+            let _ = writeln!(
+                io::stderr(),
+                "reclaimfs: the permissions of {} may let other accounts read your history. Check who can read this file and reach its folder.",
+                printable(path.as_os_str()),
+            );
+        });
+    }
 }
 
 /// Saves what a scan found. A failure is said on stderr and changes nothing else.

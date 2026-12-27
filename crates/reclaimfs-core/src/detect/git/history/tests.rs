@@ -102,6 +102,46 @@ impl World {
 }
 
 #[test]
+fn a_link_in_the_logs_is_not_evidence_of_a_server() {
+    let sample = Sample::new(&[("other/main", "ref\tupdate by push\n"), ("logs/refs/", "")]);
+    let link = sample.path().join("logs/refs/remotes");
+    std::os::unix::fs::symlink("../../other", &link).unwrap();
+    let cancel = CancelToken::default();
+    let mut logs = Logs::new(sample.path(), Instant::now() + super::super::LIMIT, &cancel);
+    assert!(logs.has_exchange(Path::new("logs/refs/remotes")).is_err());
+    assert!(
+        logs.has_exchange(Path::new("logs/refs/remotes/main"))
+            .is_err()
+    );
+}
+
+#[test]
+fn checking_logs_honours_cancellation_and_the_deadline() {
+    let sample = Sample::new(&[("logs/HEAD", "ref\tcommit: one\n")]);
+    let cancel = CancelToken::default();
+    assert!(
+        Logs::new(sample.path(), Instant::now(), &cancel)
+            .has_work()
+            .is_err()
+    );
+    let mut logs = Logs::new(sample.path(), Instant::now() + super::super::LIMIT, &cancel);
+    assert!(logs.has_work().unwrap());
+    cancel.cancel();
+    assert!(logs.has_work().is_err());
+}
+
+#[test]
+fn large_or_linked_history_files_are_not_trusted() {
+    let sample = Sample::new(&[("small", "local")]);
+    let large = sample.path().join("packed-refs");
+    sample.add("packed-refs", &"x".repeat(8 * 1024 * 1024 + 1));
+    assert!(read_if_there(&large).is_err());
+    let link = sample.path().join("FETCH_HEAD");
+    std::os::unix::fs::symlink("small", &link).unwrap();
+    assert!(read_if_there(&link).is_err());
+}
+
+#[test]
 fn a_clone_in_which_nothing_was_done_holds_nothing() {
     let world = World::new();
     for (name, options) in [

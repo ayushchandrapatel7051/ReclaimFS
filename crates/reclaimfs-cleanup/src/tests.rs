@@ -381,7 +381,7 @@ fn moving_to_the_trash_and_back_gives_the_identical_tree() {
     assert_eq!(states(&report), [ItemState::Done], "{report:?}");
     let history = world.cleaner.history().unwrap();
     assert_eq!(history.items[0].whereabouts, Whereabouts::InTrash);
-    assert!(history.in_trash_bytes > 0);
+    assert!(history.in_trash_bytes.unwrap() > 0);
     let back = world
         .cleaner
         .preview_restore(&[report.items[0].item], false, false);
@@ -390,6 +390,7 @@ fn moving_to_the_trash_and_back_gives_the_identical_tree() {
     assert_eq!(world.tree(MODULES), before);
     let history = world.cleaner.history().unwrap();
     assert_eq!(history.items[0].whereabouts, Whereabouts::Restored);
+    assert_eq!(history.in_trash_bytes, Some(0));
     let trash = world.path("home/.local/share/Trash");
     for part in ["files", "info"] {
         assert_eq!(fs::read_dir(trash.join(part)).unwrap().count(), 0, "{part}");
@@ -499,8 +500,9 @@ fn what_is_left_of_a_removal_that_stopped_can_be_removed_again() {
     let history = world.cleaner.history().unwrap();
     assert_eq!(history.items[0].whereabouts, Whereabouts::PartlyPurged);
     assert_eq!(history.items[0].detail, Some(detail));
-    assert!(history.in_trash_bytes > 0);
-    assert!(history.in_trash_bytes < history.items[0].allocated_bytes);
+    let remaining = history.in_trash_bytes.unwrap();
+    assert!(remaining > 0);
+    assert!(remaining < history.items[0].allocated_bytes);
 
     // What stopped it was not there before, so it does not go either.
     let preview = world.cleaner.preview_purge(&[id]).unwrap().describe();
@@ -661,6 +663,10 @@ fn a_file_linked_between_two_items_comes_back_with_both() {
         .filter_map(|item| item.reclaimable.bytes())
         .sum();
     assert!(preview.freed_now.bytes().unwrap() > alone, "{preview:?}");
+    assert_eq!(
+        world.cleaner.history().unwrap().in_trash_bytes,
+        preview.freed_now.bytes()
+    );
     // Removing the first one changes the file for the second one, which nobody has touched.
     let report = world.run(approvable);
     assert_eq!(states(&report), [ItemState::Done; 2], "{report:?}");
@@ -836,7 +842,44 @@ fn a_duplicate_is_removed_only_while_the_copy_that_stayed_is_as_it_was() {
 }
 
 #[test]
-fn the_history_looks_at_the_item_and_its_info_file_only() {
+fn s5_purge_spares_a_file_replaced_after_the_journal_write() {
+    let world = World::new();
+    world.write("data/stays", b"same content");
+    let id = moved_file(&world, "copy", Some(&world.path("data/stays")), None);
+    let preview = world.cleaner.preview_purge(&[id]).unwrap();
+    let file = world.path("home/.local/share/Trash/files/copy");
+    let report = world.run_with(preview, &|step| {
+        if step == Step::Journaled {
+            fs::rename(&file, world.path("data/back")).unwrap();
+            fs::write(&file, b"different!!!").unwrap();
+        }
+    });
+    assert_eq!(fs::read(file).unwrap(), b"different!!!");
+    assert_eq!(states(&report), [ItemState::Skipped]);
+    let later = world.journal().journal_items_from(id).unwrap();
+    assert_eq!(later[0].state, ItemState::Skipped);
+}
+
+#[test]
+fn s5_purge_spares_a_directory_replaced_after_its_last_child() {
+    let world = World::new();
+    let mut preview = world.preview(&[MODULES]);
+    world.write("data/folder/only", b"one");
+    point_at(&mut preview, &world.path("data/folder"));
+    let id = world.run_with(preview, &|_| {}).items[0].item;
+    let folder = world.path("home/.local/share/Trash/files/folder");
+    let report = purge_partly(&world, id, &|| {
+        fs::rename(&folder, world.path("data/back")).unwrap();
+        fs::create_dir(&folder).unwrap();
+    });
+    assert!(folder.is_dir());
+    assert_eq!(states(&report), [ItemState::Failed]);
+    let later = world.journal().journal_items_from(id).unwrap();
+    assert_eq!(later[0].state, ItemState::Failed);
+}
+
+#[test]
+fn the_history_finds_a_changed_item_but_purge_refuses_it() {
     let world = World::new();
     let (id, trashed) = trashed(&world);
     fs::write(trashed.join("b/index.js"), "changed").unwrap();
@@ -858,10 +901,20 @@ fn what_is_on_a_volume_that_is_not_mounted_is_not_called_gone() {
     let world = World::new();
     let stays = world.path("data/stays.txt");
     moved_file(&world, "here.txt", Some(&stays), None);
-    moved_file(&world, "away.txt", Some(&stays), Some("uuid:another"));
+    let away = moved_file(&world, "away.txt", Some(&stays), Some("uuid:another"));
     let history = world.cleaner.history().unwrap();
     let found: Vec<_> = history.items.iter().map(|item| item.whereabouts).collect();
-    assert_eq!(found, [Whereabouts::InTrash; 2]);
+    assert_eq!(found, [Whereabouts::Unreachable, Whereabouts::InTrash]);
+    assert_eq!(history.in_trash_bytes, None);
+    world.write("data/stays.txt", b"same content");
+    for preview in [
+        world.cleaner.preview_restore(&[away], false, false),
+        world.cleaner.preview_purge(&[away]),
+    ] {
+        let shown = preview.unwrap().describe();
+        assert_eq!(shown.items, []);
+        assert!(shown.left_out[0].reasons[0].contains("volume"));
+    }
     for name in ["here.txt", "away.txt"] {
         let trash = world.path("home/.local/share/Trash/files");
         fs::remove_file(trash.join(name)).unwrap();
@@ -869,7 +922,87 @@ fn what_is_on_a_volume_that_is_not_mounted_is_not_called_gone() {
     let history = world.cleaner.history().unwrap();
     let found: Vec<_> = history.items.iter().map(|item| item.whereabouts).collect();
     assert_eq!(found, [Whereabouts::Unreachable, Whereabouts::Gone]);
-    assert_eq!(history.in_trash_bytes, 0);
+    assert_eq!(history.in_trash_bytes, None);
+}
+
+#[test]
+fn s7_a_partial_purge_cannot_resume_on_another_volume() {
+    let world = World::new();
+    let (id, folder) = trashed(&world);
+    let report = purge_partly(&world, id, &|| add_late(&folder));
+    assert_eq!(states(&report), [ItemState::Failed]);
+    fs::remove_file(folder.join("late")).unwrap();
+    assert_eq!(
+        world
+            .cleaner
+            .preview_purge(&[id])
+            .unwrap()
+            .describe()
+            .items
+            .len(),
+        1
+    );
+    let changed = rusqlite::Connection::open(world.database())
+        .unwrap()
+        .execute(
+            "UPDATE cleanup_item SET volume_key = 'uuid:another' WHERE id = ?1",
+            [id.0],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    assert_eq!(whereabouts(&world), Whereabouts::Unreachable);
+    for preview in [
+        world.cleaner.preview_restore(&[id], false, false),
+        world.cleaner.preview_purge(&[id]),
+    ] {
+        let shown = preview.unwrap().describe();
+        assert_eq!(shown.items, []);
+        assert!(shown.left_out[0].reasons[0].contains("volume"));
+    }
+}
+
+#[test]
+fn an_inaccessible_trash_is_not_mistaken_for_an_empty_one() {
+    let world = World::new();
+    let (_, folder) = trashed(&world);
+    let files = folder.parent().unwrap();
+    fs::set_permissions(files, fs::Permissions::from_mode(0o000)).unwrap();
+    let history = world.cleaner.history().unwrap();
+    fs::set_permissions(files, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(history.items[0].whereabouts, Whereabouts::Unreachable);
+    assert_eq!(history.in_trash_bytes, None);
+    assert!(folder.exists());
+}
+
+#[test]
+fn a_partial_item_that_cannot_be_measured_is_reported_as_unknown() {
+    let world = World::new();
+    let (id, folder) = trashed(&world);
+    let report = purge_partly(&world, id, &|| add_late(&folder));
+    assert_eq!(states(&report), [ItemState::Failed]);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+    let history = world.cleaner.history().unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    let item = &history.items[0];
+    assert_eq!(item.whereabouts, Whereabouts::PartlyPurged);
+    assert_eq!(history.in_trash_bytes, None);
+    assert!(item.detail.as_deref().unwrap().contains("unknown"));
+    assert!(world.cleaner.history().unwrap().in_trash_bytes.is_some());
+}
+
+#[test]
+fn s7_restore_and_purge_check_the_volume_again_when_running() {
+    let world = World::new();
+    let (id, folder) = trashed(&world);
+    for mut preview in [
+        world.cleaner.preview_restore(&[id], false, false).unwrap(),
+        world.cleaner.preview_purge(&[id]).unwrap(),
+    ] {
+        preview.items[0].entry.volume_key = "uuid:another".to_owned();
+        let report = world.run(preview);
+        assert_eq!(states(&report), [ItemState::Skipped], "{report:?}");
+        assert!(folder.exists());
+    }
 }
 
 #[test]

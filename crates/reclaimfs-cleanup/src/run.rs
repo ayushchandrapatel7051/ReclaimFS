@@ -442,6 +442,9 @@ pub(crate) fn check(tools: &Tools<'_>, item: &Prepared) -> Checked<Held> {
     match item.way {
         Way::Trash { .. } => held.compare(&item.identity, &item.fingerprint)?,
         Way::Purge | Way::Restore { .. } => {
+            tools
+                .mounts
+                .check_volume(&held.parent, &item.entry.volume_key)?;
             held.compare_in_trash(&item.identity, &item.fingerprint)?;
         }
     }

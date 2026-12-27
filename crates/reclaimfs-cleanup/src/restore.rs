@@ -262,6 +262,7 @@ pub(crate) fn find_in_trash(
     };
     let held = hold(mounts, &source, &CancelToken::default())
         .map_err(|reason| format!("It is not in the trash any more, or not as it was. {reason}"))?;
+    mounts.check_volume(&held.parent, &item.entry.volume_key)?;
     let is_same = held.identity.inode == item.entry.inode
         && (!is_whole || held.fingerprint.lasting == item.entry.fingerprint);
     if !is_same {

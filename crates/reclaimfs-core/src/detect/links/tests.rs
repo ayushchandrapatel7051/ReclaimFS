@@ -93,7 +93,8 @@ fn a_link_counts_if_the_way_to_its_target_goes_into_the_finding() {
         assert_eq!(
             about(&sample, &analysis, "cli-tool/target"),
             expected,
-            "{target}"
+            "{target}: {:?}",
+            analysis.findings
         );
     }
 }
