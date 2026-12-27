@@ -1,43 +1,76 @@
 # ReclaimFS
 
-> Understand where your storage goes. Know what you can reclaim.
-
 [![CI](https://github.com/ayushchandrapatel7051/ReclaimFS/actions/workflows/ci.yml/badge.svg)](https://github.com/ayushchandrapatel7051/ReclaimFS/actions/workflows/ci.yml)
 
-ReclaimFS shows what fills your disk and helps you to get some of that space back. It is for developers, AI engineers and anyone whose disk keeps filling up. It is open source, works offline and sends nothing anywhere.
+ReclaimFS shows where your disk space went and what you could free. Find large files, compare scans and review duplicate files or project dependencies before moving anything to the trash. The Linux desktop app and the `reclaimfs` command both work offline.
+
+[Download](#install) · [See the desktop](#explore-a-scan) · [User guide](docs/GUIDE.md) · [Safety rules](docs/SAFETY.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
   <img alt="ReclaimFS storage overview showing volume capacity, low-risk cleanup, the latest scan and space by category." src="docs/images/overview-light.png">
 </picture>
 
-## What it does
-
-- Lists your volumes and measures a folder, to the same number as GNU `du`.
-- Shows the folder as a list and a map, and its largest files.
-- Finds projects with what can be built or downloaded again, such as `node_modules` and build output, and says what each would cost to remove.
-- Finds files with the same content.
-- Remembers scans and shows what has grown.
-- Moves what you pick to the trash, and from there back or away for good.
-
-It comes as a desktop app and as a command, `reclaimfs`. Nothing is touched without a preview that you approve, and what changed since the preview is left alone. ReclaimFS never cleans up by itself. [The safety rules](docs/SAFETY.md) say how.
+Home shows available space on the volume, the latest scan and how much space a low-risk cleanup could free. The desktop starts in **Light**. Choose **Dark** or **System** on Home or in Settings. System follows your desktop as it changes.
 
 ## Install
 
 Download [ReclaimFS v0.1.0](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/tag/v0.1.0) for x86_64 Linux. It runs on Ubuntu 24.04 and newer, Debian 13, and Fedora 44 and newer.
 
-| System | File | Install |
+| System | Download | Install or run |
 |---|---|---|
-| Ubuntu, Debian | `.deb` | `sudo apt install ./reclaimfs_<version>_amd64.deb` |
-| Fedora | `.rpm` | `sudo dnf install ./reclaimfs-<version>-1.x86_64.rpm` |
-| Any of them, without installing | `.AppImage` | `chmod +x` the file, then run it |
-| Only the command | `.tar.gz` | Unpack it and run `reclaimfs` |
+| Ubuntu, Debian | [Debian package](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/download/v0.1.0/reclaimfs_0.1.0_amd64.deb) | `sudo apt install ./reclaimfs_0.1.0_amd64.deb` |
+| Fedora | [RPM](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/download/v0.1.0/reclaimfs-0.1.0-1.x86_64.rpm) | `sudo dnf install ./reclaimfs-0.1.0-1.x86_64.rpm` |
+| Portable desktop | [AppImage](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/download/v0.1.0/ReclaimFS-0.1.0-x86_64.AppImage) | Make the file executable and open it. See [portable mode](docs/GUIDE.md#portable-mode). |
+| Command line only | [Linux archive](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/download/v0.1.0/reclaimfs-0.1.0-x86_64-linux.tar.gz) | Extract the archive and run `./reclaimfs --help` inside the extracted folder. |
 
-## First steps
+Before installing, download [SHA256SUMS](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/download/v0.1.0/SHA256SUMS) into the same folder and run `sha256sum --check --ignore-missing SHA256SUMS`. Look for `OK` beside the file you downloaded. The [verification guide](docs/GUIDE.md#check-the-download-recommended) also explains how to check the GitHub build attestation.
 
-Start **ReclaimFS**, press **Scan a folder** and choose your home folder. A scan only reads. The [user guide](docs/GUIDE.md) explains the rest, and lists the [known limits](docs/GUIDE.md#known-limits).
+## Explore a scan
 
-In a terminal:
+Choose **Scan a folder** and start with a folder you know. ReclaimFS measures disk space, counting hard-linked files once. If part of the folder was unreadable, the result shows a lower limit. Scan history stays on your computer and can be turned off in Settings.
+
+### Find what grew
+
+Open **Folders** and choose **List**, **Split** or **Map**. In Split view, folder colours match across the list and map. A larger rectangle means more space used. Choose an earlier scan under **Compare with** to see what grew or shrank, or open **Changes** for the timeline.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/folders-dark.png">
+  <img alt="Folders in Split view with a size-sorted list on the left and a colour-matched disk usage map on the right." src="docs/images/folders-light.png">
+</picture>
+
+### Review a cleanup
+
+In **Projects**, expand a project to see its dependencies, build output and risk assessment. Open **Recovery plan** to inspect a rebuild command when one is known. **Save manual edits first.** Reinstalling dependencies cannot recover files you added or edited by hand.
+
+<table>
+  <tr>
+    <th width="50%">Project details · <a href="docs/images/projects-light.png">Light</a> · <a href="docs/images/projects-dark.png">Dark</a></th>
+    <th width="50%">Cleanup preview · <a href="docs/images/preview-light.png">Light</a> · <a href="docs/images/preview-dark.png">Dark</a></th>
+  </tr>
+  <tr>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/projects-dark.png">
+        <img alt="A Node.js project with npm packages, build output and expandable recovery plans." src="docs/images/projects-light.png">
+      </picture>
+    </td>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/preview-dark.png">
+        <img alt="Preview of six selected folders showing no immediate space freed and 8.3 GiB after emptying the trash." src="docs/images/preview-light.png">
+      </picture>
+    </td>
+  </tr>
+</table>
+
+**Large files** lists the biggest files. **Duplicates** compares file content so you can choose which copy to keep. ReclaimFS moves only the items you select and approve. Anything that changed since the preview is left alone.
+
+Moving files to the trash frees **no space yet**. Use **Cleanups** to put them back while they are still there. Permanent removal requires a separate preview and approval.
+
+## Try the command line
+
+These commands scan a folder, list projects and preview a cleanup. The dry run leaves your files in place.
 
 ```bash
 reclaimfs scan ~

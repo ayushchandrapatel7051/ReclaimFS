@@ -63,7 +63,7 @@ All of these have to be true. The first five are the exit criteria of Phase 7 in
 ## Make the release
 
 1. Set the version to `0.1.0` and give the section in the changelog its date.
-2. For the first release only: in the [README](../README.md#install), delete the paragraph "There is no release yet" and write the sentence after it in the present tense. In the [guide](GUIDE.md#install), delete the paragraph that starts with "The packages come with v0.1".
+2. Update the version, download links and install commands in the [README](../README.md#install). Compare each filename with the packages and checksums in the draft. If the desktop changed, regenerate the light and dark screenshots with `PICTURES=1 npm run test:e2e -- pictures` in `apps/desktop`. Check the [guide](GUIDE.md#install) against the platforms tested by the workflow.
 3. Follow the steps above with the tag `v0.1.0`.
 
 Change nothing else since the last candidate. If you have to, make another candidate.
