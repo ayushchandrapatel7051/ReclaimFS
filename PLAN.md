@@ -9,7 +9,7 @@ This file says what is built in which order and how to tell that a step is finis
 - [docs/SAFETY.md](docs/SAFETY.md): the rules for removing data
 - [docs/DECISIONS.md](docs/DECISIONS.md): what was decided, and why
 
-**Status:** pre-alpha. ReclaimFS lists volumes, measures a folder of your choice and shows what fills it: as a list, as a treemap and by its largest files. It recognises projects and says what in them can be built or downloaded again, it finds files with the same content, and it says what has grown since an earlier scan. What you pick goes to the trash after a preview, and from there back or away for good. There are packages for Ubuntu, Debian and Fedora, an AppImage and a [user guide](docs/GUIDE.md). Phases 1 to 6 are finished. In Phase 7, the review by somebody else and the trial on other computers are still to come, and there is no release yet.
+**Status:** v0.1.0. ReclaimFS lists volumes, measures a folder of your choice and shows what fills it: as a list, as a treemap and by its largest files. It recognises projects and says what in them can be built or downloaded again, it finds files with the same content, and it says what has grown since an earlier scan. What you pick goes to the trash after a preview, and from there back or away for good. There are packages for Ubuntu, Debian and Fedora, an AppImage and a [user guide](docs/GUIDE.md). The v0.1.0 review and independent testing are complete. See the [release checklist](docs/RELEASING.md) for the packaging and publication steps.
 
 ## What v0.1 does
 
@@ -279,8 +279,7 @@ Nothing that moves or removes a file is merged before all of this holds:
 
 2 weeks, v0.1.
 
-Three people have tried pre-release builds. The candidate trial below will check the same build
-on three other computers after the cleanup fixes have been reviewed.
+The maintainer confirmed that the current build with the cleanup fixes and Harbor interface was reviewed and tested on three other computers.
 
 - [x] End-to-end tests of the packaged app.
 - [x] AppImage, which is also the portable mode, a `.deb` and an `.rpm`.
@@ -288,9 +287,9 @@ on three other computers after the cleanup fixes have been reviewed.
 - [x] User guide, including the known limits: compression, reflinks, files of other users.
 - [x] Check the reported cleanup, storage and scan history issues and add regression tests.
 - [x] Decide how to offer [matching sources for the AppImage](docs/RELEASING.md#appimage-sources).
-- [ ] Verify and attach the source archives for the candidate before publishing it.
-- [ ] A review of `reclaimfs-cleanup` by someone who did not write it.
-- [ ] A release candidate used on at least three machines that are not the author's.
+- [ ] Verify and attach the source archives for each AppImage before publication.
+- [x] A review of `reclaimfs-cleanup` by someone who did not write it.
+- [x] A release candidate used on at least three machines that are not the author's.
 
 | Exit criterion | Settled by |
 |---|---|

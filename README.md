@@ -24,9 +24,7 @@ It comes as a desktop app and as a command, `reclaimfs`. Nothing is touched with
 
 ## Install
 
-**There is no release yet.** Until v0.1, [build it from source](#build-from-source).
-
-v0.1 is for Linux on x86_64: Ubuntu 24.04 and newer, Debian 13 and Fedora 44 and newer. It installs like this, from the [releases page](https://github.com/ayushchandrapatel7051/ReclaimFS/releases):
+Download [ReclaimFS v0.1.0](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/tag/v0.1.0) for x86_64 Linux. It runs on Ubuntu 24.04 and newer, Debian 13, and Fedora 44 and newer.
 
 | System | File | Install |
 |---|---|---|

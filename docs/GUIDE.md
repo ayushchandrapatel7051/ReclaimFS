@@ -10,8 +10,6 @@ It comes as a desktop app and as a command for the terminal, `reclaimfs`. You ne
 
 ReclaimFS runs on Linux, on 64-bit Intel and AMD computers (x86_64). It is made for Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45, and newer versions of these.
 
-The packages come with v0.1. Before that there is no release to download, and you [build ReclaimFS yourself](../README.md#build-from-source).
-
 ### Pick a file
 
 Download one of these from the [releases page](https://github.com/ayushchandrapatel7051/ReclaimFS/releases). `<version>` stands for the number of the release.

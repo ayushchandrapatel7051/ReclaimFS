@@ -4,6 +4,8 @@ This file lists what changes for people who use ReclaimFS. It follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-27
+
 ### Added
 
 - `reclaimfs volumes` lists mounted volumes with their used, available and reserved space. A volume whose size cannot be read is listed with the reason, and a disk that stopped responding holds the list up for two seconds at most. `--json` prints exact byte counts for scripts.
@@ -53,4 +55,5 @@ These concern everyone who built ReclaimFS from its source before.
 - The first cleanup of a user who has no `~/.local/share` yet no longer fails.
 - The page behind a dialog no longer scrolls.
 
-[Unreleased]: https://github.com/ayushchandrapatel7051/ReclaimFS/commits/main
+[Unreleased]: https://github.com/ayushchandrapatel7051/ReclaimFS/compare/v0.1.0...main
+[0.1.0]: https://github.com/ayushchandrapatel7051/ReclaimFS/releases/tag/v0.1.0

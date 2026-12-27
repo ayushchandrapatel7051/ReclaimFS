@@ -21,4 +21,4 @@ A wrong size or a bad recommendation is an ordinary bug unless it leads to one o
 
 ## Supported versions
 
-Fixes go to `main` and into the next release. Only the newest release is supported, so update before you report a problem. Until v0.1 is released there is only `main`.
+Fixes go to `main` and into the next release. Only the newest release is supported, so update before you report a problem.
