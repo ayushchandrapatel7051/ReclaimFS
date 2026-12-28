@@ -287,6 +287,7 @@ The maintainer confirmed that the current build with the cleanup fixes and Harbo
 - [x] User guide, including the known limits: compression, reflinks, files of other users.
 - [x] Check the reported cleanup, storage and scan history issues and add regression tests.
 - [x] Decide how to offer [matching sources for the AppImage](docs/RELEASING.md#appimage-sources).
+- [x] Build packages on Ubuntu 22.04, check the AppImage against glibc 2.35 and include Ubuntu 22.04 in offline package tests.
 - [x] Verify and attach the [v0.1.0 AppImage source archives, index and checksums](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/tag/v0.1.0) before publication.
 - [x] A review of `reclaimfs-cleanup` by someone who did not write it.
 - [x] A release candidate used on at least three machines that are not the author's.

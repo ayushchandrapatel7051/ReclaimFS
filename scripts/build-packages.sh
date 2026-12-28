@@ -9,7 +9,7 @@
 #   --any-glibc   accept programs that need a newer glibc than the oldest supported system has
 #
 # Needs Ubuntu or Debian with Rust, Node, the packages in scripts/apt-packages.txt and: rpm, file.
-# Releases are built on Ubuntu 24.04.
+# Releases are built on Ubuntu 22.04 with Python 3.11 or newer.
 #
 # Exit status: 0 all four files were built and checked, 1 something is missing or wrong.
 set -euo pipefail
@@ -19,7 +19,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 [[ -f $HOME/.cargo/env ]] && . "$HOME/.cargo/env"
 umask 022
 
-newest_glibc=2.39
+newest_glibc=2.35
 id=io.github.ayushchandrapatel7051.reclaimfs
 packaging=$root/packaging
 work=$root/target/package-work
@@ -134,15 +134,15 @@ done
 # The newest glibc symbol that any of the files asks for.
 glibc_of() {
   local file
-  for file in "$@"; do objdump -T "$file"; done |
-    grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -n 1
+  for file in "$@"; do readelf --version-info --wide "$file"; done |
+    grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/GLIBC_//' | sort -Vu | tail -n 1
 }
 # accept_glibc <version> <what needs it>
 accept_glibc() {
   echo "$2 need glibc $1"
   [[ $(printf '%s\n' "$1" "$newest_glibc" | sort -V | tail -n 1) != "$newest_glibc" ]] || return 0
   [[ -n $any_glibc ]] ||
-    die "glibc $1 is newer than $newest_glibc. Build on Ubuntu 24.04, or pass --any-glibc to try"
+    die "glibc $1 is newer than $newest_glibc. Build on Ubuntu 22.04, or pass --any-glibc to try"
   echo "Accepted because of --any-glibc. These packages are not for release."
 }
 glibc=$(glibc_of "$cli" "$app")
@@ -300,7 +300,7 @@ for file in "$appdir/usr/bin/reclaimfs-desktop" "${elf[@]}"; do
 done
 
 # The libraries come from this system, and may need a newer glibc than the programs do.
-accept_glibc "$(glibc_of "${elf[@]}")" 'The libraries in the AppImage'
+accept_glibc "$(glibc_of "$appdir/usr/bin/reclaimfs-desktop" "${elf[@]}")" 'The libraries in the AppImage'
 
 # The licenses of the libraries of the system that are inside. linuxdeploy copies most of them.
 # A file is the same as one of the system if the linker gave them the same build id, which survives

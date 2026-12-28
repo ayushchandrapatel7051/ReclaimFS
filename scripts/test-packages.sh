@@ -4,7 +4,7 @@
 #
 #   scripts/test-packages.sh <system> [packages]
 #
-# <system> is an image: ubuntu:24.04, ubuntu:26.04, debian:13, fedora:44 or fedora:45. [packages] is a
+# <system> is an image: ubuntu:22.04, ubuntu:24.04, ubuntu:26.04, debian:13, fedora:44 or fedora:45. [packages] is a
 # folder made by scripts/build-packages.sh, target/packages by default.
 #
 # Exit status: 0 everything worked, 1 something did not. What failed tests kept is in

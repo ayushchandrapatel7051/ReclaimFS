@@ -28,7 +28,7 @@ jobs:
   build:
     name: Build
     # The oldest system that is supported: its glibc is the oldest that the programs run with.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 45
     outputs:
       checksums: ${{ steps.checksums.outputs.packages }}
@@ -50,6 +50,10 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      # components.py uses tomllib, which Jammy's default Python lacks.
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
       - run: npm ci
         working-directory: apps/desktop
       - run: scripts/build-packages.sh
@@ -96,6 +100,7 @@ jobs:
       matrix:
         # The name of an artifact cannot hold the colon of an image name.
         include:
+          - { system: "ubuntu:22.04", name: ubuntu-22.04 }
           - { system: "ubuntu:24.04", name: ubuntu-24.04 }
           - { system: "ubuntu:26.04", name: ubuntu-26.04 }
           - { system: "debian:13", name: debian-13 }

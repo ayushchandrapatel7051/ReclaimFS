@@ -223,12 +223,12 @@ A folder `reclaimfs-data` next to the program holds the settings, the database a
 **Why:** an AppImage can have a folder `<name>.home` next to it, and then the program gets that folder as `HOME`. That moves much more than our data: the trash of the home directory, the caches of developer tools and the projects that ReclaimFS looks for would all be looked for on the stick. Only what ReclaimFS itself remembers should move. A folder that is there but must not be trusted is an error, because going back to the usual place would leave the names of the user's files where the user does not expect them.
 **Changes if:** people need the folder at another place than next to the program. Then an option or a variable would name it.
 
-### 33. Packages are built on Ubuntu 24.04
+### 33. Packages are built on Ubuntu 22.04
 
-One build makes the `.deb`, the `.rpm`, the AppImage and the archive with only the command, for x86_64. `scripts/build-packages.sh` refuses a result that needs a glibc newer than 2.39.
+One build makes the `.deb`, the `.rpm`, the AppImage and the archive with only the command, for x86_64. `scripts/build-packages.sh` refuses a result that needs a glibc newer than 2.35.
 
-**Why:** a program runs with the glibc it was built with and all newer ones, so the oldest supported system has to build it. Ubuntu 24.04 is the oldest one that GitHub offers and that has WebKitGTK 4.1 with the features the window uses. Debian 13 and Fedora 44 are newer. Building once and testing that same file on every system says more than a build for each. Flathub and Snap run a program in a sandbox, in which it could neither see the whole disk nor ask the installed Git and look at the programs that are using a file.
-**Changes if:** Ubuntu 24.04 is too old for a dependency, or there are enough users on ARM for a second build.
+**Why:** a program runs with the glibc it was built with and all newer ones, so the oldest supported system has to build it. The 0.1.0 AppImage bundled GTK and WebKitGTK libraries from Ubuntu 24.04 that required glibc 2.38. Building the programs and bundling the libraries on Ubuntu 22.04 keeps both within its glibc 2.35 limit. Debian 13 and Fedora 44 are newer. Building once and testing that same file on every system says more than a build for each. Flathub and Snap run a program in a sandbox, in which it could neither see the whole disk nor ask the installed Git and look at the programs that are using a file.
+**Changes if:** Ubuntu 22.04 is too old for a dependency, or there are enough users on ARM for a second build.
 
 ### 34. Releases are signed by the workflow that builds them
 
