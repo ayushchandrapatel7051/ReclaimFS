@@ -313,7 +313,7 @@ The packages install `reclaimfs`, with a manual page (`man reclaimfs`). `reclaim
 | **Links from outside the scanned folder** are unknown. A symbolic link elsewhere can point into what you remove. A file with a second name (hard link) elsewhere frees nothing. | For copies, the number of **more names outside of the scanned folder**. Nothing for symbolic links | Scan a wider folder, such as your home folder. |
 | **Very long paths** (over 4,096 bytes) cannot be read. | A folder that could not be read | Shorten the folder names. |
 | **Your own files in build folders and caches** are found by their names. A file with a name that the tool could have used is not seen. | The item can be **Low** although it holds your file | Keep results outside of `target`, `build` and `dist`, or [keep the folder](#settings-and-folders-to-keep). [What is checked](SAFETY.md#what-a-tool-wrote). |
-| **Platforms.** Linux on x86_64 only, with glibc 2.35 from ReclaimFS 0.1.1 onward or newer. No Windows and no macOS. | The package does not install or the program does not start | `ldd --version` shows your glibc. |
+| **Platforms.** ReclaimFS 0.1.1 requires Linux on x86_64 with glibc 2.35 or newer. No Windows and no macOS. | The package does not install or the program does not start | `ldd --version` shows your glibc. |
 
 ## Questions and problems
 

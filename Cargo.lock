@@ -2503,7 +2503,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "reclaimfs-cleanup"
-version = "0.1.1-rc.1"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "jiff",
@@ -2517,7 +2517,7 @@ dependencies = [
 
 [[package]]
 name = "reclaimfs-cli"
-version = "0.1.1-rc.1"
+version = "0.1.1"
 dependencies = [
  "clap",
  "clap_complete",
@@ -2535,7 +2535,7 @@ dependencies = [
 
 [[package]]
 name = "reclaimfs-core"
-version = "0.1.1-rc.1"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "dua-core",
@@ -2551,7 +2551,7 @@ dependencies = [
 
 [[package]]
 name = "reclaimfs-desktop"
-version = "0.1.1-rc.1"
+version = "0.1.1"
 dependencies = [
  "reclaimfs-cleanup",
  "reclaimfs-core",
