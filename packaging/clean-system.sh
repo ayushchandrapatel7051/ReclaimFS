@@ -113,9 +113,17 @@ check() { # <packages> <source>
   step 'The installed app'
   (cd "$2/apps/desktop" && RECLAIMFS_APP=/usr/bin/reclaimfs-desktop npm run test:app)
   step 'The AppImage'
-  # There is no FUSE in a container.
-  (cd "$2/apps/desktop" && APPIMAGE_EXTRACT_AND_RUN=1 RECLAIMFS_CLI=/usr/bin/reclaimfs \
-    RECLAIMFS_APP=$(one "$1/ReclaimFS-*-x86_64.AppImage") npm run test:app)
+  (
+    cd "$2/apps/desktop"
+    # The installed app uses the system driver. CI supplies one from the AppImage
+    # build for its bundled WebKit, which can speak a different protocol.
+    if [[ -d $2/target/appimage-driver ]]; then
+      export RECLAIMFS_WEBDRIVER="$2/packaging/appimage-webdriver.sh"
+    fi
+    # There is no FUSE in a container.
+    APPIMAGE_EXTRACT_AND_RUN=1 RECLAIMFS_CLI=/usr/bin/reclaimfs \
+      RECLAIMFS_APP=$(one "$1/ReclaimFS-*-x86_64.AppImage") npm run test:app
+  )
 }
 
 remove() { # <packages> <user>
