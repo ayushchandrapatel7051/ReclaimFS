@@ -16,16 +16,16 @@ ReclaimFS starts in **Light** by default. Choose **Light**, **Dark** or **System
 
 ## Install
 
-Download [ReclaimFS v0.1.0](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/tag/v0.1.0) for x86_64 Linux. It runs on Ubuntu 24.04 and newer, Debian 13, and Fedora 44 and newer.
+Download [ReclaimFS v0.1.1](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/tag/v0.1.1) for x86_64 Linux. It runs on Ubuntu 22.04 and newer, Debian 13, and Fedora 44 and newer.
 
 | System | Download | Install or run |
 |---|---|---|
-| Ubuntu, Debian | [Debian package](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/download/v0.1.0/reclaimfs_0.1.0_amd64.deb) | `sudo apt install ./reclaimfs_0.1.0_amd64.deb` |
-| Fedora | [RPM](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/download/v0.1.0/reclaimfs-0.1.0-1.x86_64.rpm) | `sudo dnf install ./reclaimfs-0.1.0-1.x86_64.rpm` |
-| Portable desktop | [AppImage](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/download/v0.1.0/ReclaimFS-0.1.0-x86_64.AppImage) | Make the file executable and open it. See [portable mode](docs/GUIDE.md#portable-mode). |
-| Command line only | [Linux archive](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/download/v0.1.0/reclaimfs-0.1.0-x86_64-linux.tar.gz) | Extract the archive and run `./reclaimfs --help` inside the extracted folder. |
+| Ubuntu, Debian | [Debian package](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/download/v0.1.1/reclaimfs_0.1.1_amd64.deb) | `sudo apt install ./reclaimfs_0.1.1_amd64.deb` |
+| Fedora | [RPM](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/download/v0.1.1/reclaimfs-0.1.1-1.x86_64.rpm) | `sudo dnf install ./reclaimfs-0.1.1-1.x86_64.rpm` |
+| Portable desktop | [AppImage](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/download/v0.1.1/ReclaimFS-0.1.1-x86_64.AppImage) | Make the file executable and open it. See [portable mode](docs/GUIDE.md#portable-mode). |
+| Command line only | [Linux archive](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/download/v0.1.1/reclaimfs-0.1.1-x86_64-linux.tar.gz) | Extract the archive and run `./reclaimfs --help` inside the extracted folder. |
 
-Before installing, download [SHA256SUMS](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/download/v0.1.0/SHA256SUMS) into the same folder and run `sha256sum --check --ignore-missing SHA256SUMS`. Look for `OK` beside the file you downloaded. The [verification guide](docs/GUIDE.md#check-the-download-recommended) also explains how to check the GitHub build attestation.
+Before installing, download [SHA256SUMS](https://github.com/ayushchandrapatel7051/ReclaimFS/releases/download/v0.1.1/SHA256SUMS) into the same folder and run `sha256sum --check --ignore-missing SHA256SUMS`. Look for `OK` beside the file you downloaded. The [verification guide](docs/GUIDE.md#check-the-download-recommended) also explains how to check the GitHub build attestation.
 
 ## Explore a scan
 
