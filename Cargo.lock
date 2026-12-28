@@ -932,9 +932,9 @@ dependencies = [
 
 [[package]]
 name = "field-offset"
-version = "0.3.7"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b0a5cff589680ff103df1735af675a35ebc6c8cf4e380414febcd1d08c7e26a"
+checksum = "ad8997c5852f91b33ca373ba3682ce7bb3f17e42f92b801a138cd9ecec0b596c"
 dependencies = [
  "memoffset",
 ]
@@ -2503,7 +2503,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "reclaimfs-cleanup"
-version = "0.1.1"
+version = "0.1.1-rc.2"
 dependencies = [
  "blake3",
  "jiff",
@@ -2517,7 +2517,7 @@ dependencies = [
 
 [[package]]
 name = "reclaimfs-cli"
-version = "0.1.1"
+version = "0.1.1-rc.2"
 dependencies = [
  "clap",
  "clap_complete",
@@ -2535,7 +2535,7 @@ dependencies = [
 
 [[package]]
 name = "reclaimfs-core"
-version = "0.1.1"
+version = "0.1.1-rc.2"
 dependencies = [
  "blake3",
  "dua-core",
@@ -2551,7 +2551,7 @@ dependencies = [
 
 [[package]]
 name = "reclaimfs-desktop"
-version = "0.1.1"
+version = "0.1.1-rc.2"
 dependencies = [
  "reclaimfs-cleanup",
  "reclaimfs-core",
