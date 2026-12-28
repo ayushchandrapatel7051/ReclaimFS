@@ -1,0 +1,58 @@
+name: Ubuntu sources for 0.1.1
+on:
+  push:
+    branches: [release/ubuntu-sources-0.1.1]
+
+permissions: {}
+
+jobs:
+  sources:
+    if: github.repository == 'ayushchandrapatel7051/ReclaimFS'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Collect the Ubuntu sources and check each file
+        run: python3 packaging/assemble-sources.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: jammy
+          path: reclaimfs-0.1.1*-ubuntu-sources.tar
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  attach:
+    needs: sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: jammy
+      - name: Require identical archives to the local build
+        run: |
+          sha256sum --check <<'END'
+          600bf67c082bc75b5bbd50e015e74e2551864cb322036682b9d6035f76230a3c  reclaimfs-0.1.1-rc.2-ubuntu-sources.tar
+          72baa28dac8c62716301e8b510e58a62c28a9256146f928826a0d1deb8d38c8d  reclaimfs-0.1.1-ubuntu-sources.tar
+          END
+      - name: Attach the source archives to the two drafts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for version in 0.1.1 0.1.1-rc.2; do
+            file="reclaimfs-$version-ubuntu-sources.tar"
+            release=$(gh release view "v$version" -R "$GITHUB_REPOSITORY" --json isDraft,assets)
+            jq -e '.isDraft' <<<"$release"
+            if ! jq -e --arg f "$file" '.assets[] | select(.name == $f)' <<<"$release"; then
+              gh release upload "v$version" -R "$GITHUB_REPOSITORY" "$file"
+            fi
+          done
