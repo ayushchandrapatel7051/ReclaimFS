@@ -366,7 +366,7 @@ fn surroundings(
     }
     for keep in &options.keep {
         // What is in a kept directory was found above.
-        if let Some(position) = keep.parent().and_then(&holding_path) {
+        if let Some(position) = keep.parent().and_then(holding_path) {
             all[position]
                 .protected
                 .push("It holds a folder that you chose to keep.".into());
