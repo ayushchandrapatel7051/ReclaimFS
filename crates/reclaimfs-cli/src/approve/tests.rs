@@ -21,7 +21,7 @@ fn only_a_whole_line_counts_as_typed() {
         ("abcde", None),
     ];
     for (typed, expected) in cases {
-        let line = read_line(Cursor::new(typed), &CancelToken::default());
+        let line = read_line(move || Cursor::new(typed), &CancelToken::default());
         assert_eq!(line.as_deref(), expected, "{typed:?}");
     }
 }
@@ -30,7 +30,7 @@ fn only_a_whole_line_counts_as_typed() {
 fn a_cancelled_prompt_reads_nothing() {
     let cancel = CancelToken::default();
     cancel.cancel();
-    assert_eq!(read_line(Cursor::new("abcde\n"), &cancel), None);
+    assert_eq!(read_line(|| Cursor::new("abcde\n"), &cancel), None);
 }
 
 fn item(path: &str) -> PreviewItem {

@@ -147,7 +147,7 @@ pub(crate) fn offer(
     out.flush()?;
     // Not held while waiting, so that the run can report.
     drop(out);
-    let Some(typed) = read_line(io::BufReader::new(io::stdin()), &interrupt.token()) else {
+    let Some(typed) = read_line(|| io::stdin().lock(), &interrupt.token()) else {
         // The prompt is still waiting on its line.
         let _ = writeln!(io::stdout());
         return Ok(cancelled());
@@ -179,12 +179,16 @@ pub(crate) fn offer(
 }
 
 /// The line that the user types. `None` at the end of the input, and if Ctrl-C was pressed.
-fn read_line(mut input: impl BufRead + Send + 'static, cancel: &CancelToken) -> Option<String> {
+fn read_line<R: BufRead>(
+    open: impl FnOnce() -> R + Send + 'static,
+    cancel: &CancelToken,
+) -> Option<String> {
     let (sender, receiver) = mpsc::channel();
     // A read cannot be interrupted, so it gets a thread that is left behind on Ctrl-C.
     thread::spawn(move || {
         let mut line = String::new();
-        let read = input.read_line(&mut line).map(|_| line);
+        // The stdin lock must be acquired on the thread that reads the line.
+        let read = open().read_line(&mut line).map(|_| line);
         let _ = sender.send(read);
     });
     loop {

@@ -96,9 +96,8 @@ fn uuid(by_uuid: &Path, device: u64) -> Option<String> {
         .ok()?
         .filter_map(Result::ok)
         .filter(|entry| {
-            fs::metadata(entry.path()).is_ok_and(|target| {
-                target.file_type().is_block_device() && target.rdev() == device
-            })
+            fs::metadata(entry.path())
+                .is_ok_and(|target| target.file_type().is_block_device() && target.rdev() == device)
         })
         .filter_map(|entry| entry.file_name().into_string().ok())
         // There is one. Should there ever be more, the answer must not depend on their order.

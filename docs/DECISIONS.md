@@ -88,7 +88,7 @@ Not from `sysinfo`. `used = total - free` and `reserved = free - available`, so 
 
 ### 12. Rust toolchain pinned
 
-Rust 1.100.1 in `rust-toolchain.toml`, edition 2024.
+Rust 1.101.0 in `rust-toolchain.toml`, edition 2024.
 
 **Why:** new Clippy versions bring new warnings, and CI treats warnings as errors. Pinning makes an upgrade a deliberate commit.
 **Changes if:** a newer stable release is worth having. Upgrade in a commit of its own.
