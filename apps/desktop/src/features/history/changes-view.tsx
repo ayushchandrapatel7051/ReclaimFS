@@ -12,6 +12,7 @@ import { compareFrom, pairOf, type Choice, type Pair } from "./pair";
 import { Timeline } from "./timeline";
 
 export interface ChangesViewProps {
+  disk?: boolean;
   scanId: number;
   /** `null` while it is read, and after a failure. */
   history: History | null;
@@ -25,6 +26,7 @@ export interface ChangesViewProps {
 
 /** How the folder has grown over time, and what explains the change between two scans. */
 export function ChangesView({
+  disk,
   scanId,
   history,
   error,
@@ -97,8 +99,14 @@ export function ChangesView({
         enabled &&
         problem === null && (
           <p className="max-w-prose text-pretty">
-            {snapshots.length === 0 ? "" : "This is the only saved scan of this folder. "}
-            The next scan will show what has changed.
+            {disk ? (
+              "Scan this disk again with the same mounted partitions and exclusions to see what changed."
+            ) : (
+              <>
+                {snapshots.length === 0 ? "" : "This is the only saved scan of this folder. "}
+                The next scan will show what has changed.
+              </>
+            )}
           </p>
         )
       )}

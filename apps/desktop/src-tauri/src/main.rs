@@ -26,7 +26,7 @@ use reclaimfs_core::snapshots::SnapshotId;
 use reclaimfs_core::store::Store;
 use reclaimfs_core::store::journal::ItemId;
 use reclaimfs_core::tree::NodeId;
-use reclaimfs_core::volumes::{self, Volume};
+use reclaimfs_core::volumes;
 use tauri::ipc::Channel;
 use tauri::{App, AppHandle, Manager, RunEvent, State, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -34,8 +34,8 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use crate::cleanup::{CleanupEvent, Cleanups};
 use crate::error::{CommandError, ErrorCode};
 use crate::scans::{
-    AnalysisReport, ComparisonReport, DuplicateEvent, History, ScanEvent, ScanRoot, ScannedFolder,
-    Scans,
+    AnalysisReport, BrowsePage, ComparisonReport, Drive, DuplicateEvent, History, Listing,
+    ScanEvent, ScanRoot, ScannedFolder, Scans,
 };
 use crate::settings::{SettingsReport, UserSettings};
 
@@ -79,6 +79,8 @@ fn main() -> tauri::Result<()> {
         .manage(cleanups)
         .invoke_handler(tauri::generate_handler![
             list_volumes,
+            browse_volume,
+            browse_page,
             pick_root,
             start_scan,
             cancel_scan,
@@ -194,8 +196,40 @@ fn finish_then_exit(app: &AppHandle) -> bool {
 
 /// Runs off the main thread, because a disk that stopped responding can block the call.
 #[tauri::command(async)]
-fn list_volumes() -> Result<Vec<Volume>, CommandError> {
-    Ok(volumes::list()?)
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn list_volumes(scans: State<'_, Scans>) -> Result<Vec<Drive>, CommandError> {
+    scans.drives(volumes::list()?)
+}
+
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn browse_volume(
+    root_id: usize,
+    directory: usize,
+    scans: State<'_, Scans>,
+) -> Result<Listing, CommandError> {
+    scans.browse(root_id, directory)
+}
+
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn browse_page(
+    listing: usize,
+    filter: &str,
+    hidden: bool,
+    offset: usize,
+    scans: State<'_, Scans>,
+) -> Result<BrowsePage, CommandError> {
+    scans.browse_page(listing, filter, hidden, offset)
 }
 
 /// Lets the user choose a folder. Returns `None` if the dialog was closed.

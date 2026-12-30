@@ -347,6 +347,7 @@ At least 4.0 KiB in 48,211 files and 6,040 directories, scanned in 0.8 s
         let mut disk = entry("disk", Kind::Directory, 0);
         disk.boundary = Some(Boundary::MountPoint);
         disk.mounted = Some(Mounted {
+            mount_id: 10,
             device: "/dev/sd\nb1".into(),
             file_system: "ext4\x1b".to_owned(),
         });

@@ -179,9 +179,13 @@ impl Scans {
         emit: &mut impl FnMut(DuplicateEvent) -> bool,
     ) -> Result<Found, Stopped> {
         let managed = self.managed_folders(scan_id, search, woken)?;
-        let (mut store, store_problem) = open_store(self.store.as_deref());
         // After the wait, so that a replaced result is not kept in memory by a search that waits.
         let scan = self.results.scan(scan_id).map_err(without_result)?;
+        let (mut store, store_problem) = if scan.tree.is_disk() {
+            (None, None)
+        } else {
+            open_store(self.store.as_deref())
+        };
         let options = SearchOptions {
             min_bytes,
             threads: None,

@@ -97,9 +97,11 @@ export function LastScan({
               {formatBytes(report.allocatedBytes)}
             </span>{" "}
             used.{" "}
-            {report.complete
-              ? "Everything could be read."
-              : `Incomplete: ${formatQuantity(report.unreadableCount, "folder")} could not be read.`}
+            {scan.partitions?.some((part) => part.status === "skipped")
+              ? "Some partitions were skipped. Open the result for details."
+              : report.complete
+                ? "Everything could be read."
+                : `Incomplete: ${formatQuantity(report.unreadableCount, "folder")} could not be read.`}
           </p>
           {report.excludedCount > 0 && (
             <p className="text-sm text-muted-foreground">

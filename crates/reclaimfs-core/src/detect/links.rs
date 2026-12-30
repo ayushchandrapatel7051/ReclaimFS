@@ -56,8 +56,12 @@ pub(super) fn into_drafts(
         .filter(|node| node.kind() == Kind::Symlink && node.boundary().is_none())
         .map(NodeRef::id)
         .collect();
-    let root = scan.tree.root().path();
-    let threads = threads_for(&root);
+    let threads = threads_for(&scan.tree.first_directory().path());
+    let root = if scan.tree.is_disk() {
+        PathBuf::from("/")
+    } else {
+        scan.tree.root().path()
+    };
     // A link that cannot be read is left out. It may have gone since the scan.
     let targets: HashMap<PathBuf, PathBuf> = in_parallel(&links, threads, |&id| {
         if cancel.is_cancelled() {

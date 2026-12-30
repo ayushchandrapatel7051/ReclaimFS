@@ -299,9 +299,11 @@ impl Results {
     pub(crate) fn path(&self, scan_id: u64, directory: NodeId) -> Result<PathBuf, CommandError> {
         let scan = self.scan(scan_id)?;
         let node = scan.tree.get(directory);
-        node.filter(|node| node.kind() == Kind::Directory)
-            .map(NodeRef::path)
-            .ok_or_else(unknown_directory)
+        node.filter(|node| {
+            node.kind() == Kind::Directory && !(scan.tree.is_disk() && directory == NodeId::ROOT)
+        })
+        .map(NodeRef::path)
+        .ok_or_else(unknown_directory)
     }
 
     /// The result, and the snapshot that it was saved as. This blocks until it is saved.

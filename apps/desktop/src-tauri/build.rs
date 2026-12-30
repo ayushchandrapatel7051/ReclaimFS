@@ -5,6 +5,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // web page call every command.
     let manifest = tauri_build::AppManifest::new().commands(&[
         "list_volumes",
+        "browse_volume",
+        "browse_page",
         "pick_root",
         "start_scan",
         "cancel_scan",

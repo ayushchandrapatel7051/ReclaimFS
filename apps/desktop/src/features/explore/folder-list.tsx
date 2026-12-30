@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronRight, Link2 } from "lucide-react";
+import { ArrowUpRight, ArrowDown, ArrowUp, ChevronRight, Link2 } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -80,7 +80,10 @@ function headers(moment: string | null): { key: SortKey; label: string; classNam
   ];
 }
 
+export type MountLinks = ReadonlyMap<number, { label: string; open: () => void }>;
+
 interface FolderListProps {
+  mounts?: MountLinks | undefined;
   listing: Listing;
   palette: ReadonlyMap<number, number>;
   /** Whether `listing` is the folder that is open. If not, it is about to be replaced. */
@@ -197,6 +200,10 @@ export function FolderList(props: FolderListProps) {
   }
 
   function open(item: Item) {
+    if (item.mountId != null) {
+      props.mounts?.get(item.mountId)?.open();
+      return;
+    }
     if (!canOpen(item)) return;
     takeFocus.current = true;
     onNavigate({ directory: item.id, selected: null });
@@ -312,6 +319,9 @@ export function FolderList(props: FolderListProps) {
                   key={index}
                   rowRef={index === active ? activeRow : undefined}
                   item={item}
+                  mountLabel={
+                    item?.mountId != null ? props.mounts?.get(item.mountId)?.label : undefined
+                  }
                   hue={item && props.palette.get(item.id)}
                   index={index}
                   top={top - offset + index * ROW_HEIGHT}
@@ -352,6 +362,7 @@ function canOpen(item: Item): boolean {
 }
 
 interface RowProps {
+  mountLabel: string | undefined;
   hue: number | undefined;
   rowRef: Ref<HTMLDivElement> | undefined;
   /** Missing while its page is read. */
@@ -392,6 +403,7 @@ function Row(props: RowProps) {
         <Cells
           hue={props.hue}
           item={item}
+          mountLabel={props.mountLabel}
           whole={whole}
           comparedWith={comparedWith}
           onOpen={props.onOpen}
@@ -407,6 +419,7 @@ function Row(props: RowProps) {
 }
 
 interface CellsProps {
+  mountLabel: string | undefined;
   hue: number | undefined;
   item: Item;
   whole: number;
@@ -414,7 +427,7 @@ interface CellsProps {
   onOpen: () => void;
 }
 
-function Cells({ hue, item, whole, comparedWith, onOpen }: CellsProps) {
+function Cells({ hue, item, whole, comparedWith, onOpen, mountLabel }: CellsProps) {
   const columns = comparedWith === null ? PLAIN : COMPARING;
   const reason = reasonWithoutSize(item);
   const color =
@@ -480,6 +493,26 @@ function Cells({ hue, item, whole, comparedWith, onOpen }: CellsProps) {
             {formatDate(item.modified)}
           </div>
         </>
+      ) : mountLabel ? (
+        <div role="gridcell" className={`flex justify-end ${columns.reason}`}>
+          <button
+            type="button"
+            tabIndex={-1}
+            className="flex min-w-0 items-center gap-1 text-xs font-semibold text-primary hover:underline"
+            title={reason}
+            aria-label={`${mountLabel} ${item.name}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpen();
+            }}
+            onDoubleClick={(event) => {
+              event.stopPropagation();
+            }}
+          >
+            <span className="truncate">{mountLabel}</span>
+            <ArrowUpRight className="size-4 shrink-0" aria-hidden />
+          </button>
+        </div>
       ) : (
         // The reason takes the place of all the figures.
         <div

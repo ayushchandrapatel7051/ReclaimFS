@@ -29,6 +29,8 @@ Before installing, download [SHA256SUMS](https://github.com/ayushchandrapatel705
 
 ## Explore a scan
 
+In the development build, open **Disks & drives** to browse a mounted local volume without a scan. Choose **Scan volume** for a single filesystem. **Scan entire disk** shows the mounted partitions of a physical drive together in one interactive treemap when Linux can identify them. Compare disk scans, review projects and large files, or find duplicates across partitions. For cleanup, scan a single volume or folder.
+
 Choose **Scan a folder** and start with a folder you know. ReclaimFS measures disk space, counting hard-linked files once. If part of the folder was unreadable, the result shows a lower limit. Scan history stays on your computer and can be turned off in Settings.
 
 ### Find what grew

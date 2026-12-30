@@ -149,6 +149,9 @@ This walker stays in the test suite as the yardstick for the fast one.
 - [x] `get_treemap` and a canvas treemap with zoom, breadcrumbs, details on hover and full keyboard control.
 - [x] Every view also available as a table.
 - [x] Overview: all volumes with reserved space, largest directories and files, the last scan and whether it was complete.
+- [x] Disks & drives on the desktop. Browse a mounted volume one folder at a time or scan it from its mount point and compare measured space with disk usage.
+- [x] Group directly mounted partitions by physical disk, scan each once and navigate a shared map and mount points.
+- [x] Keep every analysis tab available across the scanned partitions, compare disk snapshots and return through folders, partitions and analysis results with Back.
 - [x] The gap between used space and what the scan found, with unreadable directories listed.
 - [x] Mount points inside a tree name the volume they lead to.
 - [x] Volumes whose size could not be read are listed as unknown, with the reason.

@@ -78,7 +78,7 @@ export const Group = memo(function Group({ group, onShow }: GroupProps) {
               selection.set([choiceOf(file)], on);
             }}
             onKeepOnly={
-              othersThan(group, file).length > 0
+              !selection.readOnly && othersThan(group, file).length > 0
                 ? () => {
                     keepOnly(file);
                   }
@@ -128,13 +128,14 @@ interface FileProps {
 function FileItem({ file, selected, last, onSelect, onKeepOnly, onShow }: FileProps) {
   const folderId = useId();
   const lastId = useId();
+  const { readOnly } = useSelection();
   const name = lastPart(file.path);
   const folder = file.path.slice(0, -name.length - 1) || "/";
   const changed = formatDate(file.modified);
 
   return (
     <li className="-mx-2 flex items-start gap-3 rounded-md px-2 py-1 hover:bg-muted">
-      {canGo(file) ? (
+      {!readOnly && canGo(file) ? (
         // aria-disabled instead of disabled, so that it keeps the focus and says why.
         <Checkbox
           className="mt-0.5"

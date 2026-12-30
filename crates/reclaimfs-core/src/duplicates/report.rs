@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -180,13 +180,27 @@ struct Kept {
 impl Kept {
     fn new(scan: &Scan, keep: &[PathBuf]) -> Self {
         let root = scan.tree.root().path();
+        let mut folders: HashSet<_> = keep
+            .iter()
+            .filter_map(|folder| scan.tree.find(folder))
+            .map(NodeRef::id)
+            .collect();
+        // A kept folder can contain a mount represented by a sibling in the tree.
+        if scan.tree.is_disk() {
+            folders.extend(
+                scan.tree
+                    .root()
+                    .children()
+                    .filter(|part| {
+                        keep.iter()
+                            .any(|folder| Path::new(part.name()).starts_with(folder))
+                    })
+                    .map(NodeRef::id),
+            );
+        }
         Self {
             everything: keep.iter().any(|folder| root.starts_with(folder)),
-            folders: keep
-                .iter()
-                .filter_map(|folder| scan.tree.find(folder))
-                .map(NodeRef::id)
-                .collect(),
+            folders,
         }
     }
 
@@ -214,6 +228,7 @@ impl Kept {
             .copies
             .iter()
             .map(|copy| Removal {
+                device: scan.tree.device(copy.file),
                 blocks: copy.blocks,
                 has_names_elsewhere: outside_names(scan, copy) > 0,
                 is_protected: self.protection(scan, copy).is_some(),

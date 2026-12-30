@@ -1,8 +1,10 @@
 //! Mounted, device-backed filesystems and how full they are.
 
+mod browse;
 mod deadline;
 mod key;
 mod mountinfo;
+mod physical;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -14,12 +16,14 @@ use rustix::fs::{AtFlags, CWD, StatVfs, StatxFlags, statvfs, statx};
 use serde::Serialize;
 use thiserror::Error;
 
+pub use browse::{Child, browse, check_mount};
 use deadline::Measurements;
 pub(crate) use key::key;
 pub use key::{key as lasting_key, key_of_open as lasting_key_of_open};
 pub(crate) use mountinfo::{
     DeviceNumber, Mount, parse as parse_mount_table, unescape as unescape_mount_field,
 };
+pub use physical::{Partition, PhysicalDisk, physical_disks};
 
 /// The mounts visible to this process, in the format described by `proc_pid_mountinfo(5)`.
 const MOUNT_TABLE: &str = "/proc/self/mountinfo";
@@ -39,6 +43,9 @@ const POOLED_FILE_SYSTEMS: [&str; 3] = ["btrfs", "zfs", "bcachefs"];
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Volume {
+    /// Kernel mount id for this reading. Never persisted or included in CLI output.
+    #[serde(skip)]
+    pub mount_id: u64,
     /// Where the filesystem is mounted, for display only.
     #[serde(serialize_with = "crate::lossy::serialize")]
     #[cfg_attr(feature = "typescript", ts(type = "string"))]
@@ -303,6 +310,7 @@ impl Capacity {
 impl Volume {
     fn new(mount: &Mount, capacity: Result<Capacity, &io::Error>) -> Self {
         Self {
+            mount_id: mount.id,
             mount_point: mount.target.clone(),
             device: mount.source.clone(),
             file_system: mount.file_system.clone(),
@@ -445,6 +453,7 @@ mod tests {
     fn a_volume_combines_its_mount_and_its_capacity() {
         let mount = &mountinfo::parse(b"36 35 8:1 / /data ro - ext4 /dev/sda1 rw").unwrap()[0];
         let expected = Volume {
+            mount_id: 36,
             mount_point: "/data".into(),
             device: "/dev/sda1".into(),
             file_system: "ext4".into(),
@@ -477,6 +486,7 @@ mod tests {
     #[test]
     fn serializes_to_the_documented_json() {
         let known = Volume {
+            mount_id: 36,
             mount_point: OsString::from_vec(b"/media/caf\xe9".to_vec()).into(),
             device: "/dev/sda1".into(),
             file_system: "ext4".into(),

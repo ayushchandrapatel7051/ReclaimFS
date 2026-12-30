@@ -60,6 +60,7 @@ impl Fixture {
             .add(parent, OsStr::new(name), &entry, boundary)
             .unwrap();
         let mounted = Mounted {
+            mount_id: 10,
             device: "/dev/sdb1".into(),
             file_system: "ext4".into(),
         };

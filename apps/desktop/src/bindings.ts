@@ -43,6 +43,44 @@ capacity: Capacity | null,
  */
 problem: string | null, };
 
+export type Drive = { mountId: number, root: ScanRoot, disk: ScanRoot | null,
+/**
+ * The full mount shown in the disk scan when this volume is listed by an alias.
+ */
+diskMountPoint: string | null,
+/**
+ * Where the filesystem is mounted, for display only.
+ */
+mountPoint: string,
+/**
+ * The mount source, for display only: usually a path under `/dev`, a dataset name for ZFS.
+ */
+device: string,
+/**
+ * Filesystem type as the kernel names it, for example `ext4`.
+ */
+fileSystem: string,
+/**
+ * Whether the filesystem is mounted read-only.
+ */
+readOnly: boolean,
+/**
+ * How full it is. `None` if that could not be read, for the reason in `problem`.
+ */
+capacity: Capacity | null,
+/**
+ * Why the capacity is unknown, for display. `None` if it is known.
+ */
+problem: string | null, };
+
+export type Listing = { id: number, shortcuts: Array<Shortcut>, };
+
+export type Shortcut = { id: number, name: string, };
+
+export type BrowseEntry = { id: number, name: string, kind: Kind | null, modified: number | null, mountId: number | null, accessible: boolean, };
+
+export type BrowsePage = { entries: Array<BrowseEntry>, total: number, };
+
 /**
  * How the space of a filesystem is divided.
  *
@@ -82,7 +120,11 @@ export type ScanEvent = { "type": "progress" } & Progress | { "type": "finished"
 /**
  * Further questions about the result refer to it by this id.
  */
-scanId: number, report: ScanReport, } | { "type": "cancelled" } | { "type": "failed", error: CommandError, };
+scanId: number, report: ScanReport, } | { "type": "diskFinished", report: DiskReport, } | { "type": "cancelled" } | { "type": "failed", error: CommandError, };
+
+export type DiskReport = { scanId: number, summary: ScanReport, partitions: Array<PartitionReport>, };
+
+export type PartitionReport = { "status": "measured", mountId: number, nodeId: NodeId, report: ScanReport, } | { "status": "skipped", mountId: number, path: string, reason: string, };
 
 /**
  * How far a running scan is.
@@ -278,6 +320,10 @@ export type Item = {
  * Identifies the entry in its scan.
  */
 id: NodeId,
+/**
+ * If this is a mount boundary, its id at scan time.
+ */
+mountId: number | null,
 /**
  * How its size has changed since the snapshot that the listing is compared with. `None` without
  * one, and for an entry that has no size of its own.

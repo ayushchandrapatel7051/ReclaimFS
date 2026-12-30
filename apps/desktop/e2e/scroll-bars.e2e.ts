@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { button, expect, list, openResultOf, row, tab, test } from "./fixtures";
+import { button, expect, list, openApp, openResultOf, row, tab, test } from "./fixtures";
 
 /**
  * WebKitGTK lays its scroll bars over the content, 21 pixels wide, and they take the clicks there.
@@ -32,6 +32,17 @@ async function expectButtonsFree(page: Page) {
 }
 
 for (const width of [1000, 400]) {
+  test(`the disk browser keeps buttons clear of scroll bars at ${String(width)} pixels`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 600 });
+    await openApp(page);
+    await button(page, "Disks & drives").click();
+    await button(page, "Browse /data").click();
+    await expect(page.getByRole("button", { name: /web-app Folder/ })).toBeVisible();
+    await expectButtonsFree(page);
+  });
+
   test(`no scroll bar covers a button in a window ${String(width)} wide`, async ({ page }) => {
     await page.setViewportSize({ width, height: 600 });
     await openResultOf(page);

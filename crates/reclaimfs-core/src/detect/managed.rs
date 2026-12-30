@@ -125,7 +125,17 @@ pub(super) fn folders(
         .map(|finding| finding.id)
         .chain(survey.trash.iter().copied())
         .collect();
-    for path in program_places(places) {
+    let programs = program_places(places);
+    if tree.is_disk() {
+        for part in root.children() {
+            let mount = Path::new(part.name());
+            if programs.iter().any(|path| mount.starts_with(path)) || lies_in_program(mount, places)
+            {
+                known.insert(part.id());
+            }
+        }
+    }
+    for path in programs {
         if root_path.starts_with(&path) {
             return vec![NodeId::ROOT];
         }

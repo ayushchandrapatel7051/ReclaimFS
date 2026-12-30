@@ -310,6 +310,7 @@ mod tests {
     #[test]
     fn a_mount_point_names_what_is_mounted_there() {
         let mounted = Mounted {
+            mount_id: 10,
             device: "/dev/sdb1".into(),
             file_system: "ext4".into(),
         };

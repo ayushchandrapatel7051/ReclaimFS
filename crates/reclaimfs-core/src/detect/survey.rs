@@ -105,6 +105,12 @@ impl Survey {
 
         for node in scan.tree.nodes() {
             let is_directory = node.kind() == Kind::Directory;
+            if is_directory
+                && node.parent().is_some_and(NodeRef::is_disk_heading)
+                && is_system(node.name())
+            {
+                skipped.insert(node.id());
+            }
             if is_directory && is_trash(node) {
                 survey.trash.push(node.id());
                 skipped.insert(node.id());

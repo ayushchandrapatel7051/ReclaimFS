@@ -34,6 +34,7 @@ impl Duplicates {
             .iter()
             .enumerate()
             .map(|(position, copy)| Removal {
+                device: scan.tree.device(copy.file),
                 blocks: copy.blocks,
                 has_names_elsewhere: outside_names(scan, copy) > 0,
                 is_protected: !removed.contains(&position),

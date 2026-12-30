@@ -1,5 +1,6 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type {
+  BrowseEntry,
   Change,
   Choice,
   CleanupEvent,
@@ -22,7 +23,20 @@ import type {
 } from "@/bindings";
 import { analysisOf } from "./analysis";
 import { InventedCleanup } from "./cleanup";
-import { DAY, GIB, inventedDisk, NOW, pathOf, scanned, type Draft, type Entry } from "./disk";
+import {
+  DAY,
+  file,
+  folder,
+  holding,
+  mountPoint,
+  GIB,
+  inventedDisk,
+  NOW,
+  pathOf,
+  scanned,
+  type Draft,
+  type Entry,
+} from "./disk";
 import { duplicatesOf } from "./duplicates";
 import { InventedHistory } from "./history";
 
@@ -93,7 +107,7 @@ const defaultVolumes = (allocatedBytes: number): Volume[] => [
   },
   {
     mountPoint: "/data",
-    device: "/dev/sdb1",
+    device: "/dev/sda3",
     fileSystem: "ext4",
     readOnly: false,
     capacity: capacity(256, (allocatedBytes + missingBytes) / GIB, 12),
@@ -163,7 +177,30 @@ export function installBackend({
   const root = entries[0];
   if (!root) throw new Error("the disk has no entries");
   const volumes = suppliedVolumes ?? defaultVolumes(root.item.allocatedBytes);
-  const history = new InventedHistory(entries, { earlier });
+  const drives = Array.isArray(volumes)
+    ? volumes.map((volume, index) => ({
+        ...volume,
+        diskMountPoint: volume.mountPoint,
+        disk: !suppliedVolumes && index < 2 ? { id: 2000, path: "sda" } : null,
+        mountId: index + 1,
+        root: { id: 1000 + index, path: volume.mountPoint },
+      }))
+    : [];
+  const systemDisk = folder("/", [
+    folder("usr", [file("tool", 16 * GIB)]),
+    folder("var", [file("packages", 8 * GIB)]),
+    mountPoint("data", { device: "/dev/sda3", fileSystem: "ext4" }),
+    mountPoint("proc", { device: "proc", fileSystem: "proc" }),
+    holding("embedder", file("spare.bin", 1.2 * GIB)),
+  ]);
+  const system = scanned(systemDisk);
+  for (const { item } of system) {
+    if (item.mounted) item.mountId = item.name === "data" ? 2 : 11;
+  }
+  let active = entries;
+  const folderHistory = new InventedHistory(entries, { earlier });
+  let history = folderHistory;
+  let diskHistory: InventedHistory | null = null;
   const cleanup = new InventedCleanup(entries, { runMs: cleanupMs, changed, earlier: cleaned });
   /** The snapshot of the finished scan. */
   let current: SnapshotId | null = null;
@@ -188,7 +225,7 @@ export function installBackend({
     if (scanId !== finishedId) {
       throw new Rejection({ code: "unknown_scan", message: "this scan is no longer in memory" });
     }
-    const entry = entries[id as NodeId];
+    const entry = active[id as NodeId];
     if (entry?.item.kind !== "directory") {
       throw new Rejection({ code: "unknown_directory", message: "this folder is not in the scan" });
     }
@@ -216,7 +253,7 @@ export function installBackend({
     return since == null ? () => null : history.since(known(since));
   }
 
-  function startScan(send: (event: ScanEvent) => void): number {
+  function startScan(rootId: unknown, send: (event: ScanEvent) => void): number {
     const scanId = ++lastScanId;
     const steps = scanMs > 0 ? Math.max(1, Math.round(scanMs / 100)) : 1;
     let step = 0;
@@ -225,10 +262,33 @@ export function installBackend({
       if (step === steps) {
         running.delete(scanId);
         finishedId = scanId;
-        current = snapshots && problem === null ? history.save() : null;
         stopSearch?.();
         searchedFrom = null;
-        send({ type: "finished", scanId, report: report(entries, scanMs) });
+        if (rootId === 2000) {
+          active = scanned(folder("Entire disk · sda", [systemDisk, disk], { allocatedBytes: 0 }));
+          for (const { item } of active) {
+            if (item.mounted) item.mountId = item.name === "data" ? 2 : 11;
+          }
+          diskHistory ??= new InventedHistory(active, { earlier });
+          history = diskHistory;
+          current = snapshots && problem === null ? history.save() : null;
+          const partitions =
+            active[0]?.children.map((entry, index) => ({
+              status: "measured" as const,
+              mountId: index + 1,
+              nodeId: entry.item.id,
+              report: report([entry, ...below(entry)], scanMs),
+            })) ?? [];
+          const summary = report(active, scanMs);
+          summary.directoryCount -= 1;
+          summary.volume = null;
+          send({ type: "diskFinished", report: { scanId, summary, partitions } });
+          return;
+        }
+        active = rootId === 1000 ? system : entries;
+        history = folderHistory;
+        current = snapshots && problem === null ? history.save() : null;
+        send({ type: "finished", scanId, report: report(active, scanMs) });
         return;
       }
       const at = entries[Math.floor((entries.length - 1) * (step / steps))];
@@ -257,7 +317,7 @@ export function installBackend({
    */
   function startSearch(minBytes: number, send: (event: DuplicateEvent) => void) {
     stopSearch?.();
-    const { fileCount, readBytes } = duplicatesOf(entries, keep, { minBytes, offset: 0, limit: 0 });
+    const { fileCount, readBytes } = duplicatesOf(active, keep, { minBytes, offset: 0, limit: 0 });
     const total = { totalFiles: fileCount, totalBytes: readBytes };
     const steps = searchMs > 0 ? Math.max(1, Math.round(searchMs / 100)) : 1;
     const preparing = Math.floor(steps / 5);
@@ -296,12 +356,58 @@ export function installBackend({
     switch (command) {
       case "list_volumes":
         if (!Array.isArray(volumes)) throw new Rejection(volumes);
-        return volumes;
+        return drives;
+      case "browse_volume": {
+        const drive = drives.find((one) => one.root.id === args.rootId);
+        if (!drive || drive.problem)
+          throw new Rejection({
+            code: "root_unavailable",
+            message: drive?.problem ?? "No such volume",
+          });
+        return {
+          id: args.directory,
+          shortcuts: root?.children
+            .filter(
+              ({ item, unreadable }) =>
+                item.kind === "directory" &&
+                !item.boundary &&
+                !unreadable &&
+                !item.name.startsWith("."),
+            )
+            .toSorted(byName)
+            .slice(0, 10)
+            .map(({ item }) => ({ id: item.id, name: item.name })),
+        };
+      }
+      case "browse_page": {
+        const matches =
+          entries[args.listing as number]?.children
+            .filter(
+              ({ item }) =>
+                (args.hidden === true || !item.name.startsWith(".")) &&
+                item.name.toLowerCase().includes((args.filter as string).toLowerCase()),
+            )
+            .toSorted(byName) ?? [];
+        const offset = args.offset as number;
+        return {
+          total: matches.length,
+          entries: matches.slice(offset, offset + 100).map(({ item, unreadable }): BrowseEntry => ({
+            id: item.id,
+            name: item.name,
+            kind: item.kind,
+            modified: item.modified,
+            mountId: item.mounted
+              ? (drives.find((one) => one.device === item.mounted?.device)?.mountId ?? -1)
+              : null,
+            accessible: item.kind === "directory" && !item.boundary && !unreadable,
+          })),
+        };
+      }
       case "pick_root":
         return { id: 0, path: root?.item.name };
       case "start_scan": {
         const channel = args.onEvent as { onmessage: (event: ScanEvent) => void };
-        return startScan((event) => {
+        return startScan(args.rootId, (event) => {
           channel.onmessage(event);
         });
       }
@@ -326,10 +432,10 @@ export function installBackend({
         return treemap(directory(args.scanId, args.directory), changes(args.since));
       case "list_large_files":
         directory(args.scanId, 0);
-        return largeFiles(entries, args.minBytes as number, args.limit as number);
+        return largeFiles(active, args.minBytes as number, args.limit as number);
       case "get_analysis":
         directory(args.scanId, 0);
-        return analysisOf(entries, keep);
+        return analysisOf(active, keep);
       case "find_duplicates": {
         directory(args.scanId, 0);
         const channel = args.onEvent as { onmessage: (event: DuplicateEvent) => void };
@@ -344,7 +450,7 @@ export function installBackend({
       case "list_duplicate_groups":
         directory(args.scanId, 0);
         if (searchedFrom === null) return null;
-        return duplicatesOf(entries, keep, {
+        return duplicatesOf(active, keep, {
           minBytes: searchedFrom,
           offset: args.offset as number,
           limit: args.limit as number,
@@ -498,16 +604,20 @@ function below(directory: Entry): Entry[] {
 }
 
 /** The largest entries at any depth, and for every folder one tile for the rest. */
-function treemap(directory: Entry, changeOf: (entry: Entry) => Change | null): Tile[] {
+function treemap(
+  directory: Entry,
+  changeOf: (entry: Entry) => Change | null,
+  limit = MAX_TILES,
+): Tile[] {
   const smallest = directory.item.allocatedBytes * SMALLEST_SHARE;
   const candidates = below(directory)
     .filter(({ item }) => item.allocatedBytes > smallest)
     // A folder is never smaller than what is in it. Its lower id puts it first when they are equal.
     .sort((a, b) => b.item.allocatedBytes - a.item.allocatedBytes || a.item.id - b.item.id);
 
-  for (let shown = Math.min(candidates.length, MAX_TILES - 1); ; shown -= 100) {
+  for (let shown = Math.min(candidates.length, limit - 1); ; shown = Math.max(0, shown - 100)) {
     const tiles = tilesFor([directory, ...candidates.slice(0, shown)], changeOf);
-    if (tiles.length <= MAX_TILES) return tiles;
+    if (tiles.length <= limit) return tiles;
   }
 }
 

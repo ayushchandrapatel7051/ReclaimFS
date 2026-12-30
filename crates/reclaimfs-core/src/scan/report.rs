@@ -225,6 +225,7 @@ mod tests {
             mounted: HashMap::from([(
                 mount,
                 Mounted {
+                    mount_id: 10,
                     device: "/dev/sdb1".into(),
                     file_system: "ext4".into(),
                 },

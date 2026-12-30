@@ -1,6 +1,6 @@
 import { ArrowLeft, ScanLine, CircleAlert, FolderSearch, RotateCw } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef } from "react";
-import type { ScanReport, ScanRoot } from "@/bindings";
+import type { DiskReport, ScanReport, ScanRoot } from "@/bindings";
 import { Notice } from "@/components/notice";
 import { PathLine } from "@/components/path-line";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,9 @@ import { useScan, type ScanState } from "./use-scan";
 
 interface ScanViewProps {
   root: ScanRoot;
+  disk?: boolean;
+  whole?: boolean;
+  onDiskFinished?: (report: DiskReport) => void;
   /** Starts a new scan, of this folder or another. It must replace this view with a new one. */
   onScan: (root: ScanRoot) => void;
   onFinished: (scanId: number, report: ScanReport) => void;
@@ -20,8 +23,17 @@ interface ScanViewProps {
 }
 
 /** A scan that runs, or that ended without a result. */
-export function ScanView({ root, onScan, onFinished, onCancelled, onClose }: ScanViewProps) {
-  const { state, cancelling, cancel } = useScan(root.id, onFinished);
+export function ScanView({
+  root,
+  disk,
+  whole,
+  onScan,
+  onFinished,
+  onDiskFinished,
+  onCancelled,
+  onClose,
+}: ScanViewProps) {
+  const { state, cancelling, cancel } = useScan(root.id, onFinished, onDiskFinished);
   const { pick, error: pickError } = usePickRoot(onScan);
   const heading = useRef<HTMLHeadingElement>(null);
   const pathId = useId();
@@ -45,7 +57,7 @@ export function ScanView({ root, onScan, onFinished, onCancelled, onClose }: Sca
         {!scanning && (
           <Button variant="ghost" size="sm" onClick={onClose} className="mb-4 -ml-2.5">
             <ArrowLeft aria-hidden />
-            Back to overview
+            {disk ? "Back to drives" : "Back to overview"}
           </Button>
         )}
         <div className="icon-box mb-4 size-12">
@@ -56,7 +68,11 @@ export function ScanView({ root, onScan, onFinished, onCancelled, onClose }: Sca
           )}
         </div>
         <h1 ref={heading} tabIndex={-1} aria-describedby={pathId} className="page-title">
-          {title(state, cancelling)}
+          {disk && scanning && !cancelling
+            ? whole
+              ? "Scanning entire disk…"
+              : "Scanning volume…"
+            : title(state, cancelling)}
         </h1>
         <PathLine id={pathId} path={root.path} className="mt-1 text-muted-foreground" />
 

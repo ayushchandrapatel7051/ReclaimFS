@@ -238,7 +238,7 @@ const isWithin = (path: string, folder: string) => path === folder || path.start
 export function analysisOf(entries: Entry[], keep: string[]): AnalysisReport {
   const [root] = entries;
   if (!root) throw new Error("the disk has no entries");
-  const rootPath = root.item.name;
+  const rootPath = root.item.name.startsWith("/") ? root.item.name : "/data";
   const inside = new Map(entries.map((entry) => [pathOf(entry).slice(rootPath.length + 1), entry]));
   const keptBy = (path: string) => keep.find((folder) => isWithin(path, folder)) ?? null;
 
@@ -388,7 +388,7 @@ function categories(inside: Map<string, Entry>, root: Entry, findings: Finding[]
   for (const [path, { unreadable }] of inside) {
     if (unreadable !== null) incomplete.add(categoryOf(path));
   }
-  const rootPath = root.item.name;
+  const rootPath = root.item.name.startsWith("/") ? root.item.name : "/data";
   return [...bytes]
     .filter(([, allocatedBytes]) => allocatedBytes > 0)
     .map(([category, allocatedBytes]): CategoryTotal => {

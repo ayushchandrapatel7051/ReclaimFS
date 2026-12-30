@@ -51,7 +51,11 @@ interface Recorded {
 }
 
 const parentOf = (path: string, root: string): string | null =>
-  path === root ? null : path.slice(0, path.lastIndexOf("/"));
+  path === root
+    ? null
+    : path === "/" || (path === "/data" && !root.startsWith("/"))
+      ? root
+      : path.slice(0, path.lastIndexOf("/")) || "/";
 
 /** Everything that a scan so many days ago recorded, a folder before what is in it. */
 function recordedAt(entries: Entry[], days: number): Map<string, Recorded> {
@@ -210,7 +214,10 @@ function compareRecorded(
   moved: { from: string; to: string }[],
 ): Comparison {
   // Every path of both, a folder before what is in it.
-  const paths = [...new Set([...old.keys(), ...now.keys()])].sort();
+  const paths = [...new Set([...old.keys(), ...now.keys()])].sort(
+    (a, b) =>
+      Number(a.startsWith("/")) - Number(b.startsWith("/")) || (a < b ? -1 : a === b ? 0 : 1),
+  );
   const either = (path: string) => now.get(path) ?? old.get(path);
   const change = (path: string) => (now.get(path)?.bytes ?? 0) - (old.get(path)?.bytes ?? 0);
 

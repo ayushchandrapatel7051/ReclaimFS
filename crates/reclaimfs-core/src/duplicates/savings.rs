@@ -9,6 +9,8 @@ use super::extents::{Blocks, Rest};
 /// What decides how much space comes back when this copy is removed under all of its names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Removal {
+    /// Block addresses are local to a filesystem.
+    pub(super) device: u64,
     pub(super) blocks: Blocks,
     /// Whether it has names outside of the scan. They keep its space in use.
     pub(super) has_names_elsewhere: bool,
@@ -32,9 +34,9 @@ impl Removal {
     }
 
     /// The number of the blocks that it shares, if it shares any.
-    fn shared(self) -> Option<u64> {
+    fn shared(self) -> Option<(u64, u64)> {
         match self.blocks.rest {
-            Rest::Shared(number) => Some(number),
+            Rest::Shared(number) => Some((self.device, number)),
             Rest::Nothing | Rest::Unknown => None,
         }
     }
@@ -51,7 +53,7 @@ pub(super) fn reclaimable(copies: &[Removal]) -> Reclaimable {
         .fold(0, |sum: u64, copy| sum.saturating_add(copy.certain_bytes()));
     let others = || copies.iter().filter(|copy| !copy.is_protected);
     // Protected copies stay, and a file with a name outside of the scan stays under that name.
-    let staying: HashSet<u64> = copies
+    let staying: HashSet<_> = copies
         .iter()
         .filter(|copy| copy.is_protected || copy.has_names_elsewhere)
         .filter_map(|copy| copy.shared())
@@ -88,6 +90,7 @@ mod tests {
 
     fn copy(own_bytes: u64, rest: Rest) -> Removal {
         Removal {
+            device: 1,
             blocks: Blocks { own_bytes, rest },
             has_names_elsewhere: false,
             is_protected: false,
@@ -110,6 +113,13 @@ mod tests {
             has_names_elsewhere: true,
             ..copy
         }
+    }
+
+    #[test]
+    fn block_addresses_on_different_partitions_do_not_prove_sharing() {
+        let first = copy(0, Rest::Shared(1));
+        let second = Removal { device: 2, ..first };
+        assert_eq!(reclaimable(&[first, second]), Reclaimable::Unknown);
     }
 
     #[test]
@@ -240,6 +250,7 @@ mod tests {
                     (own, Rest::Shared(u64::from(shared)))
                 };
                 Removal {
+                    device: 1,
                     blocks: Blocks { own_bytes, rest },
                     has_names_elsewhere: file.has_names_elsewhere,
                     is_protected: file.is_protected,

@@ -3,6 +3,8 @@
 //! Nothing here knows about Tauri: events go to a closure, so tests need no window.
 
 mod analysis;
+mod browser;
+mod disk;
 mod duplicates;
 mod history;
 mod results;
@@ -32,6 +34,12 @@ pub(crate) use crate::scans::duplicates::DuplicateEvent;
 #[cfg(test)]
 pub(crate) use crate::scans::history::Place;
 pub(crate) use crate::scans::history::{ComparisonReport, History, ScannedFolder};
+#[cfg(test)]
+pub(crate) use browser::{BrowseEntry, Shortcut};
+pub(crate) use browser::{BrowsePage, Drive, Listing};
+pub(crate) use disk::DiskReport;
+#[cfg(test)]
+pub(crate) use disk::PartitionReport;
 
 /// How many of the largest entries a report lists.
 const LARGEST_ENTRIES: usize = 10;
@@ -60,6 +68,9 @@ pub(crate) enum ScanEvent {
         scan_id: u64,
         report: Box<ScanReport>,
     },
+    DiskFinished {
+        report: DiskReport,
+    },
     Cancelled,
     Failed {
         error: CommandError,
@@ -70,6 +81,7 @@ pub(crate) enum ScanEvent {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Scans {
     registry: Arc<Mutex<Registry>>,
+    browser: Arc<Mutex<browser::Browser>>,
     /// Apart from the registry, so that questions about a result never wait for it.
     results: Arc<Results>,
     settings: UserSettings,
@@ -83,15 +95,24 @@ pub(crate) struct Scans {
 #[derive(Debug, Default)]
 struct Registry {
     /// Picked folders. The id of a folder is its position.
-    roots: Vec<PathBuf>,
+    roots: Vec<Root>,
     last_scan_id: u64,
     running: HashMap<u64, Running>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Root {
+    path: PathBuf,
+    /// Set only for a disk chosen from the list, never inferred from a display string.
+    mount_id: Option<u64>,
+    disk: Option<reclaimfs_core::volumes::PhysicalDisk>,
 }
 
 #[derive(Debug)]
 struct Running {
     /// Device number of the root, or `None` if the root could not be read and nothing is scanned.
     device: Option<u64>,
+    whole_disk: bool,
     cancel: CancelToken,
 }
 
@@ -169,11 +190,17 @@ impl Scans {
     /// most. What is not in it cannot be shown, so it cannot have been picked. A choice of it would be
     /// left out.
     pub(crate) fn plan(&self, scan_id: u64, choices: &[Choice]) -> Result<Plan, CommandError> {
+        let scan = self.results.scan(scan_id)?;
+        if scan.tree.is_disk() {
+            return Err(CommandError::new(
+                ErrorCode::InvalidEntry,
+                "Scan a volume separately before cleanup.",
+            ));
+        }
         // Read once, so that the analysis and the plan keep the same folders.
         let keep = self.settings.load()?.kept_folders();
         let report = self.analysis_keeping(scan_id, keep.clone())?;
         let found = self.results.found(scan_id)?;
-        let scan = self.results.scan(scan_id)?;
         let options = AnalysisOptions {
             places: self.places(),
             keep,
@@ -201,11 +228,23 @@ impl Scans {
 
     /// Remembers a folder that can be scanned. A folder that is known keeps its id.
     pub(crate) fn add_root(&self, path: PathBuf) -> ScanRoot {
-        let display = path.to_string_lossy().into_owned();
+        self.register(path, None)
+    }
+
+    fn register(&self, path: PathBuf, mount_id: Option<u64>) -> ScanRoot {
+        self.remember(Root {
+            path,
+            mount_id,
+            disk: None,
+        })
+    }
+
+    fn remember(&self, picked: Root) -> ScanRoot {
+        let display = picked.path.to_string_lossy().into_owned();
         let mut registry = self.lock();
-        let known = registry.roots.iter().position(|root| *root == path);
+        let known = registry.roots.iter().position(|root| *root == picked);
         let id = known.unwrap_or_else(|| {
-            registry.roots.push(path);
+            registry.roots.push(picked);
             registry.roots.len() - 1
         });
         ScanRoot { id, path: display }
@@ -223,9 +262,18 @@ impl Scans {
             CommandError::new(ErrorCode::UnknownRoot, "this folder has not been picked")
         })?;
         // Outside the lock, because a disk that stopped responding can block the call.
-        let device = fs::metadata(&root).map(|metadata| metadata.dev());
+        let device = if root.disk.is_some() {
+            Ok(None)
+        } else {
+            check_drive(&root.path, root.mount_id)
+                .and_then(|()| fs::metadata(&root.path).map(|metadata| Some(metadata.dev())))
+        };
         let cancel = CancelToken::default();
-        let reservation = self.reserve(device.as_ref().ok().copied(), cancel.clone())?;
+        let reservation = self.reserve(
+            device.as_ref().ok().copied().flatten(),
+            root.disk.is_some(),
+            cancel.clone(),
+        )?;
         let id = reservation.id;
 
         let settings = self.settings.clone();
@@ -252,10 +300,13 @@ impl Scans {
     fn reserve(
         &self,
         device: Option<u64>,
+        whole_disk: bool,
         cancel: CancelToken,
     ) -> Result<Reservation, CommandError> {
         let mut registry = self.lock();
-        if device.is_some() && registry.running.values().any(|scan| scan.device == device) {
+        if registry.running.values().any(|scan| {
+            whole_disk || scan.whole_disk || (device.is_some() && scan.device == device)
+        }) {
             return Err(CommandError::new(
                 ErrorCode::ScanAlreadyRunning,
                 "a scan of this volume is already running",
@@ -263,11 +314,25 @@ impl Scans {
         }
         registry.last_scan_id += 1;
         let id = registry.last_scan_id;
-        registry.running.insert(id, Running { device, cancel });
+        registry.running.insert(
+            id,
+            Running {
+                device,
+                whole_disk,
+                cancel,
+            },
+        );
         Ok(Reservation {
             scans: self.clone(),
             id,
         })
+    }
+}
+
+fn check_drive(path: &Path, mount_id: Option<u64>) -> io::Result<()> {
+    match mount_id {
+        Some(id) => reclaimfs_core::volumes::check_mount(path, id),
+        None => Ok(()),
     }
 }
 
@@ -323,7 +388,7 @@ fn scan_root(
 
 /// The body of the scan thread. `root_readable` is what reading the root reported before the start.
 fn run(
-    root: &Path,
+    root: &Root,
     root_readable: io::Result<()>,
     settings: &UserSettings,
     cancel: &CancelToken,
@@ -332,17 +397,29 @@ fn run(
 ) {
     // A panic must reach the UI as a failure. The closure shares nothing that is used afterwards in a
     // half-changed state: `emit` only sends messages.
-    let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
-        scan_root(root, root_readable, settings, cancel, &mut emit)
-    }));
     let mut unsaved = None;
-    let last = match outcome {
-        Ok(Ok((scan, report))) => {
-            // Before the event, because the UI asks about the result as soon as it has it.
+    let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+        if let Some(disk) = &root.disk {
+            let (scan, report) =
+                reservation
+                    .scans
+                    .scan_disk(disk, reservation.id, cancel, &mut emit)?;
             let kept = reservation.scans.results.keep(reservation.id, scan);
             unsaved = Some((kept, unix_seconds()));
-            finished(reservation.id, report)
+            return Ok(ScanEvent::DiskFinished { report });
         }
+        let result = scan_root(&root.path, root_readable, settings, cancel, &mut emit)?;
+        check_drive(&root.path, root.mount_id).map_err(|source| ScanError::Root {
+            path: root.path.clone(),
+            source,
+        })?;
+        let (scan, report) = result;
+        let kept = reservation.scans.results.keep(reservation.id, scan);
+        unsaved = Some((kept, unix_seconds()));
+        Ok(finished(reservation.id, report))
+    }));
+    let last = match outcome {
+        Ok(Ok(event)) => event,
         Ok(Err(Stopped::Cancelled)) => ScanEvent::Cancelled,
         Ok(Err(Stopped::Failed(error))) => ScanEvent::Failed { error },
         Err(_) => ScanEvent::Failed {

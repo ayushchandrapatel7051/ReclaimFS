@@ -27,6 +27,11 @@ impl NodeId {
     /// The directory that was scanned.
     pub const ROOT: Self = Self(0);
 
+    /// Both ids belong to trees whose combined length was checked by `append_partition`.
+    pub(crate) fn shifted(self, base: Self) -> Self {
+        Self(self.0 + base.0)
+    }
+
     fn index(self) -> usize {
         self.0 as usize
     }
@@ -150,6 +155,7 @@ pub(crate) struct TreeFull;
 /// Builds a [`ScanTree`] while a scan runs.
 pub(crate) struct TreeBuilder {
     root: PathBuf,
+    device: u64,
     nodes: Vec<Node>,
     names: Vec<u8>,
     /// Every file that has several names, by device and inode.
@@ -162,6 +168,7 @@ impl TreeBuilder {
     pub(crate) fn new(root: PathBuf, entry: &Entry) -> Self {
         Self {
             root,
+            device: entry.device,
             nodes: vec![Node {
                 allocated: entry.allocated_bytes,
                 apparent: entry.apparent_bytes,
@@ -310,6 +317,8 @@ impl TreeBuilder {
         self.names.shrink_to_fit();
         ScanTree {
             root: self.root,
+            device: self.device,
+            partitions: Vec::new(),
             nodes: self.nodes,
             names: self.names,
             linked,
@@ -408,13 +417,135 @@ fn path(root: &Path, nodes: &[Node], names: &[u8], id: NodeId) -> PathBuf {
 /// Everything a scan found. It never changes, so any number of threads can read it.
 pub struct ScanTree {
     root: PathBuf,
+    device: u64,
+    /// Each partition occupies a contiguous range, starting at its mount point.
+    partitions: Vec<Partition>,
     nodes: Vec<Node>,
     names: Vec<u8>,
     linked: Vec<LinkedFile>,
     directory_count: u32,
 }
 
+struct Partition {
+    start: NodeId,
+    device: u64,
+    can_share_blocks: bool,
+}
+
 impl ScanTree {
+    pub(crate) fn disk(label: PathBuf, complete: bool) -> Self {
+        let mut tree = TreeBuilder::new(
+            label,
+            &Entry {
+                kind: Kind::Directory,
+                allocated_bytes: 0,
+                apparent_bytes: 0,
+                modified: 0,
+                device: 0,
+                inode: 0,
+                links: 1,
+                owned: false,
+            },
+        )
+        .finish();
+        // The heading is not itself a directory on the disk.
+        tree.directory_count = 0;
+        if !complete {
+            tree.nodes[0].flags |= INCOMPLETE;
+        }
+        tree
+    }
+
+    /// Move a measured tree under the disk heading. Absolute mount names reset
+    /// the path when it is assembled, even for a partition mounted inside another.
+    pub(crate) fn append_partition(
+        &mut self,
+        mut part: Self,
+        can_share_blocks: bool,
+    ) -> Result<NodeId, TreeFull> {
+        let index = |n| u32::try_from(n).map_err(|_| TreeFull);
+        index(self.nodes.len() + part.nodes.len())?;
+        index(self.names.len() + part.root.as_os_str().len() + part.names.len())?;
+        let base = index(self.nodes.len())?;
+        let links = index(self.linked.len())?;
+        let mount = index(self.names.len())?;
+        let len = u16::try_from(part.root.as_os_str().len()).map_err(|_| TreeFull)?;
+        self.names
+            .extend_from_slice(part.root.as_os_str().as_bytes());
+        let names = index(self.names.len())?;
+        self.names.append(&mut part.names);
+        for file in &mut part.linked {
+            file.number += links;
+        }
+        self.linked.append(&mut part.linked);
+        for node in &mut part.nodes {
+            node.name_start += names;
+            if node.parent != NONE {
+                node.parent += base;
+            }
+            if node.next_sibling != NONE {
+                node.next_sibling += base;
+            }
+            if node.first_child != NONE {
+                node.first_child += if node.flags & HARD_LINKED != 0 {
+                    links
+                } else {
+                    base
+                };
+            }
+        }
+        let root = &mut self.nodes[0];
+        let child = &mut part.nodes[0];
+        child.parent = 0;
+        child.name_start = mount;
+        child.name_len = len;
+        child.next_sibling = std::mem::replace(&mut root.first_child, base);
+        root.allocated = root.allocated.saturating_add(child.allocated);
+        root.apparent = root.apparent.saturating_add(child.apparent);
+        root.flags |= child.flags & INHERITED;
+        root.file_count += child.file_count;
+        self.directory_count += part.directory_count;
+        self.nodes.append(&mut part.nodes);
+        let start = NodeId(base);
+        self.partitions.push(Partition {
+            start,
+            device: part.device,
+            can_share_blocks,
+        });
+        Ok(start)
+    }
+
+    /// Whether the root is a disk heading instead of a directory on the filesystem.
+    #[must_use]
+    pub fn is_disk(&self) -> bool {
+        !self.partitions.is_empty()
+    }
+
+    pub(crate) fn first_directory(&self) -> NodeRef<'_> {
+        self.node(
+            self.partitions
+                .first()
+                .map_or(NodeId::ROOT, |part| part.start),
+        )
+    }
+
+    fn partition(&self, id: NodeId) -> Option<&Partition> {
+        let end = self.partitions.partition_point(|part| part.start <= id);
+        self.partitions[..end].last()
+    }
+
+    pub(crate) fn device(&self, id: NodeId) -> u64 {
+        self.partition(id).map_or(self.device, |part| part.device)
+    }
+
+    pub(crate) fn sharing(&self, id: NodeId) -> Option<bool> {
+        self.partition(id).map(|part| part.can_share_blocks)
+    }
+
+    pub(crate) fn may_share(&self) -> bool {
+        self.partitions.iter().any(|part| part.can_share_blocks)
+    }
+
     /// The directory that was scanned.
     #[must_use]
     pub fn root(&self) -> NodeRef<'_> {
@@ -455,10 +586,18 @@ impl ScanTree {
     /// have lost bytes and must not come back here.
     #[must_use]
     pub fn find(&self, path: &Path) -> Option<NodeRef<'_>> {
-        path.strip_prefix(&self.root)
+        let root = if self.is_disk() {
+            self.root()
+                .children()
+                .filter(|node| path.starts_with(node.name()))
+                .max_by_key(|node| node.name().len())?
+        } else {
+            self.root()
+        };
+        path.strip_prefix(root.name())
             .ok()?
             .iter()
-            .try_fold(self.root(), NodeRef::child)
+            .try_fold(root, NodeRef::child)
     }
 
     /// Directories that were counted, including the scanned one.
@@ -487,6 +626,10 @@ pub struct NodeRef<'a> {
 }
 
 impl<'a> NodeRef<'a> {
+    pub(crate) fn is_disk_heading(self) -> bool {
+        self.id == NodeId::ROOT && self.tree.is_disk()
+    }
+
     fn data(self) -> &'a Node {
         &self.tree.nodes[self.id.index()]
     }

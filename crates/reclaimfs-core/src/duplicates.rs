@@ -149,7 +149,10 @@ pub fn find(
         ..options.clone()
     };
     // Without a key, the files could not be told from those of another filesystem.
-    let store = store.and_then(|store| Some((store, volumes::key(&scan.tree.root().path())?)));
+    // A single volume cache cannot safely index inodes from multiple devices.
+    let store = store
+        .filter(|_| !scan.tree.is_disk())
+        .and_then(|store| Some((store, volumes::key(&scan.tree.root().path())?)));
     find_from(
         scan,
         managed,

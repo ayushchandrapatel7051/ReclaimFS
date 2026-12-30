@@ -127,10 +127,15 @@ impl SeriesKey {
         let root = scan.tree.root().path();
         // Without a lasting key, the type of the filesystem has to do. It says less, but here a mix-up
         // leads to a strange comparison at worst.
-        let volume = volumes::key(&root).unwrap_or_else(|| {
-            let file_system = scan.file_system.as_deref().unwrap_or("unknown");
-            format!("type:{file_system}")
-        });
+        let volume = if scan.tree.is_disk() {
+            // The combined scope includes all partition identities. The label is not a path.
+            String::from("disk")
+        } else {
+            volumes::key(&root).unwrap_or_else(|| {
+                let file_system = scan.file_system.as_deref().unwrap_or("unknown");
+                format!("type:{file_system}")
+            })
+        };
         Self {
             volume,
             root,
@@ -173,7 +178,11 @@ pub fn save(store: &mut Store, scan: &Scan, now: i64) -> Result<SnapshotId, Stor
         file_count: root.file_count(),
         directory_count: scan.tree.directory_count(),
         unreadable_count: u32::try_from(scan.unreadable.len()).unwrap_or(u32::MAX),
-        volume: volumes::capacity_at(&root.path()).ok(),
+        volume: if scan.tree.is_disk() {
+            None
+        } else {
+            volumes::capacity_at(&root.path()).ok()
+        },
         pinned: false,
     };
     store.save_snapshot(&SeriesKey::of(scan), &totals, records(scan))

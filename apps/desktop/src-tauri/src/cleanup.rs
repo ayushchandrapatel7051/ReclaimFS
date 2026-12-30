@@ -160,7 +160,10 @@ impl Cleanups {
     ) -> impl FnMut(ScanEvent) -> bool + Send + 'static {
         let cleanups = self.clone();
         move |event| {
-            if matches!(event, ScanEvent::Finished { .. }) {
+            if matches!(
+                event,
+                ScanEvent::Finished { .. } | ScanEvent::DiskFinished { .. }
+            ) {
                 cleanups.forget_outdated(&scans);
             }
             emit(event)

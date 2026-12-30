@@ -4,7 +4,7 @@ ReclaimFS shows what fills your disk and helps you to get some of that space bac
 
 It comes as a desktop app and as a command for the terminal, `reclaimfs`. You need no terminal for the app. This guide explains the app first. [The command line](#the-command-line) has its own section.
 
-**Contents:** [Install](#install) · [The first scan](#the-first-scan) · [The list and the map](#the-list-and-the-map) · [Projects](#projects) · [Duplicates](#duplicates) · [Cleaning up](#cleaning-up) · [What has grown](#what-has-grown) · [Settings](#settings-and-folders-to-keep) · [Portable mode](#portable-mode) · [The command line](#the-command-line) · [Known limits](#known-limits) · [Problems](#questions-and-problems)
+**Contents:** [Install](#install) · [Disks and drives](#disks-and-drives) · [The first scan](#the-first-scan) · [The list and the map](#the-list-and-the-map) · [Projects](#projects) · [Duplicates](#duplicates) · [Cleaning up](#cleaning-up) · [What has grown](#what-has-grown) · [Settings](#settings-and-folders-to-keep) · [Portable mode](#portable-mode) · [The command line](#the-command-line) · [Known limits](#known-limits) · [Problems](#questions-and-problems)
 
 ## Install
 
@@ -99,6 +99,30 @@ Before you delete `~/.local/share/reclaimfs`, look at the **Cleanups** page. Wha
 
 If you [set up a daily scan](DAILY-SCANS.md), turn it off too.
 
+## Disks and drives
+
+Open **Disks & drives** in the sidebar. Each volume represents a mounted local filesystem. A disk with several mounted partitions can also have a combined scan. Use **Refresh** after connecting or disconnecting a drive.
+
+**Browse** reads one folder at a time. It leaves the last scan and its history alone.
+
+- Select a folder to open it. Use the path above the list, the up arrow or Backspace to go back up.
+- **Filter this folder** searches the names in the open folder, including later pages. **Show hidden files** includes names starting with a dot. Use **Refresh folder** to see changes on disk.
+- **Restricted** means you lack access. Symbolic links and special files are listed without opening them. Select a **Volume** entry to switch drives. Other mounts stay outside the browser.
+
+**Scan entire disk** appears above the individual volumes when Linux identifies at least two mounted partitions directly on the same disk. Check the listed paths before starting. If a volume also appears as a mounted subfolder, the disk scan uses its full mount and shows that path. ReclaimFS scans those filesystems one at a time, counts each once and combines them in one map. It never mounts a partition or reads raw sectors. Virtual filesystems, network mounts, other disks and unmounted partitions stay out. Volumes on layered or pooled storage such as LVM, RAID and Btrfs may only be available individually.
+
+- Choose a partition from the list or double-click a folder on the map to explore it. You can also use the arrow keys and Enter on the map. **Open partition** jumps to a mounted partition already measured in this scan.
+- The top-left back arrow and **Alt+Left** retrace the folders, partitions and tabs you visited. From a partition opened directly from the map, Back returns to the map. From there it returns to **Disks & drives**. For a longer route, **All partitions** jumps straight to the map. In the folder list and map, **Backspace** moves up one level.
+- A skipped partition shows the reason. An incomplete total is a lower limit. A change in the mounted partitions can stop the scan. Refresh the drives before trying again.
+- **Folders** reopens the map. **Projects**, **Large files**, **Duplicates**, **Changes** and **About this scan** cover all measured partitions, even while you are exploring one of them. Opening an item from an analysis tab takes you to its location on the correct partition.
+- **Duplicates** can find copies on different partitions. A disk search reads the candidates again each time. The saved file hashes used by single-volume searches belong to one filesystem.
+- If saving scans is enabled, **Changes** compares whole-disk snapshots taken with the same disk name, measured partitions, mount paths and exclusions. Scan the disk twice to get a comparison. A folder or volume scan has its own history.
+- To move files to the trash, scan the volume or folder separately. This lets ReclaimFS recheck your selection on that filesystem before cleanup.
+
+**Scan volume** starts at the top of the selected volume, even if you have browsed into a subfolder. It respects scan exclusions and your permissions. You can cancel it. **Disk usage** opens the list and treemap. When a whole filesystem can be measured, the summary compares the space in use with the space found by the scan. **Unaccounted for** can include inaccessible files, excluded folders and snapshots. It is never an estimate of what you can free. Select **About this scan** for details.
+
+Use **Browse** to go back to live files. **Open result** on **Disks & drives** returns to the last disk scan until another scan finishes or you close the app.
+
 ## The first scan
 
 Home lists your volumes and shows how much space each has available. **Reserved** space is free, but the filesystem holds it back. Press **Refresh** to read the figures again.
@@ -129,7 +153,7 @@ A size is the space that something takes on the disk, not the length of its file
 - **Sort:** press a column heading.
 - **Map:** the larger a rectangle, the more space. Point at one to see its name and size. Click to select it, double-click to open it. The arrow keys move between rectangles.
 
-An entry can show a reason instead of a size. **Another volume** and **Another filesystem** mean that the scan did not go in there; scan it on its own. **Excluded** is what your settings leave out. **Counted at another name** is a file with several names (hard links) whose size is counted once, somewhere else.
+An entry can show a reason instead of a size. **Another volume** and **Another filesystem** mean that this traversal stopped there. **Browse volume** opens the live browser for a listed local mount. **Excluded** is what your settings leave out. **Counted at another name** is a file with several names (hard links) whose size is counted once, somewhere else.
 
 The tab **Large files** lists the largest files, wherever they are. Choose the **Smallest size**. The button at the end of a row shows the file in its folder.
 
@@ -306,7 +330,7 @@ The packages install `reclaimfs`, with a manual page (`man reclaimfs`). `reclaim
 | **Files of other users.** | **Protected** | Ask their owner. |
 | **Programs of other users** cannot be seen without root. They may be using something. | The preview says that only your own programs can be checked | On a shared computer, ask before you remove shared tools. |
 | **Network folders** (NFS, SMB, SSHFS) are not in the list of volumes, and a scan of another folder does not go into them. A scan of one can be slow. The access lists of NFS version 4 are not read. A cleanup is refused if ReclaimFS's own data is on a network filesystem. | **Another volume**, or amounts that are **unknown** | Choose the network folder itself, or scan on the machine that has the disk. |
-| **Other volumes and Btrfs subvolumes** inside a folder are not entered. | **Another volume** or **Another filesystem** | Scan each one on its own. |
+| **Other volumes and Btrfs subvolumes** inside a folder are not entered. | **Another volume** or **Another filesystem** | Use **Scan entire disk** for eligible partitions, or scan the volume separately. |
 | **The trash never copies.** An item goes to a trash on its own volume, or it stays. Files in memory (often `/tmp`), on USB sticks and cards with FAT or exFAT, and in read-only folders are refused. | The item is under **Left out**, with the reason | See [the trash cannot be created](#the-trash-cannot-be-created). |
 | **Names that are not UTF-8** (usually very old files). | Some characters are replaced on screen. The file itself is handled correctly | Rename it if you want to leave it out or keep it: such a name cannot be saved in the settings. |
 | **Not everything is recognised.** Docker images and AI model stores are not analysed in v0.1. | It shows up in the sizes, with no suggestion | Use the tool's own commands. [Tell us about the tool](https://github.com/ayushchandrapatel7051/ReclaimFS/issues/new?template=detector.yml). |
@@ -321,7 +345,7 @@ The packages install `reclaimfs`, with a manual page (`man reclaimfs`). `reclaim
 
 **Should I run it with `sudo`?** No. Run it as yourself. Cleanup refuses to run as root.
 
-**Why is the number not what `df` shows?** A scan covers one folder on one filesystem. **About this scan** compares it with the volume and names possible reasons.
+**Why is the number not what `df` shows?** Each traversal covers one folder on one filesystem. An entire disk scan combines several such traversals. **About this scan** compares it with the volume and names possible reasons.
 
 ### The window is blank or flickers
 

@@ -62,7 +62,10 @@ impl Repositories {
             .iter()
             .map(|&id| (Some(id), scan.tree.node(id).path()))
             .collect();
-        let outer = root.ancestors().skip(1).find(|path| git::is_root(path));
+        let outer = root
+            .ancestors()
+            .skip(1)
+            .find(|path| path.is_absolute() && git::is_root(path));
         let around_root = outer.map(|path| {
             found.push((None, path.to_path_buf()));
             found.len() - 1

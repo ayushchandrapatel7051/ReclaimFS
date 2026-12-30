@@ -152,8 +152,10 @@ export function DuplicatesView({ scanId, active, complete, onShow }: DuplicatesV
                   Find files with the same content under different names or in different folders.
                 </p>
                 <p className="text-sm text-muted-foreground">
-                  The files have to be read for this, which can take minutes on a large disk. What
-                  was read is remembered, so the next search is much faster.
+                  The files have to be read for this, which can take minutes on a large disk.{" "}
+                  {selection.readOnly
+                    ? "Copies on different partitions are compared. Each disk search reads the files again."
+                    : "What was read is remembered, so the next search is much faster."}
                 </p>
                 <p className="text-sm text-muted-foreground">Nothing is changed by looking.</p>
               </div>
@@ -292,6 +294,7 @@ function Controls({ minBytes, onChoose, buttonRef, first, onSearch }: ControlsPr
 
 /** What was found, and what was not looked at. */
 function Summary({ report, complete }: { report: DuplicateReport; complete: boolean }) {
+  const { readOnly } = useSelection();
   const { found, amount, after } = summary(report);
   const { leftOutBytes, unreadableCount, changedCount, storeProblem, minBytes } = report;
 
@@ -309,8 +312,10 @@ function Summary({ report, complete }: { report: DuplicateReport; complete: bool
       <div className="mt-2 max-w-prose space-y-1 text-pretty text-muted-foreground">
         {report.groupCount > 0 && (
           <p>
-            Select the files that can go. Nothing happens before you have seen a preview. Files
-            smaller than {sizeChoice(minBytes)} were not compared.
+            {readOnly
+              ? "Scan a volume separately for cleanup."
+              : "Select the files that can go. Nothing happens before you have seen a preview."}{" "}
+            Files smaller than {sizeChoice(minBytes)} were not compared.
           </p>
         )}
         {leftOutBytes > 0 && (

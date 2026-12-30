@@ -128,6 +128,7 @@ mod tests {
 
     fn mounted(file_system: &str) -> Mounted {
         Mounted {
+            mount_id: 10,
             device: "/dev/sda1".into(),
             file_system: file_system.to_owned(),
         }

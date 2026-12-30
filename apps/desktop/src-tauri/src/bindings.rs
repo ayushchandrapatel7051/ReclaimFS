@@ -33,8 +33,8 @@ use ts_rs::{Config, TS};
 use crate::cleanup::CleanupEvent;
 use crate::error::{CommandError, ErrorCode};
 use crate::scans::{
-    AnalysisReport, ComparisonReport, DuplicateEvent, History, Place, ScanEvent, ScanRoot,
-    ScannedFolder,
+    AnalysisReport, BrowseEntry, BrowsePage, ComparisonReport, DiskReport, Drive, DuplicateEvent,
+    History, Listing, PartitionReport, Place, ScanEvent, ScanRoot, ScannedFolder, Shortcut,
 };
 use crate::settings::SettingsReport;
 
@@ -59,9 +59,16 @@ fn declarations() -> String {
         CommandError,
         ErrorCode,
         Volume,
+        Drive,
+        Listing,
+        Shortcut,
+        BrowseEntry,
+        BrowsePage,
         Capacity,
         ScanRoot,
         ScanEvent,
+        DiskReport,
+        PartitionReport,
         Progress,
         ScanReport,
         VolumeUsage,

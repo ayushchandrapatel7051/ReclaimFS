@@ -4,6 +4,12 @@ This file lists what changes for people who use ReclaimFS. It follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- **Disks & drives** lets you browse a mounted local volume before scanning. Filter the open folder, show hidden entries or switch drives. **Scan volume** opens the size list and treemap and shows how much used space the scan could account for.
+- **Scan entire disk** combines the mounted partitions of a single drive in one treemap. Open a partition from the list, the map or its mount point in another partition. A single-volume scan now links to the live browser at local mount points.
+- Whole-disk scans support all six result tabs. Compare scans of the same partitions, find projects and large files, and check for duplicate content across partitions. The back arrow and **Alt+Left** retrace your steps through the results.
+
 ## [0.1.1] - 2026-12-28
 
 ### Fixed

@@ -2,6 +2,7 @@
 
 mod boundary;
 mod collect;
+mod disk;
 mod entry;
 mod pattern;
 mod progress;
@@ -23,6 +24,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use thiserror::Error;
 
+pub use disk::combine_partitions;
 pub use entry::Entry;
 pub use pattern::{NamePattern, PatternError};
 pub use report::{EntryInfo, ScanReport, UnreadableDirectory, VolumeUsage};
@@ -94,6 +96,9 @@ pub struct Progress {
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Mounted {
+    /// Kernel id used by the desktop to navigate from a boundary to its own volume.
+    #[serde(skip)]
+    pub mount_id: u64,
     /// The mount source, for display only: usually a path under `/dev`, or a name such as `proc`.
     #[serde(serialize_with = "crate::lossy::serialize")]
     #[cfg_attr(feature = "typescript", ts(type = "string"))]
@@ -145,6 +150,9 @@ impl Scan {
 
     /// See [`can_share_blocks`].
     pub(crate) fn can_share_blocks(&self) -> bool {
+        if self.tree.is_disk() {
+            return self.tree.may_share();
+        }
         can_share_blocks(self.file_system.as_deref())
     }
 }
@@ -163,6 +171,9 @@ pub fn can_share_blocks(file_system: Option<&str>) -> bool {
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum ScanError {
+    /// No readable partition remained.
+    #[error("no partition could be measured")]
+    NoPartitions,
     /// The directory does not exist or cannot be opened.
     #[error("could not open {}", path.display())]
     Root {
@@ -236,6 +247,7 @@ pub fn scan(
         root_entry.device,
         mounts.iter().map(|mount| {
             let mounted = Mounted {
+                mount_id: mount.id,
                 device: mount.source.clone(),
                 file_system: mount.file_system.clone(),
             };

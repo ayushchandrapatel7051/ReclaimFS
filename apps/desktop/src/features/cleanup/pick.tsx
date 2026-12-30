@@ -23,7 +23,8 @@ type PickBoxProps = Omit<
 
 /** A checkbox for one choice, or for several with a mixed state when only some of them are picked. */
 export function PickBox({ choices, ...props }: PickBoxProps) {
-  const { has, set } = useSelection();
+  const { has, set, readOnly } = useSelection();
+  if (readOnly) return null;
   const picked = choices.filter(has).length;
   return (
     <Checkbox

@@ -1,4 +1,5 @@
 import { HardDrive } from "lucide-react";
+import type { ReactNode } from "react";
 import type { CategoryTotal, ScanReport, Volume } from "@/bindings";
 import { formatBytes, formatShare, formatSize } from "@/lib/format";
 import { NAMES } from "./categories";
@@ -71,7 +72,7 @@ function Contours() {
   );
 }
 
-export function CapacityCard({ volume }: { volume?: Volume }) {
+export function CapacityCard({ volume, actions }: { volume?: Volume; actions?: ReactNode }) {
   const capacity = volume?.capacity;
   const [amount, unit] = capacity ? formatBytes(capacity.availableBytes).split(" ") : [];
   const parts = capacity
@@ -88,8 +89,18 @@ export function CapacityCard({ volume }: { volume?: Volume }) {
         <h2 className="flex items-center gap-2 text-base font-bold">
           <HardDrive aria-hidden className="size-5 shrink-0" />
           <bdi className="truncate" title={volume?.mountPoint}>
-            {volume?.mountPoint === "/" ? "System (/)" : (volume?.mountPoint ?? "Volume capacity")}
+            {volume?.mountPoint === "/"
+              ? actions
+                ? "System volume (/)"
+                : "System (/)"
+              : (volume?.mountPoint ?? "Volume capacity")}
           </bdi>
+          {actions && (
+            <span className="border-l border-white/30 pl-3 text-sm font-medium">
+              {volume?.fileSystem}
+              {volume?.readOnly && " · read-only"}
+            </span>
+          )}
         </h2>
         {capacity ? (
           <>
@@ -102,18 +113,26 @@ export function CapacityCard({ volume }: { volume?: Volume }) {
             <p className="mt-1.5">
               {formatBytes(capacity.usedBytes)} used of {formatBytes(capacity.totalBytes)}
             </p>
-            <div className="mt-5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-              {parts.map(({ color, label, bytes }) => (
-                <span key={label} className="flex items-center gap-1.5" title={formatBytes(bytes)}>
-                  <span className="size-2.5 rounded-full" style={{ backgroundColor: color }} />
-                  {label}
-                </span>
-              ))}
-            </div>
+            {!actions && (
+              <div className="mt-5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                {parts.map(({ color, label, bytes }) => (
+                  <span
+                    key={label}
+                    className="flex items-center gap-1.5"
+                    title={formatBytes(bytes)}
+                  >
+                    <span className="size-2.5 rounded-full" style={{ backgroundColor: color }} />
+                    {label}
+                  </span>
+                ))}
+              </div>
+            )}
           </>
         ) : (
           <p className="mt-5 text-xl font-semibold">Size unknown</p>
         )}
+        {actions && volume?.problem && <p className="mt-2 wrap-anywhere">{volume.problem}</p>}
+        {actions && <div className="mt-5">{actions}</div>}
       </div>
       {capacity && capacity.totalBytes > 0 && (
         <div className="relative grid aspect-square w-[34%] min-w-28 max-w-52 place-content-center text-center">
@@ -123,6 +142,22 @@ export function CapacityCard({ volume }: { volume?: Volume }) {
           </strong>
           <span className="text-xs">Used</span>
         </div>
+      )}
+      {actions && capacity && (
+        <dl className="relative grid min-w-48 divide-y divide-white/20 text-[13px] min-[76rem]:ml-6 max-[70rem]:w-full max-[70rem]:grid-cols-3 max-[70rem]:divide-none">
+          {parts.map(({ color, label, bytes }) => (
+            <div
+              key={label}
+              className="flex flex-wrap items-center justify-between gap-x-2 py-3 max-[70rem]:flex-col max-[70rem]:gap-1 max-[70rem]:py-0"
+            >
+              <dt className="flex items-center gap-2">
+                <span className="size-2.5 rounded-full" style={{ backgroundColor: color }} />
+                {label}
+              </dt>
+              <dd className="font-semibold">{formatBytes(bytes)}</dd>
+            </div>
+          ))}
+        </dl>
       )}
     </section>
   );

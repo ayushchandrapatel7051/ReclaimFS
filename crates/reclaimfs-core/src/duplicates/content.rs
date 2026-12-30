@@ -55,7 +55,7 @@ pub(super) fn state_of(
 ) -> Result<FileState, Skipped> {
     // A symlink in place of a folder would lead to another file, perhaps to one that is compared
     // under its own name as well.
-    for folder in node.ancestors() {
+    for folder in node.ancestors().take_while(|dir| !dir.is_disk_heading()) {
         match folders.get(&folder.id()) {
             // Then the folders around it were looked at, too.
             Some(true) => break,
@@ -69,7 +69,7 @@ pub(super) fn state_of(
         }
     }
     // Only now, since all of them are folders.
-    for folder in node.ancestors() {
+    for folder in node.ancestors().take_while(|dir| !dir.is_disk_heading()) {
         if folders.insert(folder.id(), true).is_some() {
             break;
         }

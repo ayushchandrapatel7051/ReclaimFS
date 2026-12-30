@@ -100,6 +100,7 @@ interface ReportProps extends ProjectsViewProps {
 }
 
 function Report({ report, ...props }: ReportProps) {
+  const { readOnly } = useSelection();
   const { analysis, projectCount, findingCount } = report;
   const { projects, findings, versions } = analysis;
   const projectsId = useId();
@@ -115,7 +116,9 @@ function Report({ report, ...props }: ReportProps) {
           {summarize(analysis)}
         </p>
         <p className="mt-1 text-sm text-pretty">
-          Nothing is removed until you have seen a preview and agreed to it.
+          {readOnly
+            ? "Scan a volume separately to select items for cleanup."
+            : "Nothing is removed until you have seen a preview and agreed to it."}
         </p>
         {missingFindings > 0 && (
           <p className="mt-1 mt-1 text-sm text-pretty">
@@ -124,7 +127,7 @@ function Report({ report, ...props }: ReportProps) {
         )}
       </div>
       <div className="surface mt-4">
-        <PickAllLowRisk analysis={analysis} complete={missingFindings <= 0} />
+        {!readOnly && <PickAllLowRisk analysis={analysis} complete={missingFindings <= 0} />}
 
         <h2 id={projectsId} className="section-title mt-4">
           Projects

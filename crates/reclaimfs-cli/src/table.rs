@@ -91,6 +91,7 @@ mod tests {
 
     fn volume(device: &str, mount_point: impl Into<PathBuf>, total_bytes: u64) -> Volume {
         Volume {
+            mount_id: 1,
             mount_point: mount_point.into(),
             device: device.into(),
             file_system: "ext4".into(),

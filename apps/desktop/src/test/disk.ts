@@ -254,7 +254,14 @@ export function scanned(root: Draft): Entry[] {
   function add(source: Draft, parent: Entry | null) {
     const { info, unreadable, content } = source;
     const complete = unreadable === null;
-    const item = { ...info, id: entries.length, fileCount: 0, complete, change: null };
+    const item = {
+      ...info,
+      mountId: null,
+      id: entries.length,
+      fileCount: 0,
+      complete,
+      change: null,
+    };
     const entry: Entry = { item, parent, children: [], unreadable, content };
     entries.push(entry);
     parent?.children.push(entry);
@@ -274,7 +281,9 @@ export function scanned(root: Draft): Entry[] {
 }
 
 export function pathOf(entry: Entry): string {
-  return entry.parent ? `${pathOf(entry.parent)}/${entry.item.name}` : entry.item.name;
+  if (!entry.parent || entry.item.name.startsWith("/")) return entry.item.name;
+  const parent = pathOf(entry.parent);
+  return `${parent === "/" ? "" : parent}/${entry.item.name}`;
 }
 
 export function idOf(entries: Entry[], path: string): NodeId {

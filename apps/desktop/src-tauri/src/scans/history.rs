@@ -224,6 +224,8 @@ impl Scans {
         };
         newest
             .into_iter()
+            // A disk heading must never be registered as a folder to rescan.
+            .filter(|snapshot| snapshot.root.is_absolute())
             .take(LISTED_FOLDERS)
             .map(|snapshot| ScannedFolder {
                 root: self.add_root(snapshot.root.clone()),

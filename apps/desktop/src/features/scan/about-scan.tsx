@@ -19,7 +19,7 @@ export function AboutScan({ scan }: { scan: FinishedScan }) {
       <Section title="The scan">
         <Facts
           facts={[
-            ["Folder", report.root],
+            [scan.partitions ? "Disk" : "Folder", report.root],
             ["Finished", formatDateTime(finishedAt)],
             ["Took", formatDuration(report.elapsedMs)],
           ]}
@@ -40,6 +40,20 @@ export function AboutScan({ scan }: { scan: FinishedScan }) {
         </p>
       </Section>
 
+      {scan.partitions && (
+        <Section title="Mounted partitions">
+          <Facts
+            facts={scan.partitions.map((part) =>
+              part.status === "measured"
+                ? [part.report.root, formatSize(part.report.allocatedBytes, part.report.complete)]
+                : [part.path, `Skipped · ${part.reason}`],
+            )}
+          />
+          <p className="mt-2 text-muted-foreground">
+            Analysis covers the measured partitions. Scan a volume separately for cleanup.
+          </p>
+        </Section>
+      )}
       {report.excludedCount > 0 && (
         <Section title="Left out by your settings">
           <p className="text-pretty">
@@ -51,6 +65,14 @@ export function AboutScan({ scan }: { scan: FinishedScan }) {
       )}
 
       {report.volume && <Volume report={report} volume={report.volume} />}
+      {scan.drive && !report.volume && (
+        <Section title="Compared with the volume">
+          <p>
+            A comparison needs a reading for the whole filesystem. This mount may expose only part
+            of it, or the system could not report its usage during the scan.
+          </p>
+        </Section>
+      )}
 
       {report.unreadableCount > 0 && <Unreadable report={report} />}
 

@@ -37,10 +37,11 @@ export function Platter() {
 }
 
 export interface SidebarProps {
-  page: "overview" | "scan" | "result" | "settings" | "cleanups";
+  page: "overview" | "drives" | "browse" | "scan" | "result" | "settings" | "cleanups";
   focus: OverviewFocus | null;
   volume?: Volume;
   onHome: () => void;
+  onDrives: () => void;
   onSettings: () => void;
   onCleanups: () => void;
   onResult?: (tab: ResultTab) => void;
@@ -51,6 +52,7 @@ export function Sidebar({
   focus,
   volume,
   onHome,
+  onDrives,
   onSettings,
   onCleanups,
   onResult,
@@ -108,6 +110,16 @@ export function Sidebar({
       >
         <House aria-hidden />
         Home
+      </button>
+      <button
+        type="button"
+        className="nav-item"
+        aria-current={page === "drives" || page === "browse" ? "page" : undefined}
+        disabled={scanning}
+        onClick={onDrives}
+      >
+        <HardDrive aria-hidden />
+        Disks &amp; drives
       </button>
       <div className="result-links">
         <p className="nav-label">Last scan</p>

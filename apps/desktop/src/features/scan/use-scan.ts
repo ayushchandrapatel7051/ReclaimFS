@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import type { Progress, ScanEvent, ScanReport } from "@/bindings";
+import type { DiskReport, Progress, ScanEvent, ScanReport } from "@/bindings";
 import { toCommandError, type UiError } from "@/lib/command-error";
 import { cancelScan, startScan } from "./scan";
 
@@ -8,7 +8,7 @@ export type ScanState =
   | { status: "cancelled" }
   | { status: "failed"; error: UiError };
 
-function toState(event: Exclude<ScanEvent, { type: "finished" }>): ScanState {
+function toState(event: Exclude<ScanEvent, { type: "finished" | "diskFinished" }>): ScanState {
   switch (event.type) {
     case "progress":
       return { status: "scanning", progress: event };
@@ -23,11 +23,16 @@ function toState(event: Exclude<ScanEvent, { type: "finished" }>): ScanState {
  * Runs one scan for as long as the caller is mounted. To scan again, mount the caller again, so that
  * nothing of the old scan can reach the new one. A result is handed to `onFinished`.
  */
-export function useScan(rootId: number, onFinished: (scanId: number, report: ScanReport) => void) {
+export function useScan(
+  rootId: number,
+  onFinished: (scanId: number, report: ScanReport) => void,
+  onDiskFinished?: (report: DiskReport) => void,
+) {
   const [state, setState] = useState<ScanState>({ status: "scanning", progress: null });
   const [cancelling, setCancelling] = useState(false);
   const stop = useRef<() => void>(() => undefined);
   const finish = useEffectEvent(onFinished);
+  const finishDisk = useEffectEvent((report: DiskReport) => onDiskFinished?.(report));
 
   useEffect(() => {
     let scanId: number | null = null;
@@ -56,6 +61,7 @@ export function useScan(rootId: number, onFinished: (scanId: number, report: Sca
         if (event.type !== "progress") ended = true;
         if (left) return;
         if (event.type === "finished") finish(event.scanId, event.report);
+        else if (event.type === "diskFinished") finishDisk(event.report);
         else setState(toState(event));
       }).then(
         (id) => {

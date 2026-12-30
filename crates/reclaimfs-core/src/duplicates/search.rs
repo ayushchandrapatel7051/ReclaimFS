@@ -8,8 +8,6 @@
 //! and walked in runs.
 
 use std::cmp::Reverse;
-use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -248,7 +246,6 @@ impl<F: FnMut(SearchProgress)> Reporter<F> {
 /// What all steps need.
 struct Search<'a, M, F> {
     scan: &'a Scan,
-    device: u64,
     threads: usize,
     cancel: &'a CancelToken,
     keeper: Keeper<'a, M>,
@@ -270,10 +267,9 @@ pub(super) fn run<M: Memory>(
     if cancel.is_cancelled() {
         return Err(SearchError::Cancelled);
     }
-    let root = scan.tree.root().path();
+    let root = scan.tree.first_directory().path();
     let mut search = Search {
         scan,
-        device: fs::metadata(&root).map_or(0, |metadata| metadata.dev()),
         threads: options
             .threads
             .map_or_else(|| threads_for(&root), std::num::NonZeroUsize::get),
@@ -349,7 +345,7 @@ impl<M: Memory, F: FnMut(SearchProgress)> Search<'_, M, F> {
 
     /// Looks at every candidate without opening it.
     fn look_at(&mut self, candidates: &[Candidate]) -> Result<Vec<Item>, SearchError> {
-        let (scan, device) = (self.scan, self.device);
+        let scan = self.scan;
         let Self {
             reporter, found, ..
         } = self;
@@ -360,7 +356,11 @@ impl<M: Memory, F: FnMut(SearchProgress)> Search<'_, M, F> {
             self.cancel,
             reporter.interval.max(Duration::from_millis(1)),
             |candidate: &Candidate, folders: &mut Folders| {
-                content::state_of(scan.tree.node(candidate.file), device, folders)
+                content::state_of(
+                    scan.tree.node(candidate.file),
+                    scan.tree.device(candidate.file),
+                    folders,
+                )
             },
             |result| {
                 match result {
@@ -387,9 +387,10 @@ impl<M: Memory, F: FnMut(SearchProgress)> Search<'_, M, F> {
     fn drop_alone(&mut self, mut items: Vec<Item>) -> Vec<Item> {
         // Two candidates with one inode were two files when they were scanned. Since then something
         // was moved, and nobody can tell which of the two paths still means what it did.
-        items.sort_unstable_by_key(|item| (item.state.inode, item.file));
+        let identity = |item: &Item| (self.scan.tree.device(item.file), item.state.inode);
+        items.sort_unstable_by_key(|item| (identity(item), item.file));
         let mut unique = Vec::with_capacity(items.len());
-        for same in items.chunk_by(|a, b| a.state.inode == b.state.inode) {
+        for same in items.chunk_by(|a, b| identity(a) == identity(b)) {
             if let [item] = same {
                 unique.push(*item);
             } else {
@@ -419,7 +420,7 @@ impl<M: Memory, F: FnMut(SearchProgress)> Search<'_, M, F> {
         known: &mut [Known],
         jobs: &[u32],
     ) -> Result<(), SearchError> {
-        let (scan, device, cancel) = (self.scan, self.device, self.cancel);
+        let (scan, cancel) = (self.scan, self.cancel);
         let Self {
             keeper,
             reporter,
@@ -434,8 +435,12 @@ impl<M: Memory, F: FnMut(SearchProgress)> Search<'_, M, F> {
             |&position: &u32, buffer: &mut Vec<u8>| {
                 let item = items[position as usize];
                 let mut read = 0;
-                let ends = Content::open(scan.tree.node(item.file), device, item.state)
-                    .and_then(|content| content.ends(buffer, cancel, |count| read += count));
+                let ends = Content::open(
+                    scan.tree.node(item.file),
+                    scan.tree.device(item.file),
+                    item.state,
+                )
+                .and_then(|content| content.ends(buffer, cancel, |count| read += count));
                 (ends, read)
             },
             |result| {
@@ -529,7 +534,7 @@ impl<M: Memory, F: FnMut(SearchProgress)> Search<'_, M, F> {
         jobs: &[Job],
         alive: &[AtomicU32],
     ) -> Result<(), SearchError> {
-        let (scan, device, cancel) = (self.scan, self.device, self.cancel);
+        let (scan, cancel) = (self.scan, self.cancel);
         let Self {
             keeper,
             reporter,
@@ -550,14 +555,17 @@ impl<M: Memory, F: FnMut(SearchProgress)> Search<'_, M, F> {
                 if alive.load(Ordering::Relaxed) < 2 {
                     return (Ok(None), read);
                 }
-                let whole = Content::open(scan.tree.node(item.file), device, item.state).and_then(
-                    |content| {
-                        content.whole(buffer, cancel, |count| {
-                            read += count;
-                            partly.fetch_add(count, Ordering::Relaxed);
-                        })
-                    },
-                );
+                let whole = Content::open(
+                    scan.tree.node(item.file),
+                    scan.tree.device(item.file),
+                    item.state,
+                )
+                .and_then(|content| {
+                    content.whole(buffer, cancel, |count| {
+                        read += count;
+                        partly.fetch_add(count, Ordering::Relaxed);
+                    })
+                });
                 if whole.is_err() {
                     alive.fetch_sub(1, Ordering::Relaxed);
                 }
@@ -646,7 +654,7 @@ impl<M: Memory, F: FnMut(SearchProgress)> Search<'_, M, F> {
     ) -> Result<Vec<Option<Blocks>>, SearchError> {
         let jobs: Vec<(u32, u32)> = (0..).zip(members.iter().copied()).collect();
         let mut blocks = vec![None; members.len()];
-        let (scan, device, cancel) = (self.scan, self.device, self.cancel);
+        let (scan, cancel) = (self.scan, self.cancel);
         let Self {
             reporter, found, ..
         } = self;
@@ -658,8 +666,12 @@ impl<M: Memory, F: FnMut(SearchProgress)> Search<'_, M, F> {
             |&(_, item): &(u32, u32), (): &mut ()| {
                 let item = items[item as usize];
                 let node = scan.tree.node(item.file);
-                Content::open(node, device, item.state).and_then(|content| {
-                    let blocks = Blocks::of(&content.file, node.allocated_bytes());
+                Content::open(node, scan.tree.device(item.file), item.state).and_then(|content| {
+                    let blocks = if scan.tree.sharing(item.file) == Some(false) {
+                        Blocks::unshared(node.allocated_bytes())
+                    } else {
+                        Blocks::of(&content.file, node.allocated_bytes())
+                    };
                     content.has_not_changed()?;
                     Ok(blocks)
                 })

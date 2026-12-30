@@ -9,12 +9,13 @@ import { momentOf } from "@/features/history/describe";
 import { Treemap } from "@/features/treemap/treemap";
 import { formatQuantity } from "@/lib/format";
 import { CompareChoice } from "./compare-choice";
-import { FolderList } from "./folder-list";
+import { FolderList, type MountLinks } from "./folder-list";
 import { SCANNED_FOLDER, type Location } from "./location";
 import { PathBar } from "./path-bar";
 import { useListing } from "./use-listing";
 
 export interface ExploreViewProps {
+  mounts?: MountLinks;
   scanId: number;
   location: Location;
   onNavigate: (location: Location) => void;
@@ -202,6 +203,7 @@ export function ExploreView(props: ExploreViewProps) {
               </p>
             )}
             <FolderList
+              mounts={props.mounts}
               palette={palette}
               listing={listing}
               current={current}

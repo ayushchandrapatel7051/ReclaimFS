@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import type { Volume } from "@/bindings";
+import type { Drive } from "@/bindings";
 import { toCommandError } from "@/lib/command-error";
 import { listVolumes } from "./volume";
 
 interface Reading {
-  volumes: Volume[];
+  volumes: Drive[];
   takenAt: Date;
 }
 
@@ -25,13 +25,13 @@ async function read(): Promise<{ reading: Reading; error: null } | { error: stri
   }
 }
 
-export function useVolumes(onHome: boolean) {
+export function useVolumes(page: "overview" | "drives" | null) {
   const [state, setState] = useState<VolumesState>({ reading: null, error: null, loading: true });
 
   const [request, setRequest] = useState(0);
 
   useEffect(() => {
-    if (!onHome) return;
+    if (!page) return;
     let active = true;
     void read().then((result) => {
       if (active) setState((previous) => ({ ...previous, ...result, loading: false }));
@@ -39,7 +39,7 @@ export function useVolumes(onHome: boolean) {
     return () => {
       active = false;
     };
-  }, [onHome, request]);
+  }, [page, request]);
 
   function refresh() {
     if (state.loading) return;

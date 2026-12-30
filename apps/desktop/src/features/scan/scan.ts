@@ -1,8 +1,10 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { ScanEvent, ScanReport, ScanRoot } from "@/bindings";
+import type { PartitionReport, Drive, ScanEvent, ScanReport, ScanRoot } from "@/bindings";
 
 /** The last scan that finished. Rust keeps exactly this one in memory. */
 export interface FinishedScan {
+  drive?: Drive;
+  partitions?: PartitionReport[];
   scanId: number;
   /** The folder that was picked, to scan it again. */
   root: ScanRoot;

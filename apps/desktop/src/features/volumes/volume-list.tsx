@@ -1,9 +1,9 @@
 import { HardDrive } from "lucide-react";
-import type { Capacity, Volume } from "@/bindings";
+import type { Capacity, Drive, Volume } from "@/bindings";
 import { formatBytes } from "@/lib/format";
 import { CapacityMeter, Swatch } from "./capacity-meter";
 
-export function VolumeList({ volumes, busy }: { volumes: Volume[]; busy: boolean }) {
+export function VolumeList({ volumes, busy }: { volumes: Drive[]; busy: boolean }) {
   return (
     <ul
       // Safari drops the list role from lists without markers.
@@ -13,7 +13,7 @@ export function VolumeList({ volumes, busy }: { volumes: Volume[]; busy: boolean
       className="divide-y transition-opacity delay-150 aria-busy:opacity-60"
     >
       {volumes.map((volume) => (
-        <VolumeItem key={volume.mountPoint} volume={volume} />
+        <VolumeItem key={volume.root.id} volume={volume} />
       ))}
     </ul>
   );

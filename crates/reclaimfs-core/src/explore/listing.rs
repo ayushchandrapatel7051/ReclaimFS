@@ -17,6 +17,8 @@ use crate::tree::{Kind, NodeId, NodeRef};
 pub struct Item {
     /// Identifies the entry in its scan.
     pub id: NodeId,
+    /// If this is a mount boundary, its id at scan time.
+    pub mount_id: Option<u64>,
     /// What is known about it.
     #[serde(flatten)]
     pub info: EntryInfo,
@@ -159,6 +161,7 @@ impl Listing {
 fn item(scan: &Scan, since: Option<&Since>, node: NodeRef<'_>) -> Item {
     Item {
         id: node.id(),
+        mount_id: scan.mounted.get(&node.id()).map(|m| m.mount_id),
         info: scan.info(node),
         change: since.and_then(|since| since.change(node)),
     }

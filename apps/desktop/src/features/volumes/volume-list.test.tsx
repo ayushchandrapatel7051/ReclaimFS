@@ -41,7 +41,13 @@ function mockVolumes(...replies: (() => Promise<Volume[]>)[]) {
   for (const reply of replies) listVolumes.mockImplementationOnce(reply);
   mockIPC((command) => {
     if (command !== "list_volumes") throw new Error(`unexpected command ${command}`);
-    return listVolumes();
+    return listVolumes().then((list) =>
+      list.map((volume, index) => ({
+        ...volume,
+        mountId: index + 1,
+        root: { id: index, path: volume.mountPoint },
+      })),
+    );
   });
   return listVolumes;
 }
@@ -115,6 +121,8 @@ describe("volumes view", () => {
     const user = userEvent.setup();
     await user.tab();
     expect(screen.getByRole("button", { name: "Home" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Disks & drives" })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole("button", { name: "Cleanups" })).toHaveFocus();
     await user.tab();

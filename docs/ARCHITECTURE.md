@@ -388,6 +388,7 @@ Commands return plain data types. Errors have the form `{ "code": "scan_already_
 | Command | Phase |
 |---|---|
 | `list_volumes`, `pick_root`, `start_scan`, `cancel_scan`, `get_children`, `find_child`, `get_treemap`, `list_large_files`, `get_analysis` | exists |
+| `browse_volume`, `browse_page` | exists |
 | `get_settings`, `exclude_folder`, `exclude_name`, `stop_excluding`, `keep_folder`, `stop_keeping` | exists |
 | `find_duplicates`, `cancel_duplicates`, `list_duplicate_groups` | exists |
 | `get_history`, `compare_snapshots`, `pin_snapshot`, `remove_snapshot`, `list_scanned_folders`, `save_snapshots` | exists |
@@ -397,6 +398,9 @@ Commands return plain data types. Errors have the form `{ "code": "scan_already_
 - **One result is kept.** The last scan that finished stays in memory until a newer one finishes, so a cancelled scan does not take the old result away. A question about any other scan gets `unknown_scan`, and the UI offers to scan again.
 - **Progress** uses a Tauri `Channel`, which delivers in order and is meant for streaming, instead of the event system. The first message is sent as soon as the scan starts, then at most ten per second.
 - **Paths.** The UI receives a display string and an id made of scan and node. `pick_root` opens the folder dialog on the Rust side and also returns an id, so no path ever has to survive a round trip through JavaScript.
+- **Mounted volumes.** The desktop registers the mount point and kernel mount id together. The browser opens each path component through its parent directory handle and checks the mount. It keeps one listing, its ancestor paths and shortcuts in memory. Filtering happens before paging. Browsing never replaces a scan. A disk scan uses the existing scanner with an extra check of the mount before and after the scan.
+- **Physical disks.** The kernel mount table supplies the filesystem device numbers. The desktop groups full mounts of direct partitions by their parent in sysfs. A registered disk id selects the group. A scan rechecks the group before and after scanning, and checks each mount individually. Independent traversals share a cancellation token. A successful run joins their trees under a display heading and publishes one scan id for all result tabs. Each partition occupies a contiguous range of node ids and retains its absolute mount path. Path lookups start at the deepest matching partition. The heading cannot be picked as a folder or used in a cleanup plan.
+- **Disk analysis.** File identity and shared block addresses include the filesystem device. Disk searches compare content across partitions and bypass the single-volume digest cache. A disk snapshot series includes the partition identities, mount paths and exclusions. Snapshot file identities reserve a different remainder for each partition, with overflow treated as unknown. The desktop omits disk headings from the list of previously scanned folders.
 - **Numbers.** Sizes are JSON numbers, exact up to 2^53 bytes, about 9 PB. Inode numbers can be larger and are not sent.
 - **Types.** `apps/desktop/src/bindings.ts` is generated from the Rust types ([decision 23](DECISIONS.md#23-typescript-types-from-ts-rs)). A test fails when it is out of date and says how to update it. Each command has one function that calls it, written by hand.
 
