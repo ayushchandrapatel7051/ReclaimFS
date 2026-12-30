@@ -4,11 +4,15 @@ This file lists what changes for people who use ReclaimFS. It follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.2.0]
+
 ### Added
 
 - **Disks & drives** lets you browse a mounted local volume before scanning. Filter the open folder, show hidden entries or switch drives. **Scan volume** opens the size list and treemap and shows how much used space the scan could account for.
 - **Scan entire disk** combines the mounted partitions of a single drive in one treemap. Open a partition from the list, the map or its mount point in another partition. A single-volume scan now links to the live browser at local mount points.
 - Whole-disk scans support all six result tabs. Compare scans of the same partitions, find projects and large files, and check for duplicate content across partitions. The back arrow and **Alt+Left** retrace your steps through the results.
+
+For a comparison, save two disk scans with the same mounted partitions and exclusions. To move items to the trash, scan the volume or folder separately.
 
 ## [0.1.1] - 2026-12-28
 
@@ -67,6 +71,7 @@ These concern everyone who built ReclaimFS from its source before.
 - The first cleanup of a user who has no `~/.local/share` yet no longer fails.
 - The page behind a dialog no longer scrolls.
 
-[Unreleased]: https://github.com/ayushchandrapatel7051/ReclaimFS/compare/v0.1.1...main
+[Unreleased]: https://github.com/ayushchandrapatel7051/ReclaimFS/compare/v0.2.0...main
+[0.2.0]: https://github.com/ayushchandrapatel7051/ReclaimFS/releases/tag/v0.2.0
 [0.1.1]: https://github.com/ayushchandrapatel7051/ReclaimFS/releases/tag/v0.1.1
 [0.1.0]: https://github.com/ayushchandrapatel7051/ReclaimFS/releases/tag/v0.1.0
