@@ -4,7 +4,7 @@ This file lists what changes for people who use ReclaimFS. It follows [Keep a Ch
 
 ## [Unreleased]
 
-## [0.2.0]
+## [0.2.0] - 2026-12-30
 
 ### Added
 
