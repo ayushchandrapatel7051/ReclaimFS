@@ -4,6 +4,8 @@ This file lists what changes for people who use ReclaimFS. It follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-31
+
 ### Fixed
 
 - The desktop uses less memory when opening the window, browsing drives and viewing results. Scrolling through a large folder now keeps only a few pages of rows in the window. Leaving the live browser releases its directory listing and keeps your last scan available.
@@ -76,7 +78,8 @@ These concern everyone who built ReclaimFS from its source before.
 - The first cleanup of a user who has no `~/.local/share` yet no longer fails.
 - The page behind a dialog no longer scrolls.
 
-[Unreleased]: https://github.com/ayushchandrapatel7051/ReclaimFS/compare/v0.2.0...main
+[Unreleased]: https://github.com/ayushchandrapatel7051/ReclaimFS/compare/v0.2.1...main
+[0.2.1]: https://github.com/ayushchandrapatel7051/ReclaimFS/releases/tag/v0.2.1
 [0.2.0]: https://github.com/ayushchandrapatel7051/ReclaimFS/releases/tag/v0.2.0
 [0.1.1]: https://github.com/ayushchandrapatel7051/ReclaimFS/releases/tag/v0.1.1
 [0.1.0]: https://github.com/ayushchandrapatel7051/ReclaimFS/releases/tag/v0.1.0

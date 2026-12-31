@@ -9,7 +9,7 @@ This file says what is built in which order and how to tell that a step is finis
 - [docs/SAFETY.md](docs/SAFETY.md): the rules for removing data
 - [docs/DECISIONS.md](docs/DECISIONS.md): what was decided, and why
 
-**Status:** v0.2.0. ReclaimFS browses mounted volumes, scans a whole disk across its mounted partitions, measures a folder of your choice and shows what fills it: as a list, as a treemap and by its largest files. It recognises projects and says what in them can be built or downloaded again, it finds files with the same content, and it says what has grown since an earlier scan. What you pick goes to the trash after a preview, and from there back or away for good. There are packages for Ubuntu, Debian and Fedora, an AppImage and a [user guide](docs/GUIDE.md). The v0.1.0 review and independent testing are complete. See the [release checklist](docs/RELEASING.md) for the packaging and publication steps.
+**Status:** v0.2.1. ReclaimFS browses mounted volumes, scans a whole disk across its mounted partitions, measures a folder of your choice and shows what fills it: as a list, as a treemap and by its largest files. It recognises projects and says what in them can be built or downloaded again, it finds files with the same content, and it says what has grown since an earlier scan. What you pick goes to the trash after a preview, and from there back or away for good. There are packages for Ubuntu, Debian and Fedora, an AppImage and a [user guide](docs/GUIDE.md). The v0.1.0 review and independent testing are complete. See the [release checklist](docs/RELEASING.md) for the packaging and publication steps.
 
 ## What v0.1 does
 
