@@ -21,6 +21,7 @@ known=(
 # File and number of lines that start a program there, outside of test code.
 programs=(
   'crates/reclaimfs-core/src/detect/git.rs 1' # asks the installed Git, and only reads
+  'apps/desktop/src-tauri/src/renderer.rs 2' # CommandExt and Command::new, only to re-exec itself
 )
 
 # The checksum of the paths that clippy.toml blocks. A line that gets lost or changed there opens the

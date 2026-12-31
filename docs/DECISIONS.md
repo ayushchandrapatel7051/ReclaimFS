@@ -264,3 +264,11 @@ Revisit this decision if we stop bundling libraries or change how the runtime is
 The desktop uses Inter for controls and tables and Manrope for headings and large measurements. Paths keep Atkinson Hyperlegible Next so similar characters remain distinguishable. All three ship as pinned variable fonts through Fontsource. The package license inventory reads their local CSS imports. No fonts are fetched at runtime.
 
 Revisit the choice if the fonts stop covering the scripts people need or if the additional weight matters on supported computers.
+
+### 39. Use software drawing for the desktop by default
+
+ReclaimFS draws tables and a two-dimensional map in one local page. The desktop launcher and AppImage set `WEBKIT_DISABLE_DMABUF_RENDERER=1` before WebKit allocates its first buffers. Switching off acceleration after the window opened caused WebKitGTK to drop mouse wheel events on direct launches. The packaged app test sends wheel input over the results list before clicking any row or scroll bar.
+
+When started directly without the variable, the desktop replaces its process once through `/proc/self/exe`, with the same arguments and the renderer set in the new environment. This runs the same binary even if the file has been replaced. It happens before Tauri, recovery and any work on user data. If the system refuses, the window keeps WebKit's default renderer. The `webkit2gtk` crate that Tauri already uses sets the document viewer cache model and disables caching previous pages. Navigation and the last scan remain in the application.
+
+In [measurements of the released app](BENCHMARKS.md#browsing-memory), the largest increase while browsing came from the WebKit page process. Starting with the lighter renderer also reduced the memory used before any scan. Software drawing can use more CPU while scrolling or zooming. Start with `WEBKIT_DISABLE_DMABUF_RENDERER=0` to try WebKit's default renderer instead. Revisit this choice if the memory advantage disappears or the map becomes slow on supported machines.

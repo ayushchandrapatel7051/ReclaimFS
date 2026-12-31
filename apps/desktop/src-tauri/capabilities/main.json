@@ -7,6 +7,7 @@
     "allow-list-volumes",
     "allow-browse-volume",
     "allow-browse-page",
+    "allow-close-listing",
     "allow-pick-root",
     "allow-start-scan",
     "allow-cancel-scan",

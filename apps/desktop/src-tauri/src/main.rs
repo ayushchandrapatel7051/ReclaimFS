@@ -8,6 +8,7 @@ mod cleanup;
 mod error;
 #[cfg(test)]
 mod permissions;
+mod renderer;
 mod scans;
 mod settings;
 
@@ -30,6 +31,7 @@ use reclaimfs_core::volumes;
 use tauri::ipc::Channel;
 use tauri::{App, AppHandle, Manager, RunEvent, State, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use webkit2gtk::{CacheModel, SettingsExt, WebContextExt, WebViewExt};
 
 use crate::cleanup::{CleanupEvent, Cleanups};
 use crate::error::{CommandError, ErrorCode};
@@ -44,6 +46,7 @@ use crate::settings::{SettingsReport, UserSettings};
 const LONGEST_WAIT_AT_EXIT: Duration = Duration::from_mins(5);
 
 fn main() -> tauri::Result<()> {
+    renderer::prepare();
     tracing_subscriber::fmt()
         .with_writer(io::stderr)
         .with_target(false)
@@ -81,6 +84,7 @@ fn main() -> tauri::Result<()> {
             list_volumes,
             browse_volume,
             browse_page,
+            close_listing,
             pick_root,
             start_scan,
             cancel_scan,
@@ -113,6 +117,7 @@ fn main() -> tauri::Result<()> {
         ])
         .setup(move |app| {
             open_windows(app, &web_data)?;
+            configure_views(app)?;
             if let Some(refused) = refused {
                 // Nothing is left to do when stderr is gone.
                 let _ = writeln!(io::stderr(), "reclaimfs-desktop: {refused}");
@@ -135,6 +140,22 @@ fn main() -> tauri::Result<()> {
             api.prevent_exit();
         }
     });
+    Ok(())
+}
+
+/// One local page owns its own navigation. It needs no browser history cache.
+fn configure_views(app: &App) -> tauri::Result<()> {
+    for window in app.webview_windows().values() {
+        window.with_webview(|webview| {
+            let view = webview.inner();
+            if let Some(context) = view.context() {
+                context.set_cache_model(CacheModel::DocumentViewer);
+            }
+            if let Some(settings) = view.settings() {
+                settings.set_enable_page_cache(false);
+            }
+        })?;
+    }
     Ok(())
 }
 
@@ -230,6 +251,15 @@ fn browse_page(
     scans: State<'_, Scans>,
 ) -> Result<BrowsePage, CommandError> {
     scans.browse_page(listing, filter, hidden, offset)
+}
+
+#[tauri::command(async)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri hands a command its arguments by value"
+)]
+fn close_listing(listing: usize, scans: State<'_, Scans>) {
+    scans.close_listing(listing);
 }
 
 /// Lets the user choose a folder. Returns `None` if the dialog was closed.

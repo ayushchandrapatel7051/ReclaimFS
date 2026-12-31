@@ -78,6 +78,21 @@ export class Session {
     await send(`${this.url}/element/${element[ELEMENT]}/value`, "POST", { text });
   }
 
+  /** Send a real wheel action over the element without clicking or focusing it. */
+  async wheel(element: Element, deltaY: number): Promise<void> {
+    await send(`${this.url}/actions`, "POST", {
+      actions: [
+        {
+          type: "wheel",
+          id: "wheel",
+          actions: [
+            { type: "scroll", origin: element, x: 0, y: 0, deltaX: 0, deltaY, duration: 0 },
+          ],
+        },
+      ],
+    });
+  }
+
   /** Presses and releases a key, wherever the focus is. */
   async press(key: keyof typeof KEYS): Promise<void> {
     const value = KEYS[key];

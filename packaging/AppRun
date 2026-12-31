@@ -18,6 +18,9 @@ if [[ -z $forced ]]; then
   if [[ $theme_set ]]; then export GTK_THEME=$theme; else unset GTK_THEME; fi
 fi
 
+# Choose the lighter renderer before WebKit allocates its first buffers.
+export WEBKIT_DISABLE_DMABUF_RENDERER=${WEBKIT_DISABLE_DMABUF_RENDERER-1}
+
 # WebKit inside finds its helper programs relative to this folder.
 cd "$here/usr"
 exec "$here/usr/bin/reclaimfs-desktop" "$@"

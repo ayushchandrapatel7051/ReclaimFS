@@ -4,6 +4,11 @@ This file lists what changes for people who use ReclaimFS. It follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- The desktop uses less memory when opening the window, browsing drives and viewing results. Scrolling through a large folder now keeps only a few pages of rows in the window. Leaving the live browser releases its directory listing and keeps your last scan available.
+- Launching `reclaimfs-desktop` directly uses the same renderer as the app menu. You can scroll over folder rows and scan results with the mouse wheel without clicking the scroll bar first.
+
 ## [0.2.0] - 2026-12-30
 
 ### Added

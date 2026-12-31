@@ -7,6 +7,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "list_volumes",
         "browse_volume",
         "browse_page",
+        "close_listing",
         "pick_root",
         "start_scan",
         "cancel_scan",

@@ -93,9 +93,18 @@ export function prepare(
 ): CanvasRenderingContext2D | null {
   // jsdom has no canvas.
   if (typeof CanvasRenderingContext2D === "undefined") return null;
-  canvas.width = Math.round(width * ratio);
-  canvas.height = Math.round(height * ratio);
+  // Assigning even the same dimension resets the entire backing store. This
+  // also runs on every change of the tile under the pointer.
+  const pixelsWide = Math.round(width * ratio);
+  const pixelsHigh = Math.round(height * ratio);
+  const reuse = canvas.width === pixelsWide && canvas.height === pixelsHigh;
+  if (canvas.width !== pixelsWide) canvas.width = pixelsWide;
+  if (canvas.height !== pixelsHigh) canvas.height = pixelsHigh;
   const context = canvas.getContext("2d");
+  if (context && reuse) {
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, pixelsWide, pixelsHigh);
+  }
   context?.setTransform(ratio, 0, 0, ratio, 0, 0);
   return context;
 }

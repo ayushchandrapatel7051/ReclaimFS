@@ -203,6 +203,40 @@ What nothing but the app uses, 60 seconds after the start, with no scan loaded. 
 - The first goal was 150 MB for everything, including the libraries of WebKitGTK and GTK. Linux shares those between all programs that use them, so our part depends on what else is running: the same app measured between 155 and 230 MiB on the same computer.
 - The second goal was 100 MB of memory that nothing else uses. The app met it with 75 MB on a virtual X server on which WebKit did not use the graphics card. On a normal desktop WebKit does, and then an empty window alone needs 102 MB. On a virtual X server where WebKit draws in software although it tries the card, the app took between 101 and 208 MB.
 
-What WebKit and the graphics driver need is not in the hands of ReclaimFS. So the goal now is what the app adds to an empty window on the same screen: 19 to 27 MB.
+WebKit and graphics driver costs vary with the renderer and screen. The idle goal measures what the app adds to an empty window on the same screen. Here that was 19 to 27 MB.
 
 An open result of a million entries adds about 125 MiB: 89 MiB for the scan tree and what belongs to it, and the rest for the page.
+
+### Browsing memory
+
+Compared the published 0.2.0 Debian binary with a local release build. Both ran directly without a renderer override, using WebKitGTK 2.52.6 on Ubuntu 26.04, Xvfb and WebKitWebDriver. Each cell shows **RSS / PSS in MiB** summed over the main process and its WebKit children. RSS includes shared libraries in each process. PSS splits shared pages among their users.
+
+| Window and action | 0.2.0 | Updated |
+|---|---:|---:|
+| Default window, overview | 654 / 372 | 484 / 214 |
+| After 24 folder round trips | 741 / 459 | 520 / 247 |
+| Scan result with list and map | 778 / 490 | 530 / 252 |
+| Back in Browse | 763 / 475 | 532 / 253 |
+| 4K window, overview | 812 / 457 | 542 / 257 |
+| After 24 folder round trips | 888 / 533 | 634 / 333 |
+| Scan result with list and map | 905 / 543 | 660 / 352 |
+| Back in Browse | 893 / 532 | 660 / 352 |
+
+For the default window in 0.2.0, the main process stayed at 231 MiB RSS from the overview through browsing. The WebKit page process went from 371 to 458 MiB. Setting `WEBKIT_DISABLE_DMABUF_RENDERER=1` before starting 0.2.0 alone brought the overview down to 482 MiB RSS. The updated build also reuses browser rows and treemap buffers and limits the result list's page cache.
+
+The same test with the extracted AppImage libraries showed little change while browsing. With the default window the two runs used 513 / 266 and 507 / 259 MiB after 24 round trips. On the result screen they used 544 / 292 and 516 / 262 MiB. At 4K the result went from 653 / 372 to 623 / 335 MiB. The comparison used the original AppImage and a copy with the updated launcher and locally built executable.
+
+To repeat, use an isolated home and a temporary volume with 1,500 small files at its root and 1,500 more in one folder. Start at 1,000 × 720, or resize to 1,920 × 1,080 at scale 2 for 4K. Open that volume in **Browse**, enter the folder and go up 24 times, scan the volume, then return to **Browse**. Read `Rss` and `Pss` from each process's `/proc/<pid>/smaps_rollup` about 2 seconds after the overview appears, 3 seconds after browsing, 1 second after the map appears and 5 seconds after returning. These are individual samples. Display drivers, screen size, shared libraries and the size of a loaded scan all affect the result.
+
+### Scrolling through a large result
+
+In a separate run at 1,000 × 720, scan a volume with 50,000 files in its root. Jump 200 rows at a time, waiting for a file name on each page. After page 250, wait three seconds and then return to the first page. All four runs showed the first page again.
+
+| RSS / PSS in MiB | 0.2.0 | Updated |
+|---|---:|---:|
+| Debian, page 250 | 804 / 514 | 578 / 299 |
+| Debian, three seconds later | 767 / 477 | 560 / 280 |
+| AppImage libraries, page 250 | 627 / 375 | 562 / 303 |
+| AppImage libraries, three seconds later | 565 / 313 | 546 / 286 |
+
+The window now retains six pages for ordinary scrolling. WebKit decides when it returns unused memory.

@@ -18,7 +18,15 @@ import {
   ScanLine,
   Search,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { BrowseEntry, Drive, ScanRoot, Shortcut } from "@/bindings";
 import { Failure } from "@/components/failure";
 import { Name } from "@/components/name";
@@ -26,7 +34,7 @@ import { Button } from "@/components/ui/button";
 import { PathBar } from "@/features/explore/path-bar";
 import { formatBytes, formatDate, formatQuantity, visible } from "@/lib/format";
 import { useAnswer } from "@/lib/use-answer";
-import { browsePage, browseVolume } from "./volume";
+import { browsePage, browseVolume, closeListing } from "./volume";
 
 interface BrowseProps {
   drive: Drive;
@@ -49,7 +57,23 @@ export function BrowseDisk({
   const [hidden, setHidden] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const current = trail.at(-1)?.id ?? 0;
-  const open = useCallback(() => browseVolume(drive.root.id, current), [drive.root.id, current]);
+  // Opening a child needs the parent's listing. Close only when leaving the
+  // browser, including a listing whose disk read finished after we left.
+  const mounted = useRef(false);
+  const latest = useRef<number | null>(null);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (latest.current !== null) void closeListing(latest.current);
+    };
+  }, []);
+  const open = useCallback(async () => {
+    const listing = await browseVolume(drive.root.id, current);
+    if (mounted.current) latest.current = Math.max(latest.current ?? 0, listing.id);
+    else void closeListing(listing.id);
+    return listing;
+  }, [drive.root.id, current]);
   const { value, loading, error, retry } = useAnswer(open);
   const root = { id: 0, name: drive.mountPoint };
   const [filter, setFilter] = useState("");
@@ -64,6 +88,11 @@ export function BrowseDisk({
   function up() {
     navigate(trail.slice(0, -1));
   }
+
+  const openChild = useCallback((child: Shortcut) => {
+    setTrail((previous) => [...previous, child]);
+    setFilter("");
+  }, []);
 
   return (
     <main
@@ -220,21 +249,20 @@ export function BrowseDisk({
               onRetry={retry}
               className="m-4 self-start"
             />
-          ) : loading || !value ? (
+          ) : !value ? (
             <p role="status" className="p-5 text-muted-foreground">
               Opening folder…
             </p>
           ) : (
             <Contents
-              key={JSON.stringify([value.id, filter, hidden])}
+              key={JSON.stringify([filter, hidden])}
+              opening={loading}
               listing={value.id}
               filter={filter}
               drives={drives}
               hidden={hidden}
               onBrowse={onBrowse}
-              onOpen={(child) => {
-                navigate([...trail, child]);
-              }}
+              onOpen={openChild}
             />
           )}
         </div>
@@ -270,6 +298,7 @@ export function BrowseDisk({
 }
 
 interface ContentsProps {
+  opening: boolean;
   listing: number;
   filter: string;
   hidden: boolean;
@@ -278,15 +307,37 @@ interface ContentsProps {
   onOpen: (folder: Shortcut) => void;
 }
 
-function Contents({ listing, filter, hidden, drives, onBrowse, onOpen }: ContentsProps) {
-  const [offsets, setOffsets] = useState<number[]>([]);
-  const offset = offsets.at(-1) ?? 0;
+function Contents({ opening, listing, filter, hidden, drives, onBrowse, onOpen }: ContentsProps) {
+  const [page, setPage] = useState({ listing, offset: 0, step: 0 });
+  if (page.listing !== listing) setPage({ listing, offset: 0, step: 0 });
+  const { offset } = page;
   const load = useCallback(
     () => browsePage(listing, filter, hidden, offset),
     [listing, filter, hidden, offset],
   );
-  const { value, error, loading, retry } = useAnswer(load);
+  const { value, error, loading: reading, retry } = useAnswer(load);
+  const loading = opening || reading;
   const end = offset + (value?.entries.length ?? 0);
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = 0;
+  }, [value]);
+
+  // These rows are stateless. Reuse their DOM slots across folders and pages,
+  // hiding the old entries from both clicks and the keyboard until replaced.
+  const rows = useMemo(
+    () =>
+      value?.entries.map((entry, index) => (
+        <Row
+          key={index}
+          entry={entry}
+          target={drives.find((d) => d.mountId === entry.mountId)}
+          onOpen={onOpen}
+          onBrowse={onBrowse}
+        />
+      )),
+    [value, drives, onOpen, onBrowse],
+  );
   return (
     <div className="flex min-h-0 min-w-0 flex-col">
       <div className="browse-row border-b bg-background/60 pr-6.5 text-xs font-semibold text-muted-foreground">
@@ -305,19 +356,12 @@ function Contents({ listing, filter, hidden, drives, onBrowse, onOpen }: Content
         />
       ) : (
         <div
-          key={offset}
+          ref={list}
+          inert={loading}
           aria-busy={loading}
-          className="relative min-h-0 flex-1 overflow-auto pr-5.5"
+          className="relative min-h-0 flex-1 overflow-auto pr-5.5 aria-busy:invisible"
         >
-          {value?.entries.map((entry) => (
-            <Row
-              key={entry.id}
-              entry={entry}
-              target={drives.find((d) => d.mountId === entry.mountId)}
-              onOpen={onOpen}
-              onBrowse={onBrowse}
-            />
-          ))}
+          {rows}
           {!loading && !value?.total && (
             <p className="p-6 text-center text-muted-foreground">
               {filter
@@ -329,7 +373,11 @@ function Contents({ listing, filter, hidden, drives, onBrowse, onOpen }: Content
       )}
       <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 border-t px-5 py-1 text-xs text-muted-foreground">
         <span role="status">
-          {loading ? "Reading folder…" : value && formatQuantity(value.total, "item")}
+          {opening
+            ? "Opening folder…"
+            : loading
+              ? "Reading folder…"
+              : value && formatQuantity(value.total, "item")}
         </span>
         {value && (offset > 0 || end < value.total) && (
           <div className="flex items-center gap-2">
@@ -338,7 +386,7 @@ function Contents({ listing, filter, hidden, drives, onBrowse, onOpen }: Content
               size="xs"
               disabled={loading || !offset}
               onClick={() => {
-                setOffsets(offsets.slice(0, -1));
+                setPage({ ...page, offset: offset - page.step });
               }}
             >
               <ArrowLeft aria-hidden />
@@ -350,7 +398,7 @@ function Contents({ listing, filter, hidden, drives, onBrowse, onOpen }: Content
               size="xs"
               disabled={loading || end >= value.total}
               onClick={() => {
-                setOffsets([...offsets, end]);
+                setPage({ listing, offset: end, step: value.entries.length });
               }}
             >
               Next

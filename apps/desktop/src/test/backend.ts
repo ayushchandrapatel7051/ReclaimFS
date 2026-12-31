@@ -379,6 +379,8 @@ export function installBackend({
             .map(({ item }) => ({ id: item.id, name: item.name })),
         };
       }
+      case "close_listing":
+        return null;
       case "browse_page": {
         const matches =
           entries[args.listing as number]?.children

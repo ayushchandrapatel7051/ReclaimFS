@@ -347,15 +347,19 @@ The packages install `reclaimfs`, with a manual page (`man reclaimfs`). `reclaim
 
 **Why is the number not what `df` shows?** Each traversal covers one folder on one filesystem. An entire disk scan combines several such traversals. **About this scan** compares it with the volume and names possible reasons.
 
-### The window is blank or flickers
+### The window uses a lot of memory, flickers or draws slowly
 
-This can happen with some graphics drivers. Start the app from a terminal like this:
+The app menu, the AppImage and `reclaimfs-desktop` now start WebKit with the lower-memory renderer automatically. To scroll, point at the folder list and use the mouse wheel.
+
+If you still have version 0.2.0, you can try the same renderer from a terminal.
 
 ```bash
 WEBKIT_DISABLE_DMABUF_RENDERER=1 reclaimfs-desktop
 ```
 
-For the AppImage, put the same words in front of its file name.
+For the 0.2.0 AppImage, put `WEBKIT_DISABLE_DMABUF_RENDERER=1` before its file name. On any version, if the window flickers or scrolling feels slow, try `0` in place of `1` to let WebKit choose its renderer.
+
+Leaving **Browse** releases the live folder listing. **Open result** keeps the last completed scan available until another scan finishes or you close the app. Larger scans need more memory.
 
 ### The AppImage does not start
 

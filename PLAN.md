@@ -152,6 +152,8 @@ This walker stays in the test suite as the yardstick for the fast one.
 - [x] Disks & drives on the desktop. Browse a mounted volume one folder at a time or scan it from its mount point and compare measured space with disk usage.
 - [x] Group directly mounted partitions by physical disk, scan each once and navigate a shared map and mount points.
 - [x] Keep every analysis tab available across the scanned partitions, compare disk snapshots and return through folders, partitions and analysis results with Back.
+- [x] [Reduce desktop memory use](docs/BENCHMARKS.md#browsing-memory) at startup, while browsing drives and when scrolling through scan results.
+- [x] Keep mouse wheel scrolling working on direct launches and test it in the desktop window.
 - [x] The gap between used space and what the scan found, with unreadable directories listed.
 - [x] Mount points inside a tree name the volume they lead to.
 - [x] Volumes whose size could not be read are listed as unknown, with the reason.

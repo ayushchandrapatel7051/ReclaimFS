@@ -14,10 +14,12 @@ tauri-build = { version = "2.8", features = [] }
 [dependencies]
 reclaimfs-cleanup.workspace = true
 reclaimfs-core.workspace = true
+rustix = { workspace = true, features = ["thread"] }
 serde.workspace = true
 tauri = { version = "2.13", features = [] }
 tauri-plugin-dialog = "2.9"
 tracing-subscriber.workspace = true
+webkit2gtk = { version = "3.1", features = ["v2_40"] }
 
 [dev-dependencies]
 reclaimfs-cleanup = { workspace = true, features = ["typescript"] }

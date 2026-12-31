@@ -176,6 +176,23 @@ impl Scans {
         Ok(state.replace(root_id, directory, path, children))
     }
 
+    /// A late close must leave a newer listing (or an opening drive) alone.
+    pub(crate) fn close_listing(&self, listing: usize) {
+        let mut state = self.browser();
+        if state.base != listing || state.root.is_none() {
+            return;
+        }
+        // Never recycle an id. A stale child must not open a different path.
+        let empty = Browser {
+            base: state.base + state.children.len(),
+            request: state.request,
+            ..Browser::default()
+        };
+        let old = std::mem::replace(&mut *state, empty);
+        drop(state);
+        drop(old);
+    }
+
     pub(crate) fn browse_page(
         &self,
         listing: usize,
@@ -322,6 +339,25 @@ mod tests {
             1
         );
         assert!(scans.results().scan(*scan_id).is_ok());
+    }
+
+    #[test]
+    fn leaving_releases_the_listing_without_reusing_ids_or_closing_another_drive() {
+        let fixture = Fixture::new("close-listing");
+        let scans = Scans::default();
+        let root = drive(&scans, &fixture).root.id;
+        let first = scans.browse(root, 0).unwrap();
+        let child = first.shortcuts[0].id;
+        let entries = Arc::downgrade(&scans.browser().children);
+        scans.close_listing(first.id);
+        assert!(entries.upgrade().is_none());
+        assert!(scans.browse_page(first.id, "", false, 0).is_err());
+
+        let next = scans.browse(root, 0).unwrap();
+        assert!(scans.browse(root, child).is_err());
+        scans.close_listing(first.id);
+        assert_eq!(scans.browse_page(next.id, "", false, 0).unwrap().total, 2);
+        assert!(scans.browse(root, next.shortcuts[0].id).is_ok());
     }
 
     #[test]

@@ -194,6 +194,24 @@ describe("the list", () => {
     await findRow("f15000");
     expect(vi.mocked(getChildren).mock.calls.length).toBeLessThanOrEqual(6);
   });
+
+  it("releases old pages while keeping the keyboard selection and reloads a page on return", async () => {
+    const { user } = await show(full(4000), "/data/cache");
+    await grid("cache");
+    await user.click(row("f00001"));
+    for (let index = 300; index < 4000; index += 400) {
+      scrollTo(index * ROW_HEIGHT);
+      await screen.findByText(`f${String(index).padStart(5, "0")}`);
+    }
+    expect(row("f00001")).toHaveFocus();
+    expect(row("f00001")).toHaveAttribute("aria-selected", "true");
+    vi.mocked(getChildren).mockClear();
+    scrollTo(300 * ROW_HEIGHT);
+    await screen.findByText("f00300");
+    expect(vi.mocked(getChildren).mock.calls.map((call) => call[4])).toEqual([200]);
+    await user.keyboard("{ArrowDown}");
+    expect(row("f00002")).toHaveFocus();
+  });
 });
 
 describe("sorting", () => {

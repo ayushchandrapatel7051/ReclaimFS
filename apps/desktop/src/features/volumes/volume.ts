@@ -9,6 +9,10 @@ export function browseVolume(rootId: number, directory: number): Promise<Listing
   return invoke<Listing>("browse_volume", { rootId, directory });
 }
 
+export function closeListing(listing: number): Promise<void> {
+  return invoke("close_listing", { listing });
+}
+
 export function browsePage(
   listing: number,
   filter: string,

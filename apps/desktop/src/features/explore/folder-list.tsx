@@ -136,7 +136,7 @@ export function FolderList(props: FolderListProps) {
   const { first, end } = rowsInView(offset, frame);
 
   useEffect(() => {
-    if (current) load(first, end, target?.child ?? null);
+    if (current) load(first, end, target?.child ?? null, active, focused);
   });
 
   useLayoutEffect(() => {

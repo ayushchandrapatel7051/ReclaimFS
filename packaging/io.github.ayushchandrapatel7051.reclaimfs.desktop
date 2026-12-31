@@ -3,7 +3,7 @@ Type=Application
 Name=ReclaimFS
 GenericName=Storage analyser
 Comment=Understand where your storage goes
-Exec=reclaimfs-desktop
+Exec=env WEBKIT_DISABLE_DMABUF_RENDERER=1 reclaimfs-desktop
 Icon=io.github.ayushchandrapatel7051.reclaimfs
 Terminal=false
 Categories=System;Filesystem;

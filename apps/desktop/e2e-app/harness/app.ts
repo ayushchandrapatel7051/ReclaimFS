@@ -209,6 +209,10 @@ export class App {
     await this.session.type(await this.one(role, name), text);
   }
 
+  async wheel(role: Role, name: string | RegExp, deltaY: number): Promise<void> {
+    await this.session.wheel(await this.one(role, name), deltaY);
+  }
+
   async focus(role: Role, name?: string | RegExp): Promise<void> {
     await this.session.run("arguments[0].focus()", await this.one(role, name));
   }

@@ -4,6 +4,23 @@ import { expect, test, type App } from "./harness/fixtures";
 const folder = (app: App) =>
   app.run("return document.querySelector('[aria-current=location]').textContent");
 
+test("the mouse wheel scrolls the list without first clicking the scroll bar", async ({
+  world,
+}) => {
+  for (let index = 0; index < 80; index++) {
+    write(world.data, { [`file-${String(index)}.txt`]: "x" });
+  }
+  const app = await world.scan();
+  const grid = `Contents of ${world.data}`;
+  await app.sees("grid", grid);
+  const top = () => app.run("return document.querySelector('[role=grid]').scrollTop");
+  expect(await top()).toBe(0);
+  await app.wheel("grid", grid, 160);
+  await expect.poll(top).toBeGreaterThan(0);
+  await app.wheel("grid", grid, -160);
+  await expect.poll(top).toBe(0);
+});
+
 test("the list and the map show the same folder, also with the keyboard", async ({ world }) => {
   makeProjects(world);
   write(world.data, { "videos/raw/clip.bin": noise(4), "videos/notes.txt": "x" });

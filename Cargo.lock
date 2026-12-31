@@ -2555,6 +2555,7 @@ version = "0.2.0"
 dependencies = [
  "reclaimfs-cleanup",
  "reclaimfs-core",
+ "rustix",
  "serde",
  "serde_json",
  "tauri",
@@ -2562,6 +2563,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tracing-subscriber",
  "ts-rs",
+ "webkit2gtk",
 ]
 
 [[package]]
