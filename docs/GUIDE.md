@@ -359,7 +359,9 @@ WEBKIT_DISABLE_DMABUF_RENDERER=1 reclaimfs-desktop
 
 For the 0.2.0 AppImage, put `WEBKIT_DISABLE_DMABUF_RENDERER=1` before its file name. On any version, if the window flickers or scrolling feels slow, try `0` in place of `1` to let WebKit choose its renderer.
 
-Leaving **Browse** releases the live folder listing. **Open result** keeps the last completed scan available until another scan finishes or you close the app. Larger scans need more memory.
+Leaving **Browse** releases the live folder listing. **Open result** keeps the last completed scan available until another scan finishes or you close the app. During a rescan both results can take up memory until the new scan succeeds. Whole-disk scans reuse the data from each partition to build the combined result. The desktop applies its memory settings automatically.
+
+Some system monitors group the WebKit processes with ReclaimFS when you use the app menu and list them separately when you start from a terminal. Compare the same processes in both cases. [Memory measurements](BENCHMARKS.md#whole-disk-rescans) explain how shared libraries affect the totals.
 
 ### The AppImage does not start
 

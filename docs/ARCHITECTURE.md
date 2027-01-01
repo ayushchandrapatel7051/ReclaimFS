@@ -93,7 +93,9 @@ Not planned for v0.1. A directory's mtime changes when a name is added or remove
 
 ## Scan tree
 
-Entries live in one `Vec` and refer to each other by index. In Rust this avoids the lifetime problems of a tree with parent references, and an index takes half the space of a pointer.
+Each filesystem owns one vector of entries and one buffer of name bytes. Links between entries use local indexes. A whole-disk result keeps those vectors under a separate heading. Each partition has a contiguous range of public node ids in mount order. To look up an id, find its partition and subtract the first id in that range. Walking a directory then follows local links. Only the partition roots need to navigate across partitions, through the heading.
+
+The disk heading sums each root once. Hard-link numbers use the same disjoint ranges so identical local numbers on different filesystems remain distinct. The previous scan stays available until its replacement succeeds.
 
 ```rust
 struct Node {

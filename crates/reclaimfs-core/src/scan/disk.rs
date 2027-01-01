@@ -10,8 +10,8 @@ use std::time::Duration;
 /// that each filesystem is represented once and that the mounts have not changed.
 ///
 /// # Errors
-/// Returns an error if there are no partitions, the combined tree exceeds the
-/// index limit, or cancellation was requested.
+/// Returns an error if there are no partitions, a partition is itself a disk
+/// result, the combined tree exceeds the index limit, or cancellation was requested.
 pub fn combine_partitions(
     disk: &str,
     partitions: Vec<Scan>,
@@ -38,6 +38,9 @@ pub fn combine_partitions(
     for (index, part) in (0_u64..).zip(partitions) {
         if cancel.is_cancelled() {
             return Err(ScanError::Cancelled);
+        }
+        if part.tree.is_disk() {
+            return Err(ScanError::NestedDisk);
         }
         let path = part.tree.root().path();
         let volume = volumes::key(&path)

@@ -174,6 +174,9 @@ pub enum ScanError {
     /// No readable partition remained.
     #[error("no partition could be measured")]
     NoPartitions,
+    /// A disk heading cannot represent another filesystem.
+    #[error("a whole-disk scan cannot be used as a partition")]
+    NestedDisk,
     /// The directory does not exist or cannot be opened.
     #[error("could not open {}", path.display())]
     Root {

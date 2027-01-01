@@ -48,6 +48,18 @@ fn run(root: &Path, options: &ScanOptions) -> Result<Scan, ScanError> {
 }
 
 #[test]
+fn a_disk_result_is_not_a_single_partition() {
+    let fixture = Fixture::new();
+    let part = run(&fixture.0, &ScanOptions::default()).unwrap();
+    let cancel = CancelToken::default();
+    let (disk, _) = combine_partitions("disk", vec![part], true, &cancel).unwrap();
+    assert!(matches!(
+        combine_partitions("disk", vec![disk], true, &cancel),
+        Err(ScanError::NestedDisk)
+    ));
+}
+
+#[test]
 fn mount_points_stay_in_the_tree_and_are_not_entered() {
     let scan = run(Path::new("/dev"), &ScanOptions::default()).unwrap();
     let mount_points: Vec<_> = volumes::mounts()

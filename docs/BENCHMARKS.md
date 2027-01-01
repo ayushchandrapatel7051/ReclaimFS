@@ -240,3 +240,28 @@ In a separate run at 1,000 × 720, scan a volume with 50,000 files in its root. 
 | AppImage libraries, three seconds later | 565 / 313 | 546 / 286 |
 
 The window now retains six pages for ordinary scrolling. WebKit decides when it returns unused memory.
+
+### Whole-disk rescans
+
+These runs compare the 0.2.1 implementation with a local release build that keeps each partition's buffers. The last column also uses the [desktop allocator setting](DECISIONS.md#40-keep-large-desktop-scan-buffers-eligible-for-separate-mappings). The core benchmark ran outside the UI in a fresh process for each trial. Memory is in decimal MB, as shown in Resources.
+
+| Five-root core benchmark, median of three runs | 0.2.1 | Reuse buffers | Reuse buffers and set threshold |
+|---|---:|---:|---:|
+| First merge, excluding the walk and report | 91.57 ms | 0.86 ms | 0.86 ms |
+| Peak RSS through first merge | 291 MB | 181 MB | 161 MB |
+| Peak RSS through second merge | 521 MB | 331 MB | 311 MB |
+| RSS after replacing the first result | 262 MB | 183 MB | 159 MB |
+
+The fixture used five generated trees on one ext4 filesystem. Run `make_tree` with seeds 1 through 5 and `--entries` of 1346, 13461, 53846, 506153 and 1727250 respectively. Together they contained 2,137,625 files and 164,436 directories including the five roots. Scan each root in order, make its summary, time `combine_partitions` and read `VmHWM` and `VmRSS` from `/proc/self/status`. Save a snapshot and request the map. Keep that result during the second scan and release it after the second summary. All trials returned the same counts and byte totals. Combining trees no longer duplicates the large node and name buffers. The old and new results still coexist until the new one succeeds.
+
+A separate WebKitWebDriver test opened the parent as **one folder**, so it measures the desktop without the partition merge. Each build ran three times with an isolated home and an earlier scan. Each launch scanned the folder three times on a warm cache, in a 1,000 × 720 window on Xvfb. Each sample sums the host and both WebKit processes. PSS apportions shared pages. The peak is sampled RSS at about 20 ms intervals and can miss short spikes.
+
+| Desktop, median | Installed 0.2.1 | Updated |
+|---|---:|---:|
+| Home before scanning, PSS | 233 MB | 233 MB |
+| First result, PSS | 418 MB | 412 MB |
+| Third result, PSS | 439 MB | 412 MB |
+| Peak RSS across three scans | 858 MB | 831 MB |
+| Click to list and map, nine scans | 854 ms | 852 ms |
+
+Result samples were taken about 1.55 seconds after the list and map appeared. Timing includes driver polling. These measurements do not predict the memory total of a particular disk or a cold scan.

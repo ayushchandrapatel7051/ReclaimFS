@@ -1,8 +1,8 @@
 //! A finished scan in memory: every entry, and the totals of every directory.
 //!
-//! Entries live in one `Vec` and refer to each other by index. A directory always comes before its
-//! contents, so the totals take one loop from the last entry to the first. Nothing here is recursive,
-//! and a deep tree cannot overflow the stack.
+//! Each filesystem owns a vector of entries linked by local indexes. A directory always comes
+//! before its contents, so totals take one loop from the last entry to the first. Nothing here
+//! is recursive, and a deep tree cannot overflow the stack.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -73,11 +73,11 @@ struct Node {
     allocated: u64,
     apparent: u64,
     modified: i64,
-    /// Position of the name in [`ScanTree::names`].
+    /// Position of the name in [`Segment::names`].
     name_start: u32,
     parent: u32,
     /// The first entry in a directory. For a file with several names, its position in
-    /// [`ScanTree::linked`]. Nothing for everything else.
+    /// [`Segment::linked`]. Nothing for everything else.
     first_child: u32,
     next_sibling: u32,
     /// Files below a directory.
@@ -316,12 +316,16 @@ impl TreeBuilder {
         self.nodes.shrink_to_fit();
         self.names.shrink_to_fit();
         ScanTree {
-            root: self.root,
-            device: self.device,
-            partitions: Vec::new(),
-            nodes: self.nodes,
-            names: self.names,
-            linked,
+            segments: vec![Segment {
+                index: 0,
+                start: NodeId::ROOT,
+                root: self.root,
+                device: self.device,
+                can_share_blocks: false,
+                nodes: self.nodes,
+                names: self.names,
+                linked,
+            }],
             directory_count,
         }
     }
@@ -416,20 +420,22 @@ fn path(root: &Path, nodes: &[Node], names: &[u8], id: NodeId) -> PathBuf {
 
 /// Everything a scan found. It never changes, so any number of threads can read it.
 pub struct ScanTree {
-    root: PathBuf,
-    device: u64,
-    /// Each partition occupies a contiguous range, starting at its mount point.
-    partitions: Vec<Partition>,
-    nodes: Vec<Node>,
-    names: Vec<u8>,
-    linked: Vec<LinkedFile>,
+    // A single scan has just segment zero. A disk uses zero for the heading,
+    // followed by one segment per filesystem in mount order.
+    segments: Vec<Segment>,
     directory_count: u32,
 }
 
-struct Partition {
+struct Segment {
+    index: u32,
+    /// The local root's id in the whole tree.
     start: NodeId,
+    root: PathBuf,
     device: u64,
     can_share_blocks: bool,
+    nodes: Vec<Node>,
+    names: Vec<u8>,
+    linked: Vec<LinkedFile>,
 }
 
 impl ScanTree {
@@ -451,105 +457,78 @@ impl ScanTree {
         // The heading is not itself a directory on the disk.
         tree.directory_count = 0;
         if !complete {
-            tree.nodes[0].flags |= INCOMPLETE;
+            tree.segments[0].nodes[0].flags |= INCOMPLETE;
         }
         tree
     }
 
-    /// Move a measured tree under the disk heading. Absolute mount names reset
-    /// the path when it is assembled, even for a partition mounted inside another.
+    fn len(&self) -> usize {
+        self.segments
+            .last()
+            .map_or(0, |last| last.start.index() + last.nodes.len())
+    }
+
+    /// Transfer a filesystem's buffers without copying or rewriting its entries.
+    /// Only public ids span filesystems. Every internal link stays local.
     pub(crate) fn append_partition(
         &mut self,
-        mut part: Self,
+        part: Self,
         can_share_blocks: bool,
     ) -> Result<NodeId, TreeFull> {
-        let index = |n| u32::try_from(n).map_err(|_| TreeFull);
-        index(self.nodes.len() + part.nodes.len())?;
-        index(self.names.len() + part.root.as_os_str().len() + part.names.len())?;
-        let base = index(self.nodes.len())?;
-        let links = index(self.linked.len())?;
-        let mount = index(self.names.len())?;
-        let len = u16::try_from(part.root.as_os_str().len()).map_err(|_| TreeFull)?;
-        self.names
-            .extend_from_slice(part.root.as_os_str().as_bytes());
-        let names = index(self.names.len())?;
-        self.names.append(&mut part.names);
-        for file in &mut part.linked {
-            file.number += links;
-        }
-        self.linked.append(&mut part.linked);
-        for node in &mut part.nodes {
-            node.name_start += names;
-            if node.parent != NONE {
-                node.parent += base;
-            }
-            if node.next_sibling != NONE {
-                node.next_sibling += base;
-            }
-            if node.first_child != NONE {
-                node.first_child += if node.flags & HARD_LINKED != 0 {
-                    links
-                } else {
-                    base
-                };
-            }
-        }
-        let root = &mut self.nodes[0];
-        let child = &mut part.nodes[0];
-        child.parent = 0;
-        child.name_start = mount;
-        child.name_len = len;
-        child.next_sibling = std::mem::replace(&mut root.first_child, base);
+        let [mut segment]: [Segment; 1] = part.segments.try_into().map_err(|_| TreeFull)?;
+        let base = u32::try_from(self.len()).map_err(|_| TreeFull)?;
+        let count = u32::try_from(segment.nodes.len()).map_err(|_| TreeFull)?;
+        base.checked_add(count).ok_or(TreeFull)?;
+        segment.index = u32::try_from(self.segments.len()).map_err(|_| TreeFull)?;
+        segment.start = NodeId(base);
+        segment.can_share_blocks = can_share_blocks;
+
+        let root = &mut self.segments[0].nodes[0];
+        let child = &segment.nodes[0];
         root.allocated = root.allocated.saturating_add(child.allocated);
         root.apparent = root.apparent.saturating_add(child.apparent);
         root.flags |= child.flags & INHERITED;
         root.file_count += child.file_count;
         self.directory_count += part.directory_count;
-        self.nodes.append(&mut part.nodes);
-        let start = NodeId(base);
-        self.partitions.push(Partition {
-            start,
-            device: part.device,
-            can_share_blocks,
-        });
-        Ok(start)
+        self.segments.push(segment);
+        Ok(NodeId(base))
     }
 
     /// Whether the root is a disk heading instead of a directory on the filesystem.
     #[must_use]
     pub fn is_disk(&self) -> bool {
-        !self.partitions.is_empty()
+        self.segments.len() > 1
     }
 
     pub(crate) fn first_directory(&self) -> NodeRef<'_> {
-        self.node(
-            self.partitions
-                .first()
-                .map_or(NodeId::ROOT, |part| part.start),
-        )
-    }
-
-    fn partition(&self, id: NodeId) -> Option<&Partition> {
-        let end = self.partitions.partition_point(|part| part.start <= id);
-        self.partitions[..end].last()
+        self.segment_root(u32::from(self.is_disk()))
     }
 
     pub(crate) fn device(&self, id: NodeId) -> u64 {
-        self.partition(id).map_or(self.device, |part| part.device)
+        self.node(id).segment().device
     }
 
     pub(crate) fn sharing(&self, id: NodeId) -> Option<bool> {
-        self.partition(id).map(|part| part.can_share_blocks)
+        let node = self.node(id);
+        (node.segment_index != 0).then(|| node.segment().can_share_blocks)
     }
 
     pub(crate) fn may_share(&self) -> bool {
-        self.partitions.iter().any(|part| part.can_share_blocks)
+        self.segments[1..].iter().any(|part| part.can_share_blocks)
+    }
+
+    fn segment_root(&self, segment_index: u32) -> NodeRef<'_> {
+        NodeRef {
+            tree: self,
+            segment_index,
+            local: NodeId::ROOT,
+        }
     }
 
     /// The directory that was scanned.
     #[must_use]
     pub fn root(&self) -> NodeRef<'_> {
-        self.node(NodeId::ROOT)
+        self.segment_root(0)
     }
 
     /// Looks up an entry.
@@ -559,25 +538,40 @@ impl ScanTree {
     /// Panics if the id belongs to another, larger tree.
     #[must_use]
     pub fn node(&self, id: NodeId) -> NodeRef<'_> {
-        assert!(id.index() < self.nodes.len(), "the id is from another tree");
-        NodeRef { tree: self, id }
+        assert!(id.index() < self.len(), "the id is from another tree");
+        self.lookup(id)
+    }
+
+    fn lookup(&self, id: NodeId) -> NodeRef<'_> {
+        let index = self.segments[1..].partition_point(|part| part.start <= id);
+        let segment = &self.segments[index];
+        NodeRef {
+            tree: self,
+            segment_index: segment.index,
+            local: NodeId(id.0 - segment.start.0),
+        }
     }
 
     /// Looks up an entry by an id that may come from elsewhere, such as the user interface.
     #[must_use]
     pub fn get(&self, id: NodeId) -> Option<NodeRef<'_>> {
-        (id.index() < self.nodes.len()).then_some(NodeRef { tree: self, id })
+        (id.index() < self.len()).then(|| self.lookup(id))
     }
 
     /// Every entry, directories before their contents. The order is otherwise arbitrary and can
     /// differ between two scans of the same directory.
     pub fn nodes(&self) -> impl Iterator<Item = NodeRef<'_>> {
-        (0..self.nodes.len())
-            .filter_map(|index| u32::try_from(index).ok())
-            .map(|index| NodeRef {
-                tree: self,
-                id: NodeId(index),
-            })
+        self.segments.iter().flat_map(move |segment| {
+            segment
+                .nodes
+                .iter()
+                .zip(0..)
+                .map(move |(_, index)| NodeRef {
+                    tree: self,
+                    segment_index: segment.index,
+                    local: NodeId(index),
+                })
+        })
     }
 
     /// The entry at an absolute path. `None` if the scan did not come across it.
@@ -612,8 +606,8 @@ impl fmt::Debug for ScanTree {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ScanTree")
-            .field("root", &self.root)
-            .field("entries", &self.nodes.len())
+            .field("root", &self.segments[0].root)
+            .field("entries", &self.len())
             .finish_non_exhaustive()
     }
 }
@@ -622,37 +616,44 @@ impl fmt::Debug for ScanTree {
 #[derive(Debug, Clone, Copy)]
 pub struct NodeRef<'a> {
     tree: &'a ScanTree,
-    id: NodeId,
+    segment_index: u32,
+    local: NodeId,
 }
 
 impl<'a> NodeRef<'a> {
     pub(crate) fn is_disk_heading(self) -> bool {
-        self.id == NodeId::ROOT && self.tree.is_disk()
+        self.segment_index == 0 && self.local == NodeId::ROOT && self.tree.is_disk()
+    }
+
+    fn segment(self) -> &'a Segment {
+        &self.tree.segments[self.segment_index as usize]
     }
 
     fn data(self) -> &'a Node {
-        &self.tree.nodes[self.id.index()]
+        &self.segment().nodes[self.local.index()]
     }
 
     /// Identifies this entry in its tree.
     #[must_use]
     pub fn id(self) -> NodeId {
-        self.id
+        self.local.shifted(self.segment().start)
     }
 
-    /// The name of the entry. For the scanned directory this is its whole path.
+    /// The name of the entry. For a filesystem root this is its whole path.
     #[must_use]
     pub fn name(self) -> &'a OsStr {
-        if self.id == NodeId::ROOT {
-            return self.tree.root.as_os_str();
+        let segment = self.segment();
+        if self.local == NodeId::ROOT {
+            return segment.root.as_os_str();
         }
-        name(&self.tree.nodes, &self.tree.names, self.id)
+        name(&segment.nodes, &segment.names, self.local)
     }
 
     /// The absolute path of the entry.
     #[must_use]
     pub fn path(self) -> PathBuf {
-        path(&self.tree.root, &self.tree.nodes, &self.tree.names, self.id)
+        let segment = self.segment();
+        path(&segment.root, &segment.nodes, &segment.names, self.local)
     }
 
     /// What the entry is.
@@ -709,8 +710,13 @@ impl<'a> NodeRef<'a> {
     #[must_use]
     pub fn linked_file(self) -> Option<LinkedFile> {
         let node = self.data();
-        self.is_hard_linked()
-            .then(|| self.tree.linked[node.first_child as usize])
+        self.is_hard_linked().then(|| {
+            let segment = self.segment();
+            let mut file = segment.linked[node.first_child as usize];
+            // A segment cannot have more distinct hard links than nodes.
+            file.number += segment.start.0;
+            file
+        })
     }
 
     /// Whether this file has more than one hard link, or any file below this directory has.
@@ -740,10 +746,10 @@ impl<'a> NodeRef<'a> {
     /// The directory that holds this entry. `None` for the scanned directory.
     #[must_use]
     pub fn parent(self) -> Option<Self> {
-        (self.id != NodeId::ROOT).then(|| Self {
-            tree: self.tree,
-            id: NodeId(self.data().parent),
-        })
+        if self.local == NodeId::ROOT {
+            return (self.segment_index != 0).then(|| self.tree.root());
+        }
+        self.link(self.data().parent)
     }
 
     /// The directories around this entry, from the one that holds it to the scanned one.
@@ -771,6 +777,13 @@ impl<'a> NodeRef<'a> {
     pub fn children(self) -> impl Iterator<Item = NodeRef<'a>> {
         // For a file with several names, this field has another meaning.
         let first = match self.kind() {
+            Kind::Directory if self.is_disk_heading() => {
+                // Like ordinary children, partitions are visited last added first.
+                self.tree
+                    .segments
+                    .last()
+                    .map(|part| self.tree.segment_root(part.index))
+            }
             Kind::Directory => self.link(self.data().first_child),
             Kind::File | Kind::Symlink | Kind::Other => None,
         };
@@ -778,14 +791,18 @@ impl<'a> NodeRef<'a> {
     }
 
     fn next_sibling(self) -> Option<Self> {
+        if self.local == NodeId::ROOT {
+            return (self.segment_index > 1)
+                .then(|| self.tree.segment_root(self.segment_index - 1));
+        }
         self.link(self.data().next_sibling)
     }
 
     /// The entry that a link between nodes leads to.
     fn link(self, index: u32) -> Option<Self> {
         (index != NONE).then_some(Self {
-            tree: self.tree,
-            id: NodeId(index),
+            local: NodeId(index),
+            ..self
         })
     }
 
@@ -829,7 +846,7 @@ impl<'a> Iterator for Descendants<'a> {
         let skip = std::mem::take(&mut self.skip);
         let mut next = if skip { None } else { at.children().next() };
         // Without contents it goes on next to the entry, or next to a directory around it.
-        while next.is_none() && at.id != self.top.id {
+        while next.is_none() && at.id() != self.top.id() {
             next = at.next_sibling();
             if next.is_none() {
                 at = at.parent()?;
@@ -897,6 +914,76 @@ mod tests {
             node.apparent_bytes(),
             node.file_count(),
         )
+    }
+
+    #[test]
+    fn joining_partitions_reuses_node_and_name_storage() {
+        let mut disk = ScanTree::disk("disk".into(), true);
+        let mut stored = Vec::new();
+        for root in ["/data", "/data/mount", "/other"] {
+            let mut part = TreeBuilder::new(root.into(), &entry(Kind::Directory, 4096, 0));
+            let dir = directory(&mut part, NodeId::ROOT, "folder");
+            let id = file(&mut part, dir, "item", 100);
+            let part = part.finish();
+            let node = part.node(id);
+            let address = std::ptr::from_ref(node.data());
+            let bytes = node.name().as_bytes().as_ptr();
+            let base = disk.append_partition(part, false).unwrap();
+            stored.push((id.shifted(base), address, bytes));
+        }
+        for (id, address, bytes) in stored {
+            let node = disk.node(id);
+            assert_eq!(std::ptr::from_ref(node.data()), address);
+            assert_eq!(node.name().as_bytes().as_ptr(), bytes);
+        }
+    }
+
+    #[test]
+    fn disk_ids_cross_partition_boundaries_only_at_the_heading() {
+        let mut disk = ScanTree::disk("disk".into(), false);
+        let mut links = Vec::new();
+        for (device, root) in [(1, "/data"), (2, "/data/mount"), (3, "/other")] {
+            let mut part = TreeBuilder::new(
+                root.into(),
+                &Entry {
+                    device,
+                    ..entry(Kind::Directory, 4096, 0)
+                },
+            );
+            let dir = directory(&mut part, NodeId::ROOT, "folder");
+            let first = add(&mut part, dir, "a", &link(7));
+            let second = add(&mut part, dir, "b", &link(7));
+            let start = disk.append_partition(part.finish(), device == 2).unwrap();
+            let node = disk.node(first.shifted(start));
+            assert_eq!(node.path(), Path::new(root).join("folder/a"));
+            assert_eq!(disk.find(&node.path()).unwrap().id(), node.id());
+            assert_eq!(disk.device(node.id()), device);
+            assert_eq!(disk.sharing(node.id()), Some(device == 2));
+            assert_eq!(
+                node.ancestors().map(NodeRef::id).collect::<Vec<_>>(),
+                [dir.shifted(start), start, NodeId::ROOT]
+            );
+            assert_eq!(disk.node(start).descendants().count(), 3);
+            let file = node.linked_file().unwrap();
+            assert_eq!(disk.node(second.shifted(start)).linked_file(), Some(file));
+            assert!(!links.contains(&file.number));
+            links.push(file.number);
+        }
+        assert_eq!(
+            names(disk.root().children()),
+            ["/other", "/data/mount", "/data"]
+        );
+        assert_eq!(disk.root().descendants().count(), 12);
+        assert_eq!(disk.root().file_count(), 6);
+        assert!(!disk.root().is_complete());
+        assert!(disk.may_share());
+        assert_eq!(disk.sharing(NodeId::ROOT), None);
+        for (i, node) in disk.nodes().enumerate() {
+            assert_eq!(node.id().index(), i);
+            assert_eq!(disk.get(node.id()).unwrap().path(), node.path());
+        }
+        assert!(disk.get(NodeId(13)).is_none());
+        assert!(disk.get(NodeId(u32::MAX)).is_none());
     }
 
     #[test]

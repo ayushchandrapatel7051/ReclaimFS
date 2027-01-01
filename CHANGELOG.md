@@ -4,6 +4,10 @@ This file lists what changes for people who use ReclaimFS. It follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- Whole-disk scans now reuse partition data when building the unified map. This cuts the memory spike during a rescan and keeps the previous result available if you cancel. On Linux with glibc, the desktop also returns more memory after replacing a large result.
+
 ## [0.2.1] - 2026-12-31
 
 ### Fixed
